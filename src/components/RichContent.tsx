@@ -547,7 +547,12 @@ function renderBlock(block: PostBlock): React.ReactNode {
               </h3>
             )}
             {block.body.trim() && (
-              <RichMarkdown content={block.body} onDark={darkBg} compact />
+              <RichMarkdown
+                content={block.body}
+                fontSize={block.fontSize || 'base'}
+                onDark={darkBg}
+                compact
+              />
             )}
           </div>
         </div>
@@ -654,6 +659,154 @@ function renderBlock(block: PostBlock): React.ReactNode {
         className={`${borderClass} ${alignClass} max-w-none overflow-x-auto`}
       >
         {renderSafeHtmlToReact(block.html)}
+      </div>
+    );
+  }
+
+  if (block.type === 'columns') {
+    const gridColsClass =
+      block.columns === 1
+        ? 'grid-cols-1'
+        : block.columns === 3
+          ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3'
+          : block.columns === 4
+            ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+            : 'grid-cols-1 sm:grid-cols-2';
+
+    const alignItemsClass = block.equalHeight ? 'items-stretch' : 'items-start';
+    const outerHeadingColor = customText ? '' : darkBg ? 'text-white' : 'text-neutral-950';
+
+    return (
+      <div key={block.id} style={wrapperStyle} className={`${borderClass}`}>
+        {block.heading.trim() && (
+          <h2
+            className={`font-display text-xl sm:text-2xl font-bold tracking-tight mb-4 ${outerHeadingColor} ${alignClass}`}
+          >
+            {block.heading}
+          </h2>
+        )}
+        <div
+          style={{
+            columnGap: `${block.columnGap}px`,
+            rowGap: `${block.rowGap}px`,
+          }}
+          className={`grid ${gridColsClass} ${alignItemsClass} grid-flow-row-dense`}
+        >
+          {block.items.map((item) => {
+            const cellHasBg =
+              Boolean(item.bgColor) && item.bgColor !== 'transparent';
+            const cellDark = cellHasBg ? isDarkHex(item.bgColor) : darkBg;
+            const cellAlignClass = getAlignClass(item.textAlign);
+            const colSpanClass =
+              item.colSpan === 2 && block.columns >= 2 ? 'sm:col-span-2' : '';
+            const rowSpanClass =
+              item.rowSpan === 2 && block.rows >= 2 ? 'sm:row-span-2' : '';
+            const cellBorderClass = item.border
+              ? cellDark
+                ? 'border border-white/15'
+                : 'border border-neutral-200/90'
+              : '';
+            const safeBtnUrl = isAllowedHref(item.buttonUrl) ? item.buttonUrl.trim() : '#';
+            const isInternal = safeBtnUrl.startsWith('/') && !safeBtnUrl.startsWith('//');
+            const isExternal = /^https?:\/\//i.test(safeBtnUrl);
+
+            const imageEl =
+              item.imageUrl.trim() && item.imagePosition !== 'none' ? (
+                <div
+                  style={{ borderRadius: `${item.imageRounded}px` }}
+                  className={`overflow-hidden border ${
+                    cellDark ? 'border-white/15' : 'border-neutral-200/70'
+                  } bg-neutral-100 shrink-0`}
+                >
+                  <ResilientImage
+                    src={item.imageUrl}
+                    alt={item.alt || item.title || 'Grid item image'}
+                    className="w-full h-44 sm:h-48 object-cover block"
+                    fallbackClassName="w-full h-44"
+                  />
+                </div>
+              ) : null;
+
+            return (
+              <div
+                key={item.id}
+                style={{
+                  paddingLeft: `${item.paddingX}px`,
+                  paddingRight: `${item.paddingX}px`,
+                  paddingTop: `${item.paddingY}px`,
+                  paddingBottom: `${item.paddingY}px`,
+                  backgroundColor: cellHasBg ? item.bgColor : undefined,
+                  borderRadius: `${item.borderRadius}px`,
+                }}
+                className={`flex flex-col justify-between gap-3 min-w-0 ${colSpanClass} ${rowSpanClass} ${cellBorderClass} ${cellAlignClass}`}
+              >
+                <div className="space-y-2.5 flex-1 flex flex-col">
+                  {item.imagePosition === 'top' && imageEl}
+                  {item.title.trim() && (
+                    <h3
+                      className={`font-display text-base sm:text-lg font-bold tracking-tight ${
+                        cellDark ? 'text-white' : 'text-neutral-950'
+                      }`}
+                    >
+                      {item.title}
+                    </h3>
+                  )}
+                  {item.body.trim() && (
+                    <RichMarkdown
+                      content={item.body}
+                      fontSize={item.fontSize}
+                      onDark={cellDark}
+                      compact
+                    />
+                  )}
+                  {item.imagePosition === 'bottom' && imageEl && (
+                    <div className="pt-1">{imageEl}</div>
+                  )}
+                </div>
+
+                {item.buttonLabel.trim() && (
+                  <div
+                    className={`pt-1 flex ${
+                      item.textAlign === 'center'
+                        ? 'justify-center'
+                        : item.textAlign === 'right'
+                          ? 'justify-end'
+                          : 'justify-start'
+                    }`}
+                  >
+                    {isInternal ? (
+                      <Link
+                        to={safeBtnUrl}
+                        className={`inline-flex items-center gap-1.5 text-xs font-display font-semibold transition-colors ${
+                          cellDark
+                            ? 'text-[#a78bfa] hover:text-[#f58a4f]'
+                            : 'text-[#7c3aed] hover:text-[#f58a4f]'
+                        }`}
+                      >
+                        <span>{item.buttonLabel}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </Link>
+                    ) : (
+                      <a
+                        href={safeBtnUrl}
+                        target={isExternal ? '_blank' : undefined}
+                        rel={isExternal ? 'noopener noreferrer' : undefined}
+                        className={`inline-flex items-center gap-1.5 text-xs font-display font-semibold transition-colors ${
+                          cellDark
+                            ? 'text-[#a78bfa] hover:text-[#f58a4f]'
+                            : 'text-[#7c3aed] hover:text-[#f58a4f]'
+                        }`}
+                      >
+                        <span>{item.buttonLabel}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
     );
   }

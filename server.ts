@@ -216,7 +216,7 @@ app.get('/api/public/site', async (_req, res) => {
             (p.status === 'published' || (p.status === 'scheduled' && p.publishedAt.getTime() <= nowTime)),
         )
         .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime())
-        .slice(0, 3);
+        .slice(0, 5);
       res.json({
         siteSettings: mockStore.siteSettings,
         heroSettings: mockStore.heroSettings,
@@ -281,7 +281,7 @@ app.get('/api/public/site', async (_req, res) => {
         .from(blogPosts)
         .where(and(publishedFilter(), isNull(blogPosts.pageId)))
         .orderBy(desc(blogPosts.publishedAt))
-        .limit(3),
+        .limit(5),
     ]);
 
     res.json({

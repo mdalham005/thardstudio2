@@ -18,6 +18,7 @@ import {
   Heading3,
   Image as ImageIcon,
   Italic,
+  LayoutGrid,
   LayoutTemplate,
   Link2,
   List,
@@ -51,7 +52,9 @@ import {
   DEFAULT_PAGE_STYLE,
   DEFAULT_POST_META,
   extractPostMeta,
+  type GridColumnItem,
   makeDefaultBlock,
+  makeDefaultGridCell,
   normalizePostMeta,
   type PostBlock,
   type PostDocumentV2,
@@ -87,6 +90,7 @@ const BLOCK_TYPE_META: Record<PostBlock['type'], { label: string; badge: string 
   text: { label: 'Text Section', badge: 'Text' },
   image: { label: 'Image Block', badge: 'Image' },
   image_text: { label: 'Image + Text', badge: 'Split / Stack' },
+  columns: { label: 'Columns & Rows Grid', badge: 'Cols & Rows' },
   html: { label: 'HTML / Blogger Post Block', badge: 'HTML' },
   quote: { label: 'Quote Callout', badge: 'Quote' },
   cta: { label: 'Button / CTA', badge: 'Action' },
@@ -139,6 +143,7 @@ export function BlogModule({
     | { kind: 'cover' }
     | { kind: 'block'; blockId: string }
     | { kind: 'html-block'; blockId: string }
+    | { kind: 'grid-cell'; blockId: string; cellId: string }
     | null
   >(null);
 
@@ -313,6 +318,68 @@ export function BlogModule({
       blocks: prev.blocks.map((b) =>
         b.id === blockId && (b.type === 'text' || b.type === 'image_text')
           ? { ...b, body: next }
+          : b,
+      ),
+    }));
+
+    if (textarea) {
+      requestAnimationFrame(() => {
+        textarea.focus();
+        textarea.setSelectionRange(nextCursor, nextCursor);
+      });
+    }
+  };
+
+  const formatGridCellBody = (
+    blockId: string,
+    cellId: string,
+    mode: 'wrap' | 'line',
+    prefix: string,
+    suffix = '',
+    placeholder = 'text',
+  ) => {
+    const block = doc.blocks.find((b) => b.id === blockId);
+    if (!block || block.type !== 'columns') return;
+    const cell = block.items.find((it) => it.id === cellId);
+    if (!cell) return;
+    const current = cell.body || '';
+    const refKey = `${blockId}_${cellId}`;
+    const textarea = bodyTextareaRefs.current[refKey];
+    const start = textarea?.selectionStart ?? current.length;
+    const end = textarea?.selectionEnd ?? current.length;
+
+    let next = current;
+    let nextCursor = start;
+
+    if (mode === 'wrap') {
+      const selected = current.slice(start, end) || placeholder;
+      const inserted = `${prefix}${selected}${suffix}`;
+      next = `${current.slice(0, start)}${inserted}${current.slice(end)}`;
+      nextCursor = start + inserted.length;
+    } else {
+      const lineStart = current.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+      const lineEndIdx = current.indexOf('\n', end);
+      const blockEnd = lineEndIdx === -1 ? current.length : lineEndIdx;
+      const segment = current.slice(lineStart, blockEnd) || placeholder;
+      const lines = segment.split('\n').map((ln, idx) => {
+        if (prefix === '1. ') {
+          return `${idx + 1}. ${ln.replace(/^\d+\.\s+|^[-*]\s+/, '')}`;
+        }
+        return `${prefix}${ln.replace(/^[-*]\s+|^#{1,3}\s+|^>\s+/, '')}`;
+      });
+      const replaced = lines.join('\n');
+      next = `${current.slice(0, lineStart)}${replaced}${current.slice(blockEnd)}`;
+      nextCursor = lineStart + replaced.length;
+    }
+
+    setDoc((prev) => ({
+      ...prev,
+      blocks: prev.blocks.map((b) =>
+        b.id === blockId && b.type === 'columns'
+          ? {
+              ...b,
+              items: b.items.map((it) => (it.id === cellId ? { ...it, body: next } : it)),
+            }
           : b,
       ),
     }));
@@ -921,6 +988,14 @@ export function BlogModule({
                   </button>
                   <button
                     type="button"
+                    onClick={() => addBlock('columns')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-200 bg-white text-neutral-800 text-xs font-semibold hover:bg-neutral-50 cursor-pointer"
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5 text-[#7c3aed]" />
+                    <span>+ Columns &amp; Rows</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => addBlock('text')}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-200 bg-white text-neutral-800 text-xs font-semibold hover:bg-neutral-50 cursor-pointer"
                   >
@@ -981,15 +1056,18 @@ export function BlogModule({
                     ? block.heading || block.body.slice(0, 50) || 'Text section'
                     : block.type === 'image_text'
                       ? block.heading || 'Image + Text split'
-                      : block.type === 'image'
-                        ? block.caption || block.alt || 'Image block'
-                        : block.type === 'html'
-                          ? stripHtmlTags(block.html).slice(0, 55) || 'Custom HTML snippet'
-                          : block.type === 'quote'
-                            ? block.quote.slice(0, 50) || 'Quote'
-                            : block.type === 'cta'
-                              ? block.title || block.buttonLabel || 'Button CTA'
-                              : `${block.variant} (${block.height}px)`;
+                      : block.type === 'columns'
+                        ? block.heading ||
+                          `${block.columns} Col × ${block.rows} Row Grid (${block.items.length} cells)`
+                        : block.type === 'image'
+                          ? block.caption || block.alt || 'Image block'
+                          : block.type === 'html'
+                            ? stripHtmlTags(block.html).slice(0, 55) || 'Custom HTML snippet'
+                            : block.type === 'quote'
+                              ? block.quote.slice(0, 50) || 'Quote'
+                              : block.type === 'cta'
+                                ? block.title || block.buttonLabel || 'Button CTA'
+                                : `${block.variant} (${block.height}px)`;
 
                 return (
                   <div
@@ -2307,6 +2385,796 @@ export function BlogModule({
                           );
                         })()}
 
+                        {block.type === 'columns' && (() => {
+                          const targetCount = block.columns * block.rows;
+                          const updateGridCell = (
+                            cellId: string,
+                            patch: Partial<GridColumnItem>,
+                          ) => {
+                            updateBlock(block.id, (b) =>
+                              b.type === 'columns'
+                                ? {
+                                    ...b,
+                                    items: b.items.map((it) =>
+                                      it.id === cellId ? { ...it, ...patch } : it,
+                                    ),
+                                  }
+                                : b,
+                            );
+                          };
+                          const applyGridDims = (nextCols: 1 | 2 | 3 | 4, nextRows: number) => {
+                            const needed = nextCols * nextRows;
+                            updateBlock(block.id, (b) => {
+                              if (b.type !== 'columns') return b;
+                              const nextItems = [...b.items];
+                              while (nextItems.length < needed) {
+                                nextItems.push(makeDefaultGridCell(nextItems.length + 1));
+                              }
+                              return {
+                                ...b,
+                                columns: nextCols,
+                                rows: nextRows,
+                                items: nextItems,
+                              };
+                            });
+                          };
+
+                          return (
+                            <div className="space-y-4">
+                              {/* Grid Dimensions & Spacing Controls */}
+                              <div className="rounded-xl border border-neutral-200 bg-white p-3.5 space-y-3">
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                  <div className="md:col-span-2">
+                                    <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                      Grid Section Heading (optional)
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={block.heading}
+                                      onChange={(e) =>
+                                        updateBlock(block.id, (b) =>
+                                          b.type === 'columns'
+                                            ? { ...b, heading: e.target.value }
+                                            : b,
+                                        )
+                                      }
+                                      placeholder="e.g. Feature Highlights or Comparison"
+                                      className="w-full px-3 py-2 rounded-xl border border-neutral-200 text-sm"
+                                    />
+                                  </div>
+                                  <div className="flex items-end pb-1.5">
+                                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-neutral-700 cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={block.equalHeight}
+                                        onChange={(e) =>
+                                          updateBlock(block.id, (b) =>
+                                            b.type === 'columns'
+                                              ? { ...b, equalHeight: e.target.checked }
+                                              : b,
+                                          )
+                                        }
+                                        className="w-4 h-4 accent-[#7c3aed]"
+                                      />
+                                      <span>Equal height row cells</span>
+                                    </label>
+                                  </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1 border-t border-neutral-100">
+                                  <div>
+                                    <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                                      Columns (Desktop)
+                                    </label>
+                                    <div className="grid grid-cols-4 gap-1 bg-neutral-50 p-1 rounded-xl border border-neutral-200">
+                                      {([1, 2, 3, 4] as const).map((colCount) => (
+                                        <button
+                                          key={colCount}
+                                          type="button"
+                                          onClick={() => applyGridDims(colCount, block.rows)}
+                                          className={`py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                                            block.columns === colCount
+                                              ? 'bg-neutral-950 text-white'
+                                              : 'text-neutral-600 hover:bg-white'
+                                          }`}
+                                        >
+                                          {colCount}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+
+                                  <div>
+                                    <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                                      Rows ({block.rows})
+                                    </label>
+                                    <div className="grid grid-cols-6 gap-1 bg-neutral-50 p-1 rounded-xl border border-neutral-200">
+                                      {[1, 2, 3, 4, 5, 6].map((rowCount) => (
+                                        <button
+                                          key={rowCount}
+                                          type="button"
+                                          onClick={() => applyGridDims(block.columns, rowCount)}
+                                          className={`py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                                            block.rows === rowCount
+                                              ? 'bg-[#7c3aed] text-white'
+                                              : 'text-neutral-600 hover:bg-white'
+                                          }`}
+                                        >
+                                          {rowCount}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+
+                                  <div>
+                                    <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                                      Column Gap ({block.columnGap}px)
+                                    </label>
+                                    <input
+                                      type="range"
+                                      min={0}
+                                      max={48}
+                                      step={2}
+                                      value={block.columnGap}
+                                      onChange={(e) =>
+                                        updateBlock(block.id, (b) =>
+                                          b.type === 'columns'
+                                            ? { ...b, columnGap: Number(e.target.value) }
+                                            : b,
+                                        )
+                                      }
+                                      className="w-full accent-[#7c3aed] mt-2"
+                                    />
+                                  </div>
+
+                                  <div>
+                                    <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                                      Row Gap ({block.rowGap}px)
+                                    </label>
+                                    <input
+                                      type="range"
+                                      min={0}
+                                      max={48}
+                                      step={2}
+                                      value={block.rowGap}
+                                      onChange={(e) =>
+                                        updateBlock(block.id, (b) =>
+                                          b.type === 'columns'
+                                            ? { ...b, rowGap: Number(e.target.value) }
+                                            : b,
+                                        )
+                                      }
+                                      className="w-full accent-[#f58a4f] mt-2"
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-neutral-100">
+                                  <span className="text-[11px] font-medium text-neutral-500">
+                                    Grid target: {block.columns} cols × {block.rows} rows ({block.items.length} cells active)
+                                  </span>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    {block.items.length > targetCount && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateBlock(block.id, (b) =>
+                                            b.type === 'columns'
+                                              ? {
+                                                  ...b,
+                                                  items: b.items.slice(0, Math.max(1, targetCount)),
+                                                }
+                                              : b,
+                                          )
+                                        }
+                                        className="px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-[11px] font-semibold hover:bg-amber-100 cursor-pointer"
+                                      >
+                                        Trim to {targetCount} cells
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateBlock(block.id, (b) =>
+                                          b.type === 'columns'
+                                            ? {
+                                                ...b,
+                                                items: [
+                                                  ...b.items,
+                                                  makeDefaultGridCell(b.items.length + 1),
+                                                ],
+                                              }
+                                            : b,
+                                        )
+                                      }
+                                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-neutral-950 text-white text-[11px] font-semibold hover:bg-neutral-800 cursor-pointer"
+                                    >
+                                      <Plus className="w-3 h-3" />
+                                      <span>Add Cell</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Editable Cells */}
+                              <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+                                {block.items.map((cell, cIdx) => {
+                                  const refKey = `${block.id}_${cell.id}`;
+                                  const isCellPreview = Boolean(textPreviewMap[refKey]);
+                                  return (
+                                    <div
+                                      key={cell.id}
+                                      className="rounded-xl border border-neutral-200 bg-white p-3.5 space-y-3"
+                                    >
+                                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-neutral-100">
+                                        <span className="font-mono text-xs font-bold text-neutral-800">
+                                          Cell #{cIdx + 1}
+                                        </span>
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          {block.columns >= 2 && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                updateGridCell(cell.id, {
+                                                  colSpan: cell.colSpan === 2 ? 1 : 2,
+                                                })
+                                              }
+                                              className={`px-2 py-0.5 rounded-md border text-[10px] font-bold cursor-pointer ${
+                                                cell.colSpan === 2
+                                                  ? 'bg-[#7c3aed] text-white border-[#7c3aed]'
+                                                  : 'bg-neutral-50 text-neutral-600 border-neutral-200'
+                                              }`}
+                                              title="Span across 2 columns on desktop"
+                                            >
+                                              {cell.colSpan} Col Span
+                                            </button>
+                                          )}
+                                          {block.rows >= 2 && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                updateGridCell(cell.id, {
+                                                  rowSpan: cell.rowSpan === 2 ? 1 : 2,
+                                                })
+                                              }
+                                              className={`px-2 py-0.5 rounded-md border text-[10px] font-bold cursor-pointer ${
+                                                cell.rowSpan === 2
+                                                  ? 'bg-[#f58a4f] text-white border-[#f58a4f]'
+                                                  : 'bg-neutral-50 text-neutral-600 border-neutral-200'
+                                              }`}
+                                              title="Span across 2 rows on desktop"
+                                            >
+                                              {cell.rowSpan} Row Span
+                                            </button>
+                                          )}
+                                          <button
+                                            type="button"
+                                            disabled={cIdx === 0}
+                                            onClick={() =>
+                                              updateBlock(block.id, (b) => {
+                                                if (b.type !== 'columns' || cIdx === 0) return b;
+                                                const next = [...b.items];
+                                                [next[cIdx - 1], next[cIdx]] = [
+                                                  next[cIdx],
+                                                  next[cIdx - 1],
+                                                ];
+                                                return { ...b, items: next };
+                                              })
+                                            }
+                                            className="p-1 rounded text-neutral-500 hover:bg-neutral-100 disabled:opacity-30 cursor-pointer"
+                                            title="Move cell up"
+                                          >
+                                            <ArrowUp className="w-3.5 h-3.5" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={cIdx === block.items.length - 1}
+                                            onClick={() =>
+                                              updateBlock(block.id, (b) => {
+                                                if (
+                                                  b.type !== 'columns' ||
+                                                  cIdx >= b.items.length - 1
+                                                ) {
+                                                  return b;
+                                                }
+                                                const next = [...b.items];
+                                                [next[cIdx], next[cIdx + 1]] = [
+                                                  next[cIdx + 1],
+                                                  next[cIdx],
+                                                ];
+                                                return { ...b, items: next };
+                                              })
+                                            }
+                                            className="p-1 rounded text-neutral-500 hover:bg-neutral-100 disabled:opacity-30 cursor-pointer"
+                                            title="Move cell down"
+                                          >
+                                            <ArrowDown className="w-3.5 h-3.5" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={block.items.length <= 1}
+                                            onClick={() =>
+                                              updateBlock(block.id, (b) =>
+                                                b.type === 'columns' && b.items.length > 1
+                                                  ? {
+                                                      ...b,
+                                                      items: b.items.filter(
+                                                        (it) => it.id !== cell.id,
+                                                      ),
+                                                    }
+                                                  : b,
+                                              )
+                                            }
+                                            className="p-1 rounded text-neutral-400 hover:text-red-600 disabled:opacity-30 cursor-pointer"
+                                            title="Remove cell"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        </div>
+                                      </div>
+
+                                      <div>
+                                        <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                                          Cell Title (optional)
+                                        </label>
+                                        <input
+                                          type="text"
+                                          value={cell.title}
+                                          onChange={(e) =>
+                                            updateGridCell(cell.id, { title: e.target.value })
+                                          }
+                                          className="w-full px-3 py-1.5 rounded-xl border border-neutral-200 text-xs font-medium"
+                                        />
+                                      </div>
+
+                                      {/* Cell Body with Icon Formatting Toolbar */}
+                                      <div>
+                                        <div className="flex items-center justify-between gap-2 mb-1">
+                                          <span className="text-[11px] font-semibold text-neutral-600">
+                                            Cell Content
+                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setTextPreviewMap((prev) => ({
+                                                ...prev,
+                                                [refKey]: !prev[refKey],
+                                              }))
+                                            }
+                                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold cursor-pointer ${
+                                              isCellPreview
+                                                ? 'bg-neutral-950 text-white border-neutral-950'
+                                                : 'bg-neutral-50 text-neutral-600 border-neutral-200'
+                                            }`}
+                                          >
+                                            <Eye className="w-3 h-3" />
+                                            <span>{isCellPreview ? 'Edit' : 'Preview'}</span>
+                                          </button>
+                                        </div>
+
+                                        <div className="flex flex-wrap items-center justify-between gap-1.5 p-1 mb-1.5 rounded-xl bg-neutral-50 border border-neutral-200">
+                                          <div className="flex flex-wrap items-center gap-0.5">
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                formatGridCellBody(
+                                                  block.id,
+                                                  cell.id,
+                                                  'wrap',
+                                                  '**',
+                                                  '**',
+                                                  'bold',
+                                                )
+                                              }
+                                              className="p-1 rounded text-neutral-700 hover:bg-white cursor-pointer"
+                                              title="Bold"
+                                              aria-label="Bold"
+                                            >
+                                              <Bold className="w-3.5 h-3.5" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                formatGridCellBody(
+                                                  block.id,
+                                                  cell.id,
+                                                  'wrap',
+                                                  '*',
+                                                  '*',
+                                                  'italic',
+                                                )
+                                              }
+                                              className="p-1 rounded text-neutral-700 hover:bg-white cursor-pointer"
+                                              title="Italic"
+                                              aria-label="Italic"
+                                            >
+                                              <Italic className="w-3.5 h-3.5" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                formatGridCellBody(
+                                                  block.id,
+                                                  cell.id,
+                                                  'wrap',
+                                                  '[',
+                                                  '](https://)',
+                                                  'link',
+                                                )
+                                              }
+                                              className="p-1 rounded text-neutral-700 hover:bg-white cursor-pointer"
+                                              title="Insert Link"
+                                              aria-label="Insert Link"
+                                            >
+                                              <Link2 className="w-3.5 h-3.5" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                formatGridCellBody(
+                                                  block.id,
+                                                  cell.id,
+                                                  'wrap',
+                                                  '`',
+                                                  '`',
+                                                  'code',
+                                                )
+                                              }
+                                              className="p-1 rounded text-neutral-700 hover:bg-white cursor-pointer"
+                                              title="Inline Code"
+                                              aria-label="Inline Code"
+                                            >
+                                              <Code className="w-3.5 h-3.5" />
+                                            </button>
+                                            <span
+                                              className="w-px h-3.5 bg-neutral-200 mx-0.5"
+                                              aria-hidden="true"
+                                            />
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                formatGridCellBody(
+                                                  block.id,
+                                                  cell.id,
+                                                  'line',
+                                                  '- ',
+                                                  '',
+                                                  'Item',
+                                                )
+                                              }
+                                              className="p-1 rounded text-neutral-700 hover:bg-white cursor-pointer"
+                                              title="Bullet List"
+                                              aria-label="Bullet List"
+                                            >
+                                              <List className="w-3.5 h-3.5" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                formatGridCellBody(
+                                                  block.id,
+                                                  cell.id,
+                                                  'line',
+                                                  '1. ',
+                                                  '',
+                                                  'Item',
+                                                )
+                                              }
+                                              className="p-1 rounded text-neutral-700 hover:bg-white cursor-pointer"
+                                              title="Numbered List"
+                                              aria-label="Numbered List"
+                                            >
+                                              <ListOrdered className="w-3.5 h-3.5" />
+                                            </button>
+                                          </div>
+                                          <div className="flex items-center gap-0.5 pl-1 border-l border-neutral-200">
+                                            <Type className="w-3 h-3 text-neutral-400 mr-0.5" />
+                                            {(['sm', 'base', 'lg'] as const).map((fs) => (
+                                              <button
+                                                key={fs}
+                                                type="button"
+                                                onClick={() =>
+                                                  updateGridCell(cell.id, { fontSize: fs })
+                                                }
+                                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                                                  cell.fontSize === fs
+                                                    ? 'bg-neutral-950 text-white'
+                                                    : 'text-neutral-600 hover:bg-white'
+                                                }`}
+                                              >
+                                                {fs === 'sm' ? 'S' : fs === 'lg' ? 'L' : 'M'}
+                                              </button>
+                                            ))}
+                                          </div>
+                                        </div>
+
+                                        {isCellPreview ? (
+                                          <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 min-h-[84px]">
+                                            <RichMarkdown
+                                              content={cell.body}
+                                              fontSize={cell.fontSize}
+                                              compact
+                                            />
+                                          </div>
+                                        ) : (
+                                          <textarea
+                                            ref={(el) => {
+                                              bodyTextareaRefs.current[refKey] = el;
+                                            }}
+                                            rows={3}
+                                            value={cell.body}
+                                            onChange={(e) =>
+                                              updateGridCell(cell.id, { body: e.target.value })
+                                            }
+                                            className="w-full px-3 py-2 rounded-xl border border-neutral-200 text-xs leading-relaxed"
+                                          />
+                                        )}
+                                      </div>
+
+                                      {/* Optional Cell Image */}
+                                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-neutral-100">
+                                        <div>
+                                          <label className="block text-[10px] font-semibold text-neutral-600 mb-1">
+                                            Image Placement
+                                          </label>
+                                          <select
+                                            value={cell.imagePosition}
+                                            onChange={(e) =>
+                                              updateGridCell(cell.id, {
+                                                imagePosition: e.target.value as
+                                                  | 'top'
+                                                  | 'bottom'
+                                                  | 'none',
+                                              })
+                                            }
+                                            className="w-full px-2 py-1.5 rounded-lg border border-neutral-200 bg-white text-[11px]"
+                                          >
+                                            <option value="top">Top</option>
+                                            <option value="bottom">Bottom</option>
+                                            <option value="none">Hide Image</option>
+                                          </select>
+                                        </div>
+                                        <div className="sm:col-span-2">
+                                          <label className="block text-[10px] font-semibold text-neutral-600 mb-1">
+                                            Image URL (optional)
+                                          </label>
+                                          <div className="flex gap-1.5">
+                                            <input
+                                              type="text"
+                                              value={cell.imageUrl}
+                                              onChange={(e) =>
+                                                updateGridCell(cell.id, {
+                                                  imageUrl: e.target.value,
+                                                })
+                                              }
+                                              placeholder="/uploads/..."
+                                              className="flex-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 text-[11px] font-mono min-w-0"
+                                            />
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setPickerTarget({
+                                                  kind: 'grid-cell',
+                                                  blockId: block.id,
+                                                  cellId: cell.id,
+                                                })
+                                              }
+                                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-neutral-50 text-[11px] font-semibold hover:bg-neutral-100 cursor-pointer shrink-0"
+                                            >
+                                              <ImageIcon className="w-3 h-3" />
+                                              <span>Pick</span>
+                                            </button>
+                                          </div>
+                                        </div>
+                                      </div>
+
+                                      {cell.imageUrl.trim() && cell.imagePosition !== 'none' && (
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                          <input
+                                            type="text"
+                                            value={cell.alt}
+                                            onChange={(e) =>
+                                              updateGridCell(cell.id, { alt: e.target.value })
+                                            }
+                                            placeholder="Image Alt Text (SEO)"
+                                            className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 text-[11px]"
+                                          />
+                                          <div className="flex items-center gap-2">
+                                            <span className="text-[10px] font-semibold text-neutral-500 shrink-0">
+                                              Img Radius ({cell.imageRounded}px)
+                                            </span>
+                                            <input
+                                              type="range"
+                                              min={0}
+                                              max={28}
+                                              step={2}
+                                              value={cell.imageRounded}
+                                              onChange={(e) =>
+                                                updateGridCell(cell.id, {
+                                                  imageRounded: Number(e.target.value),
+                                                })
+                                              }
+                                              className="flex-1 accent-[#7c3aed]"
+                                            />
+                                          </div>
+                                        </div>
+                                      )}
+
+                                      {/* Cell Align, Padding, Bg, Border & Button */}
+                                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-neutral-100">
+                                        <div>
+                                          <label className="block text-[10px] font-semibold text-neutral-500 mb-1">
+                                            Align
+                                          </label>
+                                          <div className="grid grid-cols-4 gap-0.5 bg-neutral-50 p-0.5 rounded-lg border border-neutral-200">
+                                            {(
+                                              [
+                                                ['left', AlignLeft],
+                                                ['center', AlignCenter],
+                                                ['right', AlignRight],
+                                                ['justify', AlignJustify],
+                                              ] as const
+                                            ).map(([val, Icon]) => (
+                                              <button
+                                                key={val}
+                                                type="button"
+                                                onClick={() =>
+                                                  updateGridCell(cell.id, { textAlign: val })
+                                                }
+                                                className={`py-1 rounded flex items-center justify-center cursor-pointer ${
+                                                  cell.textAlign === val
+                                                    ? 'bg-neutral-950 text-white'
+                                                    : 'text-neutral-500'
+                                                }`}
+                                                title={`Align ${val}`}
+                                              >
+                                                <Icon className="w-3 h-3" />
+                                              </button>
+                                            ))}
+                                          </div>
+                                        </div>
+
+                                        <div>
+                                          <label className="block text-[10px] font-semibold text-neutral-500 mb-1">
+                                            Padding X / Y
+                                          </label>
+                                          <div className="grid grid-cols-2 gap-1">
+                                            <input
+                                              type="number"
+                                              min={0}
+                                              max={48}
+                                              value={cell.paddingX}
+                                              onChange={(e) =>
+                                                updateGridCell(cell.id, {
+                                                  paddingX: Number(e.target.value) || 0,
+                                                })
+                                              }
+                                              className="w-full px-1.5 py-1 rounded-lg border border-neutral-200 text-[11px] font-mono"
+                                            />
+                                            <input
+                                              type="number"
+                                              min={0}
+                                              max={48}
+                                              value={cell.paddingY}
+                                              onChange={(e) =>
+                                                updateGridCell(cell.id, {
+                                                  paddingY: Number(e.target.value) || 0,
+                                                })
+                                              }
+                                              className="w-full px-1.5 py-1 rounded-lg border border-neutral-200 text-[11px] font-mono"
+                                            />
+                                          </div>
+                                        </div>
+
+                                        <div>
+                                          <label className="block text-[10px] font-semibold text-neutral-500 mb-1">
+                                            Background
+                                          </label>
+                                          <div className="flex flex-wrap items-center gap-1">
+                                            {BG_PRESETS.slice(0, 5).map((p) => (
+                                              <button
+                                                key={p.label}
+                                                type="button"
+                                                onClick={() =>
+                                                  updateGridCell(cell.id, { bgColor: p.value })
+                                                }
+                                                style={{
+                                                  backgroundColor:
+                                                    p.value === 'transparent'
+                                                      ? '#ffffff'
+                                                      : p.value,
+                                                }}
+                                                className={`w-5 h-5 rounded border text-[9px] font-bold flex items-center justify-center cursor-pointer ${
+                                                  cell.bgColor === p.value
+                                                    ? 'ring-2 ring-[#7c3aed] border-[#7c3aed]'
+                                                    : 'border-neutral-300'
+                                                }`}
+                                                title={p.label}
+                                              >
+                                                {p.value === 'transparent' ? '×' : ''}
+                                              </button>
+                                            ))}
+                                            <input
+                                              type="color"
+                                              value={
+                                                cell.bgColor.startsWith('#')
+                                                  ? cell.bgColor
+                                                  : '#ffffff'
+                                              }
+                                              onChange={(e) =>
+                                                updateGridCell(cell.id, {
+                                                  bgColor: e.target.value,
+                                                })
+                                              }
+                                              className="w-5 h-5 rounded border border-neutral-300 p-0 cursor-pointer"
+                                            />
+                                          </div>
+                                        </div>
+
+                                        <div>
+                                          <label className="block text-[10px] font-semibold text-neutral-500 mb-1">
+                                            Radius / Border
+                                          </label>
+                                          <div className="flex items-center gap-1.5">
+                                            <input
+                                              type="number"
+                                              min={0}
+                                              max={32}
+                                              value={cell.borderRadius}
+                                              onChange={(e) =>
+                                                updateGridCell(cell.id, {
+                                                  borderRadius: Number(e.target.value) || 0,
+                                                })
+                                              }
+                                              className="w-12 px-1.5 py-1 rounded-lg border border-neutral-200 text-[11px] font-mono"
+                                            />
+                                            <label className="inline-flex items-center gap-1 text-[11px] text-neutral-700 cursor-pointer">
+                                              <input
+                                                type="checkbox"
+                                                checked={cell.border}
+                                                onChange={(e) =>
+                                                  updateGridCell(cell.id, {
+                                                    border: e.target.checked,
+                                                  })
+                                                }
+                                                className="accent-[#7c3aed]"
+                                              />
+                                              <span>Bdr</span>
+                                            </label>
+                                          </div>
+                                        </div>
+                                      </div>
+
+                                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                        <input
+                                          type="text"
+                                          value={cell.buttonLabel}
+                                          onChange={(e) =>
+                                            updateGridCell(cell.id, {
+                                              buttonLabel: e.target.value,
+                                            })
+                                          }
+                                          placeholder="Link label (optional)"
+                                          className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 text-[11px]"
+                                        />
+                                        <input
+                                          type="text"
+                                          value={cell.buttonUrl}
+                                          onChange={(e) =>
+                                            updateGridCell(cell.id, { buttonUrl: e.target.value })
+                                          }
+                                          placeholder="Link URL (/apps or https://...)"
+                                          className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 text-[11px] font-mono"
+                                        />
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })()}
+
                         {block.type === 'divider' && (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
@@ -3079,6 +3947,24 @@ export function BlogModule({
                   ? {
                       ...b,
                       html: `${b.html}${b.html && !b.html.endsWith('\n') ? '\n' : ''}${imgTag}`,
+                    }
+                  : b,
+              );
+            } else if (pickerTarget.kind === 'grid-cell') {
+              updateBlock(pickerTarget.blockId, (b) =>
+                b.type === 'columns'
+                  ? {
+                      ...b,
+                      items: b.items.map((it) =>
+                        it.id === pickerTarget.cellId
+                          ? {
+                              ...it,
+                              imageUrl: url,
+                              imagePosition: it.imagePosition === 'none' ? 'top' : it.imagePosition,
+                              alt: it.alt?.trim() ? it.alt : altText || it.alt,
+                            }
+                          : it,
+                      ),
                     }
                   : b,
               );

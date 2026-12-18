@@ -69,28 +69,33 @@ export function ThardLogoMark({
   logoUrl,
   brandName,
   size = 'md',
+  tone = 'dark',
 }: {
   logoUrl?: string | null;
   brandName: string;
   size?: 'sm' | 'md';
+  tone?: 'dark' | 'light';
 }) {
-  const dim = size === 'sm' ? 'w-9 h-9 rounded-[11px]' : 'w-10 h-10 rounded-[13px]';
   if (logoUrl) {
     return (
       <img
         src={logoUrl}
         alt={`${brandName} logo`}
         referrerPolicy="no-referrer"
-        className={`${dim} object-cover bg-neutral-950 shrink-0`}
+        className={`${
+          size === 'sm' ? 'h-8 max-w-[140px]' : 'h-9 sm:h-10 max-w-[180px]'
+        } w-auto object-contain shrink-0`}
       />
     );
   }
   return (
     <span
-      className={`${dim} bg-neutral-950 text-white inline-flex items-center justify-center shrink-0 shadow-sm`}
+      className={`${size === 'sm' ? 'w-7 h-7' : 'w-8 h-8'} ${
+        tone === 'light' ? 'text-white' : 'text-neutral-950'
+      } inline-flex items-center justify-center shrink-0`}
       aria-hidden="true"
     >
-      <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none">
+      <svg viewBox="4 5 16 15" className="w-full h-full" fill="none">
         <path
           d="M5 7.5C5 6.67 5.67 6 6.5 6H17.5C18.33 6 19 6.67 19 7.5C19 8.33 18.33 9 17.5 9H13.5V17.5C13.5 18.33 12.83 19 12 19C11.17 19 10.5 18.33 10.5 17.5V9H6.5C5.67 9 5 8.33 5 7.5Z"
           fill="currentColor"

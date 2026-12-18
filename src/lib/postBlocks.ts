@@ -92,6 +92,40 @@ export interface HtmlPostBlock {
   style: BlockSpacingStyle;
 }
 
+export interface GridColumnItem {
+  id: string;
+  title: string;
+  body: string;
+  fontSize: 'sm' | 'base' | 'lg';
+  imageUrl: string;
+  alt: string;
+  imagePosition: 'top' | 'bottom' | 'none';
+  imageRounded: number;
+  colSpan: 1 | 2;
+  rowSpan: 1 | 2;
+  textAlign: TextAlignOption;
+  paddingX: number;
+  paddingY: number;
+  bgColor: string;
+  borderRadius: number;
+  border: boolean;
+  buttonLabel: string;
+  buttonUrl: string;
+}
+
+export interface ColumnsPostBlock {
+  id: string;
+  type: 'columns';
+  heading: string;
+  columns: 1 | 2 | 3 | 4;
+  rows: number;
+  columnGap: number;
+  rowGap: number;
+  equalHeight: boolean;
+  items: GridColumnItem[];
+  style: BlockSpacingStyle;
+}
+
 export type PostBlock =
   | TextPostBlock
   | ImagePostBlock
@@ -99,7 +133,8 @@ export type PostBlock =
   | QuotePostBlock
   | CtaPostBlock
   | DividerPostBlock
-  | HtmlPostBlock;
+  | HtmlPostBlock
+  | ColumnsPostBlock;
 
 export interface PostPageStyle {
   containerWidth: 'narrow' | 'medium' | 'wide' | 'full';
@@ -166,6 +201,29 @@ export const DEFAULT_POST_META: PostSeoMeta = {
 
 export function createBlockId(): string {
   return `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function makeDefaultGridCell(index = 1): GridColumnItem {
+  return {
+    id: `cell_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+    title: `Column ${index}`,
+    body: 'Add concise highlights, feature details, or takeaways for this cell.',
+    fontSize: 'sm',
+    imageUrl: '',
+    alt: '',
+    imagePosition: 'top',
+    imageRounded: 12,
+    colSpan: 1,
+    rowSpan: 1,
+    textAlign: 'left',
+    paddingX: 18,
+    paddingY: 18,
+    bgColor: '#ffffff',
+    borderRadius: 16,
+    border: true,
+    buttonLabel: '',
+    buttonUrl: '',
+  };
 }
 
 export function makeDefaultBlock(type: PostBlock['type']): PostBlock {
@@ -258,6 +316,19 @@ export function makeDefaultBlock(type: PostBlock['type']): PostBlock {
         id,
         type: 'html',
         html: `<h2>Custom HTML Post Section</h2>\n<p>Write or paste <b>Blogger-style HTML</b> here — headings, paragraphs, <a href="/apps">links</a>, lists, images, tables, or styled callouts.</p>\n<ul>\n  <li>Supports standard HTML tags like &lt;h2&gt;, &lt;p&gt;, &lt;b&gt;, &lt;a&gt;, &lt;img&gt;, and &lt;ul&gt;</li>\n  <li>Automatically sanitized and responsive across desktop &amp; mobile</li>\n</ul>`,
+        style: { ...DEFAULT_BLOCK_STYLE },
+      };
+    case 'columns':
+      return {
+        id,
+        type: 'columns',
+        heading: '',
+        columns: 2,
+        rows: 1,
+        columnGap: 16,
+        rowGap: 16,
+        equalHeight: true,
+        items: [makeDefaultGridCell(1), makeDefaultGridCell(2)],
         style: { ...DEFAULT_BLOCK_STYLE },
       };
   }
@@ -464,6 +535,56 @@ export function parsePostDocument(rawContent: string): PostDocumentV2 | null {
               style,
             };
           }
+          if (blk.type === 'columns') {
+            const cols =
+              blk.columns === 1 || blk.columns === 3 || blk.columns === 4 ? blk.columns : 2;
+            const rows = clampNum(blk.rows, 1, 6, 1);
+            const rawItems: unknown[] = Array.isArray(blk.items) ? blk.items : [];
+            const items: GridColumnItem[] = rawItems
+              .filter((it): it is Partial<GridColumnItem> => Boolean(it && typeof it === 'object'))
+              .slice(0, 24)
+              .map((it, idx) => ({
+                id: typeof it.id === 'string' && it.id ? it.id : `cell_${id}_${idx}`,
+                title: String(it.title || ''),
+                body: String(it.body || ''),
+                fontSize: it.fontSize === 'base' || it.fontSize === 'lg' ? it.fontSize : 'sm',
+                imageUrl: String(it.imageUrl || ''),
+                alt: String(it.alt || ''),
+                imagePosition:
+                  it.imagePosition === 'bottom' || it.imagePosition === 'none'
+                    ? it.imagePosition
+                    : 'top',
+                imageRounded: clampNum(it.imageRounded, 0, 32, 12),
+                colSpan: it.colSpan === 2 ? 2 : 1,
+                rowSpan: it.rowSpan === 2 ? 2 : 1,
+                textAlign:
+                  it.textAlign === 'center' ||
+                  it.textAlign === 'right' ||
+                  it.textAlign === 'justify'
+                    ? it.textAlign
+                    : 'left',
+                paddingX: clampNum(it.paddingX, 0, 48, 18),
+                paddingY: clampNum(it.paddingY, 0, 48, 18),
+                bgColor:
+                  typeof it.bgColor === 'string' && it.bgColor.trim() ? it.bgColor : '#ffffff',
+                borderRadius: clampNum(it.borderRadius, 0, 32, 16),
+                border: it.border !== false,
+                buttonLabel: String(it.buttonLabel || ''),
+                buttonUrl: String(it.buttonUrl || ''),
+              }));
+            return {
+              id,
+              type: 'columns',
+              heading: String(blk.heading || ''),
+              columns: cols,
+              rows,
+              columnGap: clampNum(blk.columnGap, 0, 48, 16),
+              rowGap: clampNum(blk.rowGap, 0, 48, 16),
+              equalHeight: blk.equalHeight !== false,
+              items: items.length > 0 ? items : [makeDefaultGridCell(1), makeDefaultGridCell(2)],
+              style,
+            };
+          }
           return null;
         })
         .filter((b): b is PostBlock => Boolean(b));
@@ -596,6 +717,9 @@ export function extractPlainSummary(rawContent: string): string {
       if (b.type === 'quote') return `${b.quote} ${b.author}`;
       if (b.type === 'cta') return `${b.title} ${b.description}`;
       if (b.type === 'html') return stripHtmlTags(b.html);
+      if (b.type === 'columns') {
+        return `${b.heading} ${b.items.map((it) => `${it.title} ${it.body}`).join(' ')}`;
+      }
       return '';
     })
     .join(' ')

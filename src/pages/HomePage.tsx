@@ -443,15 +443,15 @@ export function HomePage() {
 
       {/* 9. Latest Blog Posts */}
       {siteSettings.blogVisible !== false && latestPosts.length > 0 && (
-      <section id="blog" className="w-full py-9 sm:py-11 bg-white">
+      <section id="blog" className="w-full py-7 sm:py-9 bg-white">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
         <Reveal>
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-4">
           <div>
-            <p className="text-xs font-semibold tracking-wide text-[#f58a4f] mb-1.5">
+            <p className="text-xs font-semibold tracking-wide text-[#f58a4f] mb-1">
               Studio Journal
             </p>
-            <h2 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950">
+            <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-neutral-950">
               Latest blog posts
             </h2>
           </div>
@@ -465,43 +465,45 @@ export function HomePage() {
         </div>
         </Reveal>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {latestPosts.map((post, idx) => {
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 sm:gap-3">
+          {latestPosts.slice(0, 5).map((post, idx) => {
             const postMeta = extractPostMeta(post.content);
             return (
-              <Reveal key={post.id} delay={idx * 75} className="flex">
+              <Reveal key={post.id} delay={idx * 65} className="flex">
               <Link
                 to={`/blog/${post.slug}`}
-                className="group w-full rounded-[20px] bg-white border border-neutral-200/90 overflow-hidden hover:-translate-y-1 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.16)] transition-all duration-200 flex flex-col"
+                className="group w-full rounded-[14px] bg-white border border-neutral-200/90 overflow-hidden hover:-translate-y-1 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.16)] transition-all duration-200 flex flex-col"
               >
-                <div className="aspect-[4/3] w-full overflow-hidden bg-neutral-100">
+                <div className="aspect-square w-full overflow-hidden bg-neutral-100 shrink-0">
                   <ResilientImage
                     src={post.coverImage}
                     alt={postMeta.coverAlt || post.title}
-                    className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                    className="w-full h-full object-cover object-center group-hover:scale-[1.04] transition-transform duration-300"
                     fallbackClassName="w-full h-full"
                   />
                 </div>
-                <div className="p-4 sm:p-5 flex flex-col flex-1">
-                  <h3 className="font-display text-lg font-bold tracking-tight text-neutral-950 group-hover:text-[#7c3aed] transition-colors mb-1.5 line-clamp-2">
+                <div className="p-2 sm:p-2.5 flex flex-col flex-1 bg-white">
+                  <h3 className="font-display text-xs sm:text-[13px] font-bold tracking-tight text-neutral-950 group-hover:text-[#7c3aed] transition-colors mb-1 line-clamp-2 leading-snug">
                     {post.title}
                   </h3>
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-500 mb-2.5">
-                    <span className="font-medium text-neutral-700">{post.category}</span>
+                  <div className="flex flex-wrap items-center gap-1 text-[10px] sm:text-[11px] text-neutral-500">
+                    <span className="font-medium text-neutral-700 truncate max-w-[82px]">
+                      {post.category}
+                    </span>
                     <span aria-hidden="true">·</span>
                     <time dateTime={post.publishedAt}>{formatDate(post.publishedAt)}</time>
                     {postMeta.showLabelsPublic &&
-                      postMeta.labels.slice(0, 2).map((label) => (
+                      postMeta.labels.slice(0, 1).map((label) => (
                         <span
                           key={label}
-                          className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#7c3aed]/10 text-[#7c3aed] text-[11px] font-semibold"
+                          className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#7c3aed]/10 text-[#7c3aed] text-[10px] font-semibold"
                         >
                           {label}
                         </span>
                       ))}
                   </div>
                   {postMeta.showExcerptPublic !== false && post.excerpt?.trim() && (
-                    <p className="text-sm text-neutral-600 leading-relaxed line-clamp-3">
+                    <p className="mt-1 text-[11px] text-neutral-600 leading-snug line-clamp-1">
                       {post.excerpt}
                     </p>
                   )}

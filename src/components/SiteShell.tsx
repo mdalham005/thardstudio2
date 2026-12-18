@@ -306,7 +306,11 @@ export function SiteShell({
         aria-label={`${siteSettings.brandName} home`}
       >
         {showLogo && (
-          <ThardLogoMark logoUrl={siteSettings.logoUrl} brandName={siteSettings.brandName} />
+          <ThardLogoMark
+            logoUrl={siteSettings.logoUrl}
+            brandName={siteSettings.brandName}
+            tone={darkText ? 'light' : 'dark'}
+          />
         )}
         {showName && (
           <span
@@ -586,6 +590,7 @@ export function SiteShell({
                         logoUrl={siteSettings.logoUrl}
                         brandName={siteSettings.brandName}
                         size="sm"
+                        tone={isFooterDark ? 'light' : 'dark'}
                       />
                     )}
                     {footerCfg.showBrandName && (
