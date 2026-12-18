@@ -1,0 +1,154 @@
+import {
+  Activity,
+  Bell,
+  Calendar,
+  Compass,
+  Download,
+  ExternalLink,
+  Flame,
+  Github,
+  Globe,
+  Laptop,
+  Layers,
+  Lightbulb,
+  Moon,
+  NotebookPen,
+  Palette,
+  Rocket,
+  ShieldCheck,
+  Smartphone,
+  Sparkles,
+  Wallet,
+  Zap,
+} from 'lucide-react';
+
+export function DynamicIcon({
+  name,
+  className = 'w-5 h-5',
+}: {
+  name?: string | null;
+  className?: string;
+}) {
+  switch ((name || '').toLowerCase()) {
+    case 'flame':
+      return <Flame className={className} />;
+    case 'wallet':
+      return <Wallet className={className} />;
+    case 'notebook':
+      return <NotebookPen className={className} />;
+    case 'moon':
+      return <Moon className={className} />;
+    case 'lightbulb':
+      return <Lightbulb className={className} />;
+    case 'layers':
+      return <Layers className={className} />;
+    case 'rocket':
+      return <Rocket className={className} />;
+    case 'palette':
+      return <Palette className={className} />;
+    case 'smartphone':
+      return <Smartphone className={className} />;
+    case 'shield':
+      return <ShieldCheck className={className} />;
+    case 'activity':
+      return <Activity className={className} />;
+    case 'bell':
+      return <Bell className={className} />;
+    case 'calendar':
+      return <Calendar className={className} />;
+    case 'compass':
+      return <Compass className={className} />;
+    case 'zap':
+      return <Zap className={className} />;
+    default:
+      return <Sparkles className={className} />;
+  }
+}
+
+export function ThardLogoMark({
+  logoUrl,
+  brandName,
+  size = 'md',
+}: {
+  logoUrl?: string | null;
+  brandName: string;
+  size?: 'sm' | 'md';
+}) {
+  const dim = size === 'sm' ? 'w-9 h-9 rounded-[11px]' : 'w-10 h-10 rounded-[13px]';
+  if (logoUrl) {
+    return (
+      <img
+        src={logoUrl}
+        alt={`${brandName} logo`}
+        referrerPolicy="no-referrer"
+        className={`${dim} object-cover bg-neutral-950 shrink-0`}
+      />
+    );
+  }
+  return (
+    <span
+      className={`${dim} bg-neutral-950 text-white inline-flex items-center justify-center shrink-0 shadow-sm`}
+      aria-hidden="true"
+    >
+      <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none">
+        <path
+          d="M5 7.5C5 6.67 5.67 6 6.5 6H17.5C18.33 6 19 6.67 19 7.5C19 8.33 18.33 9 17.5 9H13.5V17.5C13.5 18.33 12.83 19 12 19C11.17 19 10.5 18.33 10.5 17.5V9H6.5C5.67 9 5 8.33 5 7.5Z"
+          fill="currentColor"
+        />
+        <circle cx="17" cy="16" r="2.2" fill="url(#thardGrad)" />
+        <defs>
+          <linearGradient id="thardGrad" x1="14.8" y1="13.8" x2="19.2" y2="18.2" gradientUnits="userSpaceOnUse">
+            <stop stopColor="#8b5cf6" />
+            <stop offset="1" stopColor="#f58a4f" />
+          </linearGradient>
+        </defs>
+      </svg>
+    </span>
+  );
+}
+
+export function AppleIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+      <path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z" />
+    </svg>
+  );
+}
+
+export function PlayStoreIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+      <path d="M3.609 1.814L13.792 12 3.61 22.186a1.75 1.75 0 0 1-.61-1.335V3.149c0-.517.224-.995.609-1.335zm11.24 11.24l2.755 2.755-11.01 6.322 8.255-9.077zm3.896-1.984l2.224 1.278c.64.368.64 1.286 0 1.654l-2.224 1.278-2.99-2.99 2.99-1.22zM6.594 1.869l11.01 6.322-2.755 2.755L6.594 1.869z" />
+    </svg>
+  );
+}
+
+export function DownloadButtonIcon({
+  name,
+  className = 'w-3.5 h-3.5',
+}: {
+  name?: string | null;
+  className?: string;
+}) {
+  switch ((name || '').toLowerCase()) {
+    case 'apple':
+      return <AppleIcon className={className} />;
+    case 'playstore':
+      return <PlayStoreIcon className={className} />;
+    case 'globe':
+    case 'web':
+      return <Globe className={className} />;
+    case 'laptop':
+    case 'desktop':
+      return <Laptop className={className} />;
+    case 'smartphone':
+      return <Smartphone className={className} />;
+    case 'github':
+      return <Github className={className} />;
+    case 'external':
+      return <ExternalLink className={className} />;
+    case 'download':
+    default:
+      return <Download className={className} />;
+  }
+}

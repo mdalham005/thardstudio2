@@ -1,0 +1,2758 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import dotenv from 'dotenv';
+import express from 'express';
+import { and, asc, count, desc, eq, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { db, isDbConfigured } from './src/db/index.ts';
+import { mockStore, nextMockId } from './src/db/mockStore.ts';
+import {
+  apps,
+  blogPosts,
+  contactMessages,
+  customPages,
+  heroSettings,
+  mediaItems,
+  offerSettings,
+  pricingPlans,
+  sectionsItems,
+  siteSettings,
+  siteVisits,
+  upcomingApps,
+  users,
+} from './src/db/schema.ts';
+import { ensureSeeded } from './src/db/seed.ts';
+import {
+  escapeCsvCell,
+  hashPassword,
+  isSafeUrl,
+  safeEqual,
+  signSessionToken,
+  verifyPassword,
+} from './src/lib/security.ts';
+import { requireAdmin, requireAuth, type AuthRequest } from './src/middleware/auth.ts';
+
+dotenv.config();
+
+const app = express();
+const PORT = Number(process.env['PORT'] || 3000);
+const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
+const DIST_DIR = path.resolve(process.cwd(), 'dist');
+
+if (!fs.existsSync(UPLOADS_DIR)) {
+  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+}
+
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '8mb' }));
+app.use('/uploads', express.static(UPLOADS_DIR));
+
+function parseIdParam(raw: unknown): number | null {
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+function isValidImageMagic(mimeType: string, buf: Buffer): boolean {
+  if (buf.byteLength < 12) return false;
+  if (mimeType === 'image/png') {
+    return buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  }
+  if (mimeType === 'image/jpeg') {
+    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (mimeType === 'image/gif') {
+    const header = buf.subarray(0, 6).toString('ascii');
+    return header === 'GIF87a' || header === 'GIF89a';
+  }
+  if (mimeType === 'image/webp') {
+    return (
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  return false;
+}
+
+function safeHref(val: string): boolean {
+  return isSafeUrl(val);
+}
+
+const safeUrlSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .refine(safeHref, { message: 'URL must start with /, #, mailto:, http://, or https://' });
+
+// Helper for published posts filter
+function publishedFilter() {
+  const now = new Date();
+  return or(
+    eq(blogPosts.status, 'published'),
+    and(eq(blogPosts.status, 'scheduled'), lte(blogPosts.publishedAt, now)),
+  );
+}
+
+// ---------- SEO SITEMAP & ROBOTS ----------
+app.get('/robots.txt', (req, res) => {
+  const origin = process.env['APP_URL'] || `${req.protocol}://${req.get('host')}`;
+  res.type('text/plain').send(
+    `User-agent: *\nAllow: /\nDisallow: /admin\nSitemap: ${origin.replace(/\/$/, '')}/sitemap.xml\n`,
+  );
+});
+
+app.get('/sitemap.xml', async (req, res) => {
+  try {
+    const origin = (process.env['APP_URL'] || `${req.protocol}://${req.get('host')}`).replace(
+      /\/$/,
+      '',
+    );
+    if (!isDbConfigured) {
+      const nowTime = Date.now();
+      const pages = [...mockStore.customPages]
+        .filter((pg) => pg.status === 'published')
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
+      const publishedPageMap = new Map<number, string>(pages.map((pg) => [pg.id, pg.slug]));
+      const posts = mockStore.blogPosts
+        .filter(
+          (p) => p.status === 'published' || (p.status === 'scheduled' && p.publishedAt.getTime() <= nowTime),
+        )
+        .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime());
+      const postUrls = posts.flatMap((p) => {
+        if (p.pageId !== null) {
+          const parentSlug = publishedPageMap.get(p.pageId);
+          if (!parentSlug) return [];
+          return [
+            `<url><loc>${origin}/${encodeURIComponent(parentSlug)}/${encodeURIComponent(p.slug)}</loc><lastmod>${p.updatedAt.toISOString()}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>`,
+          ];
+        }
+        return [
+          `<url><loc>${origin}/blog/${encodeURIComponent(p.slug)}</loc><lastmod>${p.updatedAt.toISOString()}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>`,
+        ];
+      });
+      const urls = [
+        `<url><loc>${origin}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>`,
+        `<url><loc>${origin}/apps</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>`,
+        `<url><loc>${origin}/blog</loc><changefreq>daily</changefreq><priority>0.8</priority></url>`,
+        ...(mockStore.siteSettings.privacyPolicyJson?.enabled !== false
+          ? [`<url><loc>${origin}/privacy-policy</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>`]
+          : []),
+        ...pages.map(
+          (pg) =>
+            `<url><loc>${origin}/${encodeURIComponent(pg.slug)}</loc><lastmod>${pg.updatedAt.toISOString()}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`,
+        ),
+        ...postUrls,
+      ];
+      res
+        .type('application/xml')
+        .send(
+          `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>`,
+        );
+      return;
+    }
+    await ensureSeeded();
+    const [posts, pages] = await Promise.all([
+      db
+        .select({ slug: blogPosts.slug, pageId: blogPosts.pageId, updatedAt: blogPosts.updatedAt })
+        .from(blogPosts)
+        .where(publishedFilter())
+        .orderBy(desc(blogPosts.publishedAt)),
+      db
+        .select({ id: customPages.id, slug: customPages.slug, updatedAt: customPages.updatedAt })
+        .from(customPages)
+        .where(eq(customPages.status, 'published'))
+        .orderBy(asc(customPages.sortOrder)),
+    ]);
+
+    const publishedPageMap = new Map<number, string>(pages.map((pg) => [pg.id, pg.slug]));
+    const postUrls = posts.flatMap((p) => {
+      if (p.pageId !== null) {
+        const parentSlug = publishedPageMap.get(p.pageId);
+        if (!parentSlug) return [];
+        return [
+          `<url><loc>${origin}/${encodeURIComponent(parentSlug)}/${encodeURIComponent(p.slug)}</loc><lastmod>${p.updatedAt.toISOString()}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>`,
+        ];
+      }
+      return [
+        `<url><loc>${origin}/blog/${encodeURIComponent(p.slug)}</loc><lastmod>${p.updatedAt.toISOString()}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>`,
+      ];
+    });
+
+    const [siteRow] = await db.select({ privacyPolicyJson: siteSettings.privacyPolicyJson }).from(siteSettings).limit(1);
+    const urls = [
+      `<url><loc>${origin}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>`,
+      `<url><loc>${origin}/apps</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>`,
+      `<url><loc>${origin}/blog</loc><changefreq>daily</changefreq><priority>0.8</priority></url>`,
+      ...(siteRow?.privacyPolicyJson?.enabled !== false
+        ? [`<url><loc>${origin}/privacy-policy</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>`]
+        : []),
+      ...pages.map(
+        (pg) =>
+          `<url><loc>${origin}/${encodeURIComponent(pg.slug)}</loc><lastmod>${pg.updatedAt.toISOString()}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`,
+      ),
+      ...postUrls,
+    ];
+
+    res
+      .type('application/xml')
+      .send(
+        `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>`,
+      );
+  } catch (error) {
+    console.error('Sitemap generation failed:', error);
+    res.status(500).send('Failed to generate sitemap');
+  }
+});
+
+// ---------- PUBLIC API ----------
+app.get('/api/public/site', async (_req, res) => {
+  try {
+    if (!isDbConfigured) {
+      const nowTime = Date.now();
+      const latestPosts = [...mockStore.blogPosts]
+        .filter(
+          (p) =>
+            p.pageId === null &&
+            (p.status === 'published' || (p.status === 'scheduled' && p.publishedAt.getTime() <= nowTime)),
+        )
+        .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime())
+        .slice(0, 3);
+      res.json({
+        siteSettings: mockStore.siteSettings,
+        heroSettings: mockStore.heroSettings,
+        offerSettings: mockStore.offerSettings,
+        apps: mockStore.apps
+          .filter((a) => a.visible)
+          .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id),
+        upcomingApps: mockStore.upcomingApps
+          .filter((a) => a.visible)
+          .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id),
+        howWeWork: mockStore.sectionsItems
+          .filter((s) => s.sectionType === 'how_we_work')
+          .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id),
+        services: mockStore.sectionsItems
+          .filter((s) => s.sectionType === 'services')
+          .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id),
+        faq: mockStore.sectionsItems
+          .filter((s) => s.sectionType === 'faq')
+          .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id),
+        pricingPlans: [...mockStore.pricingPlans].sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id),
+        customPages: mockStore.customPages
+          .filter((p) => p.status === 'published')
+          .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id),
+        latestPosts,
+      });
+      return;
+    }
+    await ensureSeeded();
+    const [
+      [site],
+      [hero],
+      [offer],
+      appRows,
+      upcomingAppRows,
+      sectionRows,
+      planRows,
+      pageRows,
+      latestPosts,
+    ] = await Promise.all([
+      db.select().from(siteSettings).limit(1),
+      db.select().from(heroSettings).limit(1),
+      db.select().from(offerSettings).limit(1),
+      db
+        .select()
+        .from(apps)
+        .where(eq(apps.visible, true))
+        .orderBy(asc(apps.sortOrder), asc(apps.id)),
+      db
+        .select()
+        .from(upcomingApps)
+        .where(eq(upcomingApps.visible, true))
+        .orderBy(asc(upcomingApps.sortOrder), asc(upcomingApps.id)),
+      db.select().from(sectionsItems).orderBy(asc(sectionsItems.sortOrder), asc(sectionsItems.id)),
+      db.select().from(pricingPlans).orderBy(asc(pricingPlans.sortOrder), asc(pricingPlans.id)),
+      db
+        .select()
+        .from(customPages)
+        .where(eq(customPages.status, 'published'))
+        .orderBy(asc(customPages.sortOrder), asc(customPages.id)),
+      db
+        .select()
+        .from(blogPosts)
+        .where(and(publishedFilter(), isNull(blogPosts.pageId)))
+        .orderBy(desc(blogPosts.publishedAt))
+        .limit(3),
+    ]);
+
+    res.json({
+      siteSettings: site,
+      heroSettings: hero,
+      offerSettings: offer,
+      apps: appRows,
+      upcomingApps: upcomingAppRows,
+      howWeWork: sectionRows.filter((s) => s.sectionType === 'how_we_work'),
+      services: sectionRows.filter((s) => s.sectionType === 'services'),
+      faq: sectionRows.filter((s) => s.sectionType === 'faq'),
+      pricingPlans: planRows,
+      customPages: pageRows,
+      latestPosts,
+    });
+  } catch (error) {
+    console.error('Failed to load public site data:', error);
+    res.status(500).json({ error: 'Unable to load website content. Please try again shortly.' });
+  }
+});
+
+app.get('/api/public/pages/:slug', async (req, res) => {
+  try {
+    if (!isDbConfigured) {
+      const slug = (req.params['slug'] || '').toLowerCase();
+      const page = mockStore.customPages.find(
+        (p) => p.slug === slug && p.status === 'published',
+      );
+      if (!page) {
+        res.status(404).json({ error: 'Page not found' });
+        return;
+      }
+      const category = typeof req.query['category'] === 'string' ? req.query['category'].trim() : '';
+      const pageNum = Math.max(1, Number(req.query['page'] || 1));
+      const limit = Math.min(24, Math.max(1, Number(req.query['limit'] || 6)));
+      const nowTime = Date.now();
+      const allPublished = mockStore.blogPosts
+        .filter(
+          (p) =>
+            p.pageId === page.id &&
+            (p.status === 'published' || (p.status === 'scheduled' && p.publishedAt.getTime() <= nowTime)),
+        )
+        .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime());
+      const categories = Array.from(new Set(allPublished.map((p) => p.category))).sort();
+      const filtered =
+        category && category !== 'All'
+          ? allPublished.filter((p) => p.category === category)
+          : allPublished;
+      const offset = (pageNum - 1) * limit;
+      res.json({
+        page,
+        posts: filtered.slice(offset, offset + limit),
+        categories,
+        total: filtered.length,
+        pageNum,
+        totalPages: Math.max(1, Math.ceil(filtered.length / limit)),
+      });
+      return;
+    }
+    await ensureSeeded();
+    const slug = (req.params['slug'] || '').toLowerCase();
+    const [page] = await db
+      .select()
+      .from(customPages)
+      .where(and(eq(customPages.slug, slug), eq(customPages.status, 'published')))
+      .limit(1);
+
+    if (!page) {
+      res.status(404).json({ error: 'Page not found' });
+      return;
+    }
+
+    const category = typeof req.query['category'] === 'string' ? req.query['category'].trim() : '';
+    const pageNum = Math.max(1, Number(req.query['page'] || 1));
+    const limit = Math.min(24, Math.max(1, Number(req.query['limit'] || 6)));
+    const offset = (pageNum - 1) * limit;
+
+    const baseCondition = and(publishedFilter(), eq(blogPosts.pageId, page.id));
+    const whereClause =
+      category && category !== 'All'
+        ? and(baseCondition, eq(blogPosts.category, category))
+        : baseCondition;
+
+    const [posts, [{ value: total }], catRows] = await Promise.all([
+      db
+        .select()
+        .from(blogPosts)
+        .where(whereClause)
+        .orderBy(desc(blogPosts.publishedAt))
+        .limit(limit)
+        .offset(offset),
+      db.select({ value: count() }).from(blogPosts).where(whereClause),
+      db
+        .selectDistinct({ category: blogPosts.category })
+        .from(blogPosts)
+        .where(baseCondition)
+        .orderBy(asc(blogPosts.category)),
+    ]);
+
+    res.json({
+      page,
+      posts,
+      categories: catRows.map((c) => c.category),
+      total,
+      pageNum,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    });
+  } catch (error) {
+    console.error('Failed to load custom page:', error);
+    res.status(500).json({ error: 'Unable to load page.' });
+  }
+});
+
+app.get('/api/public/blog', async (req, res) => {
+  try {
+    if (!isDbConfigured) {
+      const category = typeof req.query['category'] === 'string' ? req.query['category'].trim() : '';
+      const page = Math.max(1, Number(req.query['page'] || 1));
+      const limit = Math.min(24, Math.max(1, Number(req.query['limit'] || 6)));
+      const nowTime = Date.now();
+      const allPublished = mockStore.blogPosts
+        .filter(
+          (p) =>
+            p.pageId === null &&
+            (p.status === 'published' || (p.status === 'scheduled' && p.publishedAt.getTime() <= nowTime)),
+        )
+        .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime());
+      const categories = Array.from(new Set(allPublished.map((p) => p.category))).sort();
+      const filtered =
+        category && category !== 'All'
+          ? allPublished.filter((p) => p.category === category)
+          : allPublished;
+      const offset = (page - 1) * limit;
+      res.json({
+        posts: filtered.slice(offset, offset + limit),
+        categories,
+        total: filtered.length,
+        page,
+        totalPages: Math.max(1, Math.ceil(filtered.length / limit)),
+      });
+      return;
+    }
+    await ensureSeeded();
+    const category = typeof req.query['category'] === 'string' ? req.query['category'].trim() : '';
+    const page = Math.max(1, Number(req.query['page'] || 1));
+    const limit = Math.min(24, Math.max(1, Number(req.query['limit'] || 6)));
+    const offset = (page - 1) * limit;
+
+    const baseCondition = and(publishedFilter(), isNull(blogPosts.pageId));
+    const whereClause =
+      category && category !== 'All'
+        ? and(baseCondition, eq(blogPosts.category, category))
+        : baseCondition;
+
+    const [posts, [{ value: total }], catRows] = await Promise.all([
+      db
+        .select()
+        .from(blogPosts)
+        .where(whereClause)
+        .orderBy(desc(blogPosts.publishedAt))
+        .limit(limit)
+        .offset(offset),
+      db.select({ value: count() }).from(blogPosts).where(whereClause),
+      db
+        .selectDistinct({ category: blogPosts.category })
+        .from(blogPosts)
+        .where(baseCondition)
+        .orderBy(asc(blogPosts.category)),
+    ]);
+
+    res.json({
+      posts,
+      categories: catRows.map((c) => c.category),
+      total,
+      page,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    });
+  } catch (error) {
+    console.error('Failed to load blog posts:', error);
+    res.status(500).json({ error: 'Unable to load blog posts.' });
+  }
+});
+
+app.get('/api/public/blog/:slug', async (req, res) => {
+  try {
+    if (!isDbConfigured) {
+      const slug = req.params['slug'] || '';
+      const nowTime = Date.now();
+      const post = mockStore.blogPosts.find(
+        (p) =>
+          p.slug === slug &&
+          (p.status === 'published' || (p.status === 'scheduled' && p.publishedAt.getTime() <= nowTime)),
+      );
+      if (!post) {
+        res.status(404).json({ error: 'Article not found' });
+        return;
+      }
+      let parentPage = null;
+      if (post.pageId !== null) {
+        const foundPage = mockStore.customPages.find(
+          (pg) => pg.id === post.pageId && pg.status === 'published',
+        );
+        if (!foundPage) {
+          res.status(404).json({ error: 'Article not found' });
+          return;
+        }
+        parentPage = foundPage;
+      }
+      const relatedPosts = mockStore.blogPosts
+        .filter(
+          (p) =>
+            p.id !== post.id &&
+            p.pageId === post.pageId &&
+            (p.status === 'published' || (p.status === 'scheduled' && p.publishedAt.getTime() <= nowTime)),
+        )
+        .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime())
+        .slice(0, 3);
+      res.json({ post, page: parentPage, relatedPosts });
+      return;
+    }
+    await ensureSeeded();
+    const slug = req.params['slug'] || '';
+    const [post] = await db
+      .select()
+      .from(blogPosts)
+      .where(and(eq(blogPosts.slug, slug), publishedFilter()))
+      .limit(1);
+
+    if (!post) {
+      res.status(404).json({ error: 'Article not found' });
+      return;
+    }
+
+    let parentPage = null;
+    if (post.pageId !== null) {
+      const [foundPage] = await db
+        .select()
+        .from(customPages)
+        .where(and(eq(customPages.id, post.pageId), eq(customPages.status, 'published')))
+        .limit(1);
+      if (!foundPage) {
+        res.status(404).json({ error: 'Article not found' });
+        return;
+      }
+      parentPage = foundPage;
+    }
+
+    const relatedPosts = await db
+      .select()
+      .from(blogPosts)
+      .where(
+        and(
+          publishedFilter(),
+          ne(blogPosts.id, post.id),
+          post.pageId ? eq(blogPosts.pageId, post.pageId) : isNull(blogPosts.pageId),
+        ),
+      )
+      .orderBy(desc(blogPosts.publishedAt))
+      .limit(3);
+
+    res.json({ post, page: parentPage, relatedPosts });
+  } catch (error) {
+    console.error('Failed to load article:', error);
+    res.status(500).json({ error: 'Unable to load article.' });
+  }
+});
+
+const contactSchema = z.object({
+  name: z.string().trim().min(2, 'Please enter your name').max(120),
+  email: z.string().trim().email('Please enter a valid email address').max(160),
+  subject: z.string().trim().min(2, 'Please enter a subject').max(200),
+  message: z.string().trim().min(10, 'Message must be at least 10 characters').max(3000),
+});
+
+app.post('/api/public/contact', async (req, res) => {
+  try {
+    const parsed = contactSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Invalid form submission',
+      });
+      return;
+    }
+
+    if (!isDbConfigured) {
+      const id = nextMockId();
+      mockStore.contactMessages.unshift({
+        id,
+        name: parsed.data.name,
+        email: parsed.data.email,
+        subject: parsed.data.subject,
+        message: parsed.data.message,
+        isRead: false,
+        createdAt: new Date(),
+      });
+      res.status(201).json({ message: 'Thank you! Your message has been received.', id });
+      return;
+    }
+
+    await ensureSeeded();
+
+    const [created] = await db
+      .insert(contactMessages)
+      .values({
+        name: parsed.data.name,
+        email: parsed.data.email,
+        subject: parsed.data.subject,
+        message: parsed.data.message,
+      })
+      .returning();
+
+    res.status(201).json({ message: 'Thank you! Your message has been received.', id: created.id });
+  } catch (error) {
+    console.error('Failed to save contact message:', error);
+    res.status(500).json({ error: 'Unable to send message right now. Please try again.' });
+  }
+});
+
+app.post('/api/public/visit', async (req, res) => {
+  try {
+    const rawPath = typeof req.body?.path === 'string' ? req.body.path.slice(0, 200) : '/';
+    const rawRef =
+      typeof req.body?.referrer === 'string' ? req.body.referrer.slice(0, 300) : null;
+    if (!isDbConfigured) {
+      mockStore.siteVisits.push({
+        id: nextMockId(),
+        path: rawPath,
+        referrer: rawRef,
+        visitedAt: new Date(),
+      });
+      res.status(204).end();
+      return;
+    }
+    await db.insert(siteVisits).values({ path: rawPath, referrer: rawRef });
+    res.status(204).end();
+  } catch {
+    res.status(204).end();
+  }
+});
+
+// ---------- AUTH ROUTES ----------
+const loginSchema = z.object({
+  name: z.string().trim().min(1, 'Admin name is required').max(160).optional(),
+  identifier: z.string().trim().min(1).max(160).optional(),
+  password: z.string().min(1, 'Password is required'),
+  securityKey: z.string().min(1, 'Security key is required'),
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    await ensureSeeded();
+    const parsed = loginSchema.safeParse(req.body);
+    const rawName = parsed.success
+      ? (parsed.data.name || parsed.data.identifier || '').trim()
+      : '';
+
+    if (!parsed.success || !rawName) {
+      res.status(400).json({ error: 'Please enter admin name, password, and security key.' });
+      return;
+    }
+
+    const expectedSecurityKey = process.env['ADMIN_SECURITY_KEY']?.trim();
+    if (!expectedSecurityKey) {
+      res.status(503).json({
+        error: 'Admin login requires ADMIN_SECURITY_KEY to be configured in server environment variables.',
+      });
+      return;
+    }
+
+    if (!safeEqual(parsed.data.securityKey.trim(), expectedSecurityKey)) {
+      res.status(401).json({ error: 'Invalid admin credentials or security key.' });
+      return;
+    }
+
+    const lowerId = rawName.toLowerCase();
+    const envAdminName = process.env['ADMIN_NAME']?.trim();
+    const envAdminPassword = process.env['ADMIN_PASSWORD']?.trim();
+
+    if (
+      envAdminName &&
+      envAdminPassword &&
+      safeEqual(lowerId, envAdminName.toLowerCase()) &&
+      safeEqual(parsed.data.password, envAdminPassword)
+    ) {
+      const slugName = envAdminName.toLowerCase().replace(/[^a-z0-9]+/g, '') || 'admin';
+      const adminEmail = envAdminName.includes('@')
+        ? envAdminName.toLowerCase()
+        : `${slugName}@thardstudio.com`;
+
+      if (!isDbConfigured) {
+        let adminUser = mockStore.users.find((u) => u.email.toLowerCase() === adminEmail);
+        if (!adminUser) {
+          adminUser = {
+            id: nextMockId(),
+            uid: null,
+            name: envAdminName,
+            email: adminEmail,
+            passwordHash: null,
+            role: 'admin',
+            avatarUrl: null,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          };
+          mockStore.users.push(adminUser);
+        } else {
+          adminUser.name = envAdminName;
+          adminUser.role = 'admin';
+          adminUser.updatedAt = new Date();
+        }
+        const token = signSessionToken({
+          userId: adminUser.id,
+          email: adminUser.email,
+          role: 'admin',
+        });
+        res.json({
+          token,
+          user: { id: adminUser.id, name: adminUser.name, email: adminUser.email, role: 'admin' },
+        });
+        return;
+      }
+
+      const [adminUser] = await db
+        .insert(users)
+        .values({
+          name: envAdminName,
+          email: adminEmail,
+          role: 'admin',
+        })
+        .onConflictDoUpdate({
+          target: users.email,
+          set: {
+            name: envAdminName,
+            role: 'admin',
+            updatedAt: new Date(),
+          },
+        })
+        .returning({
+          id: users.id,
+          name: users.name,
+          email: users.email,
+          role: users.role,
+        });
+
+      const token = signSessionToken({
+        userId: adminUser.id,
+        email: adminUser.email,
+        role: 'admin',
+      });
+      res.json({ token, user: { ...adminUser, role: 'admin' } });
+      return;
+    }
+
+    const matchedUsers = !isDbConfigured
+      ? mockStore.users.filter(
+          (u) => u.name.toLowerCase() === lowerId || u.email.toLowerCase() === lowerId,
+        )
+      : await db
+          .select()
+          .from(users)
+          .where(
+            or(
+              sql`lower(${users.name}) = ${lowerId}`,
+              sql`lower(${users.email}) = ${lowerId}`,
+            ),
+          );
+
+    const user = matchedUsers.find(
+      (candidate) => candidate.passwordHash && verifyPassword(parsed.data.password, candidate.passwordHash),
+    );
+
+    if (!user) {
+      res.status(401).json({ error: 'Invalid admin credentials or security key.' });
+      return;
+    }
+
+    const role = user.role === 'admin' ? 'admin' : 'editor';
+    const token = signSessionToken({ userId: user.id, email: user.email, role });
+    res.json({
+      token,
+      user: { id: user.id, name: user.name, email: user.email, role },
+    });
+  } catch (error) {
+    console.error('Login failed:', error);
+    res.status(500).json({ error: 'Sign in failed. Please try again.' });
+  }
+});
+
+app.get('/api/auth/me', requireAuth, async (req: AuthRequest, res) => {
+  res.json({ user: req.authUser });
+});
+
+// ---------- ADMIN DASHBOARD ----------
+app.get('/api/admin/dashboard', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const isAdmin = req.authUser?.role === 'admin';
+    if (!isDbConfigured) {
+      const nowTime = Date.now();
+      const publishedPosts = mockStore.blogPosts.filter(
+        (p) => p.status === 'published' || (p.status === 'scheduled' && p.publishedAt.getTime() <= nowTime),
+      ).length;
+      const recentMessages = isAdmin
+        ? [...mockStore.contactMessages]
+            .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+            .slice(0, 5)
+        : [];
+      const recentPosts = [...mockStore.blogPosts]
+        .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
+        .slice(0, 5);
+      res.json({
+        counts: {
+          totalPosts: mockStore.blogPosts.length,
+          publishedPosts,
+          totalMessages: isAdmin ? mockStore.contactMessages.length : 0,
+          unreadMessages: isAdmin ? mockStore.contactMessages.filter((m) => !m.isRead).length : 0,
+          totalVisits: mockStore.siteVisits.length,
+          totalApps: mockStore.apps.length,
+          totalMedia: mockStore.mediaItems.length,
+        },
+        recentMessages,
+        recentPosts,
+      });
+      return;
+    }
+
+    await ensureSeeded();
+    const [
+      [{ value: totalPosts }],
+      [{ value: publishedPosts }],
+      [{ value: totalMessages }],
+      [{ value: unreadMessages }],
+      [{ value: totalVisits }],
+      [{ value: totalApps }],
+      [{ value: totalMedia }],
+      recentMessages,
+      recentPosts,
+    ] = await Promise.all([
+      db.select({ value: count() }).from(blogPosts),
+      db.select({ value: count() }).from(blogPosts).where(publishedFilter()),
+      isAdmin ? db.select({ value: count() }).from(contactMessages) : Promise.resolve([{ value: 0 }]),
+      isAdmin
+        ? db.select({ value: count() }).from(contactMessages).where(eq(contactMessages.isRead, false))
+        : Promise.resolve([{ value: 0 }]),
+      db.select({ value: count() }).from(siteVisits),
+      db.select({ value: count() }).from(apps),
+      db.select({ value: count() }).from(mediaItems),
+      isAdmin
+        ? db.select().from(contactMessages).orderBy(desc(contactMessages.createdAt)).limit(5)
+        : Promise.resolve([]),
+      db.select().from(blogPosts).orderBy(desc(blogPosts.updatedAt)).limit(5),
+    ]);
+
+    res.json({
+      counts: {
+        totalPosts,
+        publishedPosts,
+        totalMessages,
+        unreadMessages,
+        totalVisits,
+        totalApps,
+        totalMedia,
+      },
+      recentMessages,
+      recentPosts,
+    });
+  } catch (error) {
+    console.error('Dashboard fetch failed:', error);
+    res.status(500).json({ error: 'Unable to load dashboard stats.' });
+  }
+});
+
+// ---------- SITE SETTINGS (ADMIN) ----------
+const siteVisibilitySchema = z.object({
+  heroVisible: z.boolean().optional(),
+  offerBarVisible: z.boolean().optional(),
+  logoStripVisible: z.boolean().optional(),
+  appsVisible: z.boolean().optional(),
+  upcomingAppsVisible: z.boolean().optional(),
+  howWeWorkVisible: z.boolean().optional(),
+  servicesVisible: z.boolean().optional(),
+  pricingVisible: z.boolean().optional(),
+  faqVisible: z.boolean().optional(),
+  blogVisible: z.boolean().optional(),
+  contactVisible: z.boolean().optional(),
+});
+
+const hexOrEmptySchema = z
+  .string()
+  .trim()
+  .refine((v) => v === '' || /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(v), {
+    message: 'Color must be a valid hex code like #ffffff or empty',
+  });
+
+const headerConfigSchema = z.object({
+  showLogo: z.boolean().default(true),
+  showBrandName: z.boolean().default(true),
+  sticky: z.boolean().default(false),
+  transparentOnHero: z.boolean().default(true),
+  backgroundColor: hexOrEmptySchema.default(''),
+  textColor: hexOrEmptySchema.default(''),
+  borderBottom: z.boolean().default(true),
+  topMargin: z.enum(['none', 'sm', 'md', 'lg']).default('md'),
+  paddingY: z.enum(['compact', 'normal', 'spacious']).default('normal'),
+  alignment: z.enum(['between', 'center', 'left']).default('between'),
+  showContactButton: z.boolean().default(true),
+  showCtaButton: z.boolean().default(false),
+  ctaLabel: z.string().trim().max(40).default('Get Started'),
+  ctaHref: safeUrlSchema.or(z.literal('')).default('#contact'),
+  showMoreMenu: z.boolean().default(true),
+  moreMenuLabel: z.string().trim().max(30).default('More'),
+  moreMenuIncludeCustomPages: z.boolean().default(true),
+  moreMenuLinks: z
+    .array(z.object({ label: z.string().trim().min(1).max(60), href: safeUrlSchema }))
+    .default([
+      { label: 'Apps', href: '/apps' },
+      { label: 'Privacy Policy', href: '/privacy-policy' },
+      { label: 'Contact', href: '#contact' },
+    ]),
+});
+
+const footerConfigSchema = z.object({
+  theme: z.enum(['light', 'warm', 'dark', 'custom']).default('light'),
+  backgroundColor: hexOrEmptySchema.default(''),
+  textColor: hexOrEmptySchema.default(''),
+  showBrandColumn: z.boolean().default(true),
+  showLogo: z.boolean().default(true),
+  showBrandName: z.boolean().default(true),
+  showDescription: z.boolean().default(true),
+  showSocialLinks: z.boolean().default(true),
+  columnsCount: z.union([z.literal(2), z.literal(3), z.literal(4)]).default(3),
+  paddingY: z.enum(['compact', 'normal', 'spacious']).default('normal'),
+  showTagline: z.boolean().default(true),
+  showCopyright: z.boolean().default(true),
+  copyrightText: z.string().trim().max(180).default(''),
+  showPrivacyLink: z.boolean().default(true),
+  privacyLinkLabel: z.string().trim().max(60).default('Privacy Policy'),
+  bottomNote: z.string().trim().max(180).default(''),
+});
+
+const privacyPolicySchema = z.object({
+  enabled: z.boolean().default(true),
+  title: z.string().trim().min(1).max(120),
+  subtitle: z.string().trim().max(300).default(''),
+  lastUpdated: z.string().trim().max(60).default(''),
+  content: z.string().trim().min(1).max(40000),
+  seoTitle: z.string().trim().max(140).default(''),
+  seoDescription: z.string().trim().max(260).default(''),
+});
+
+const siteSettingsSchema = z.object({
+  brandName: z.string().trim().min(1).max(80),
+  tagline: z.string().trim().min(1).max(140),
+  description: z.string().trim().min(1).max(500),
+  logoUrl: safeUrlSchema.nullable(),
+  seoTitle: z.string().trim().min(1).max(120),
+  seoDescription: z.string().trim().min(1).max(260),
+  heroVisible: z.boolean().default(true),
+  offerBarVisible: z.boolean().default(true),
+  logoStripVisible: z.boolean().default(true),
+  appsVisible: z.boolean().default(true),
+  upcomingAppsVisible: z.boolean().default(true),
+  howWeWorkVisible: z.boolean().default(true),
+  servicesVisible: z.boolean().default(true),
+  pricingVisible: z.boolean().default(true),
+  faqVisible: z.boolean().default(true),
+  blogVisible: z.boolean().default(true),
+  contactVisible: z.boolean().default(true),
+  navLinksJson: z.array(z.object({ label: z.string().trim().min(1), href: safeUrlSchema })),
+  footerLinksJson: z.array(
+    z.object({
+      title: z.string().trim().min(1),
+      links: z.array(z.object({ label: z.string().trim().min(1), href: safeUrlSchema })),
+    }),
+  ),
+  socialLinksJson: z.array(z.object({ platform: z.string().trim().min(1), url: safeUrlSchema })),
+  headerConfigJson: headerConfigSchema.nullable().optional(),
+  footerConfigJson: footerConfigSchema.nullable().optional(),
+  privacyPolicyJson: privacyPolicySchema.nullable().optional(),
+});
+
+const headerFooterUpdateSchema = z.object({
+  navLinksJson: z.array(z.object({ label: z.string().trim().min(1), href: safeUrlSchema })),
+  footerLinksJson: z.array(
+    z.object({
+      title: z.string().trim().min(1),
+      links: z.array(z.object({ label: z.string().trim().min(1), href: safeUrlSchema })),
+    }),
+  ),
+  socialLinksJson: z.array(z.object({ platform: z.string().trim().min(1), url: safeUrlSchema })),
+  headerConfigJson: headerConfigSchema,
+  footerConfigJson: footerConfigSchema,
+});
+
+app.get('/api/admin/site', requireAuth, requireAdmin, async (_req, res) => {
+  if (!isDbConfigured) {
+    res.json(mockStore.siteSettings);
+    return;
+  }
+  await ensureSeeded();
+  const [site] = await db.select().from(siteSettings).limit(1);
+  res.json(site);
+});
+
+app.put('/api/admin/site', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const parsed = siteSettingsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid settings' });
+      return;
+    }
+    if (!isDbConfigured) {
+      mockStore.siteSettings = {
+        ...mockStore.siteSettings,
+        ...parsed.data,
+        headerConfigJson: parsed.data.headerConfigJson ?? mockStore.siteSettings.headerConfigJson,
+        footerConfigJson: parsed.data.footerConfigJson ?? mockStore.siteSettings.footerConfigJson,
+        privacyPolicyJson: parsed.data.privacyPolicyJson ?? mockStore.siteSettings.privacyPolicyJson,
+        updatedAt: new Date(),
+      };
+      res.json(mockStore.siteSettings);
+      return;
+    }
+    const [existing] = await db.select().from(siteSettings).limit(1);
+    const [updated] = await db
+      .update(siteSettings)
+      .set({ ...parsed.data, updatedAt: new Date() })
+      .where(eq(siteSettings.id, existing.id))
+      .returning();
+    res.json(updated);
+  } catch (error) {
+    console.error('Update site settings failed:', error);
+    res.status(500).json({ error: 'Failed to update site settings' });
+  }
+});
+
+app.patch('/api/admin/site/header-footer', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const parsed = headerFooterUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Invalid header or footer configuration',
+      });
+      return;
+    }
+    if (!isDbConfigured) {
+      mockStore.siteSettings = {
+        ...mockStore.siteSettings,
+        ...parsed.data,
+        updatedAt: new Date(),
+      };
+      res.json(mockStore.siteSettings);
+      return;
+    }
+    await ensureSeeded();
+    const [existing] = await db.select().from(siteSettings).limit(1);
+    const [updated] = await db
+      .update(siteSettings)
+      .set({ ...parsed.data, updatedAt: new Date() })
+      .where(eq(siteSettings.id, existing.id))
+      .returning();
+    res.json(updated);
+  } catch (error) {
+    console.error('Update header/footer settings failed:', error);
+    res.status(500).json({ error: 'Failed to update header & footer settings' });
+  }
+});
+
+app.patch('/api/admin/site/privacy', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const parsed = privacyPolicySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Invalid privacy policy fields',
+      });
+      return;
+    }
+    if (!isDbConfigured) {
+      mockStore.siteSettings = {
+        ...mockStore.siteSettings,
+        privacyPolicyJson: parsed.data,
+        updatedAt: new Date(),
+      };
+      res.json(mockStore.siteSettings);
+      return;
+    }
+    await ensureSeeded();
+    const [existing] = await db.select().from(siteSettings).limit(1);
+    const [updated] = await db
+      .update(siteSettings)
+      .set({ privacyPolicyJson: parsed.data, updatedAt: new Date() })
+      .where(eq(siteSettings.id, existing.id))
+      .returning();
+    res.json(updated);
+  } catch (error) {
+    console.error('Update privacy policy failed:', error);
+    res.status(500).json({ error: 'Failed to update privacy policy' });
+  }
+});
+
+app.patch('/api/admin/site/visibility', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const parsed = siteVisibilitySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid visibility flags' });
+      return;
+    }
+    if (!isDbConfigured) {
+      mockStore.siteSettings = {
+        ...mockStore.siteSettings,
+        ...parsed.data,
+        updatedAt: new Date(),
+      };
+      res.json(mockStore.siteSettings);
+      return;
+    }
+    await ensureSeeded();
+    const [existing] = await db.select().from(siteSettings).limit(1);
+    const [updated] = await db
+      .update(siteSettings)
+      .set({ ...parsed.data, updatedAt: new Date() })
+      .where(eq(siteSettings.id, existing.id))
+      .returning();
+    res.json(updated);
+  } catch (error) {
+    console.error('Update section visibility failed:', error);
+    res.status(500).json({ error: 'Failed to update section visibility' });
+  }
+});
+
+// ---------- HERO SETTINGS (ADMIN) ----------
+const heroSchema = z.object({
+  line1: z.string().trim().min(1).max(80),
+  line2Gradient: z.string().trim().min(1).max(80),
+  line3: z.string().trim().min(1).max(80),
+  paragraph: z.string().trim().min(1).max(500),
+  primaryBtnLabel: z.string().trim().min(1).max(60),
+  primaryBtnHref: safeUrlSchema,
+  secondaryBtnLabel: z.string().trim().min(1).max(60),
+  secondaryBtnHref: safeUrlSchema,
+  perksJson: z.array(z.string().trim().min(1).max(60)).min(1).max(5),
+  ratingScore: z.string().trim().min(1).max(30),
+  ratingLabel: z.string().trim().min(1).max(60),
+  phoneAppName: z.string().trim().min(1).max(60),
+  phoneStatLabel: z.string().trim().min(1).max(60),
+  phoneStatValue: z.string().trim().min(1).max(30),
+  phoneItemsJson: z.array(
+    z.object({
+      title: z.string().trim().min(1).max(80),
+      subtitle: z.string().trim().min(1).max(80),
+      metric: z.string().trim().min(1).max(30),
+    }),
+  ),
+  floatingCardAppName: z.string().trim().min(1).max(60),
+  floatingCardText: z.string().trim().min(1).max(200),
+});
+
+app.get('/api/admin/hero', requireAuth, requireAdmin, async (_req, res) => {
+  if (!isDbConfigured) {
+    res.json(mockStore.heroSettings);
+    return;
+  }
+  await ensureSeeded();
+  const [hero] = await db.select().from(heroSettings).limit(1);
+  res.json(hero);
+});
+
+app.put('/api/admin/hero', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const parsed = heroSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid hero data' });
+      return;
+    }
+    if (!isDbConfigured) {
+      mockStore.heroSettings = { ...mockStore.heroSettings, ...parsed.data, updatedAt: new Date() };
+      res.json(mockStore.heroSettings);
+      return;
+    }
+    const [existing] = await db.select().from(heroSettings).limit(1);
+    const [updated] = await db
+      .update(heroSettings)
+      .set({ ...parsed.data, updatedAt: new Date() })
+      .where(eq(heroSettings.id, existing.id))
+      .returning();
+    res.json(updated);
+  } catch (error) {
+    console.error('Update hero failed:', error);
+    res.status(500).json({ error: 'Failed to update hero settings' });
+  }
+});
+
+// ---------- OFFER SETTINGS (ADMIN) ----------
+const offerSchema = z.object({
+  enabled: z.boolean(),
+  text: z.string().trim().min(1).max(220),
+  linkLabel: z.string().trim().min(1).max(60),
+  linkHref: safeUrlSchema,
+  endsAt: z.string().nullable().optional(),
+});
+
+app.get('/api/admin/offer', requireAuth, requireAdmin, async (_req, res) => {
+  if (!isDbConfigured) {
+    res.json(mockStore.offerSettings);
+    return;
+  }
+  await ensureSeeded();
+  const [offer] = await db.select().from(offerSettings).limit(1);
+  res.json(offer);
+});
+
+app.put('/api/admin/offer', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const parsed = offerSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid offer data' });
+      return;
+    }
+    const endsAtDate = parsed.data.endsAt ? new Date(parsed.data.endsAt) : null;
+    const validEndsAt = endsAtDate && !Number.isNaN(endsAtDate.getTime()) ? endsAtDate : null;
+    if (!isDbConfigured) {
+      mockStore.offerSettings = {
+        ...mockStore.offerSettings,
+        enabled: parsed.data.enabled,
+        text: parsed.data.text,
+        linkLabel: parsed.data.linkLabel,
+        linkHref: parsed.data.linkHref,
+        endsAt: validEndsAt ? validEndsAt.toISOString() : null,
+        updatedAt: new Date(),
+      };
+      res.json(mockStore.offerSettings);
+      return;
+    }
+    const [existing] = await db.select().from(offerSettings).limit(1);
+    const [updated] = await db
+      .update(offerSettings)
+      .set({
+        enabled: parsed.data.enabled,
+        text: parsed.data.text,
+        linkLabel: parsed.data.linkLabel,
+        linkHref: parsed.data.linkHref,
+        endsAt: validEndsAt,
+        updatedAt: new Date(),
+      })
+      .where(eq(offerSettings.id, existing.id))
+      .returning();
+    res.json(updated);
+  } catch (error) {
+    console.error('Update offer failed:', error);
+    res.status(500).json({ error: 'Failed to update offer bar' });
+  }
+});
+
+// ---------- APPS MANAGER (ADMIN) ----------
+const appDownloadLinkSchema = z.object({
+  label: z.string().trim().max(40).default(''),
+  url: safeUrlSchema.refine((u) => u.length > 0, { message: 'Button URL is required' }),
+  iconKey: z.string().trim().min(1).max(40).default('download'),
+  iconOnly: z.boolean().default(false),
+});
+
+const appItemSchema = z
+  .object({
+    name: z.string().trim().max(80).default(''),
+    slug: z.string().trim().min(1).max(80),
+    category: z.string().trim().max(60).default(''),
+    shortDescription: z.string().trim().max(300).default(''),
+    iconKey: z.string().trim().min(1).max(40).default('sparkles'),
+    iconUrl: safeUrlSchema.nullable().optional(),
+    iconOnly: z.boolean().default(false),
+    accentColor: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, 'Use hex color like #7c3aed'),
+    screenshotsJson: z.array(safeUrlSchema).default([]),
+    appStoreUrl: safeUrlSchema.default(''),
+    playStoreUrl: safeUrlSchema.default(''),
+    downloadLinksJson: z.array(appDownloadLinkSchema).default([]),
+    featuredInHero: z.boolean().default(true),
+    visible: z.boolean().default(true),
+    sortOrder: z.number().int().default(0),
+  })
+  .superRefine((data, ctx) => {
+    if (!data.iconOnly && !data.name.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['name'],
+        message: 'App name is required unless icon-only mode is enabled',
+      });
+    }
+  });
+
+app.get('/api/admin/apps', requireAuth, requireAdmin, async (_req, res) => {
+  if (!isDbConfigured) {
+    res.json([...mockStore.apps].sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id));
+    return;
+  }
+  await ensureSeeded();
+  const rows = await db.select().from(apps).orderBy(asc(apps.sortOrder), asc(apps.id));
+  res.json(rows);
+});
+
+app.post('/api/admin/apps', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const parsed = appItemSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid app data' });
+      return;
+    }
+    if (!isDbConfigured) {
+      if (mockStore.apps.some((a) => a.slug === parsed.data.slug)) {
+        res.status(409).json({ error: 'Failed to create app (check if slug is unique)' });
+        return;
+      }
+      const created = {
+        id: nextMockId(),
+        ...parsed.data,
+        iconUrl: parsed.data.iconUrl || null,
+        downloadLinksJson: parsed.data.downloadLinksJson,
+        createdAt: new Date(),
+      };
+      mockStore.apps.push(created);
+      res.status(201).json(created);
+      return;
+    }
+    const [created] = await db
+      .insert(apps)
+      .values({
+        ...parsed.data,
+        iconUrl: parsed.data.iconUrl || null,
+        downloadLinksJson: parsed.data.downloadLinksJson,
+      })
+      .returning();
+    res.status(201).json(created);
+  } catch (error) {
+    console.error('Create app failed:', error);
+    res.status(500).json({ error: 'Failed to create app (check if slug is unique)' });
+  }
+});
+
+app.put('/api/admin/apps/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid app ID' });
+      return;
+    }
+    const parsed = appItemSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid app data' });
+      return;
+    }
+    if (!isDbConfigured) {
+      const idx = mockStore.apps.findIndex((a) => a.id === id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'App not found' });
+        return;
+      }
+      if (mockStore.apps.some((a) => a.id !== id && a.slug === parsed.data.slug)) {
+        res.status(409).json({ error: 'Slug already in use' });
+        return;
+      }
+      const updated = {
+        ...mockStore.apps[idx],
+        ...parsed.data,
+        iconUrl: parsed.data.iconUrl || null,
+        downloadLinksJson: parsed.data.downloadLinksJson,
+      };
+      mockStore.apps[idx] = updated;
+      res.json(updated);
+      return;
+    }
+    const [updated] = await db
+      .update(apps)
+      .set({
+        ...parsed.data,
+        iconUrl: parsed.data.iconUrl || null,
+        downloadLinksJson: parsed.data.downloadLinksJson,
+      })
+      .where(eq(apps.id, id))
+      .returning();
+    if (!updated) {
+      res.status(404).json({ error: 'App not found' });
+      return;
+    }
+    res.json(updated);
+  } catch (error) {
+    console.error('Update app failed:', error);
+    res.status(500).json({ error: 'Failed to update app' });
+  }
+});
+
+app.patch('/api/admin/apps/:id/visibility', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid app ID' });
+      return;
+    }
+    const parsed = z.object({ visible: z.boolean() }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid visibility value' });
+      return;
+    }
+    if (!isDbConfigured) {
+      const found = mockStore.apps.find((a) => a.id === id);
+      if (!found) {
+        res.status(404).json({ error: 'App not found' });
+        return;
+      }
+      found.visible = parsed.data.visible;
+      res.json(found);
+      return;
+    }
+    const [updated] = await db
+      .update(apps)
+      .set({ visible: parsed.data.visible })
+      .where(eq(apps.id, id))
+      .returning();
+    if (!updated) {
+      res.status(404).json({ error: 'App not found' });
+      return;
+    }
+    res.json(updated);
+  } catch (error) {
+    console.error('Toggle app visibility failed:', error);
+    res.status(500).json({ error: 'Failed to toggle app visibility' });
+  }
+});
+
+app.delete('/api/admin/apps/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid app ID' });
+      return;
+    }
+    if (!isDbConfigured) {
+      mockStore.apps = mockStore.apps.filter((a) => a.id !== id);
+      res.status(204).end();
+      return;
+    }
+    await db.delete(apps).where(eq(apps.id, id));
+    res.status(204).end();
+  } catch (error) {
+    console.error('Delete app failed:', error);
+    res.status(500).json({ error: 'Failed to delete app' });
+  }
+});
+
+app.post('/api/admin/apps/reorder', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const ids = z.array(z.number().int()).parse(req.body?.ids);
+    if (!isDbConfigured) {
+      ids.forEach((id, idx) => {
+        const found = mockStore.apps.find((a) => a.id === id);
+        if (found) found.sortOrder = idx + 1;
+      });
+      res.json({ ok: true });
+      return;
+    }
+    await Promise.all(
+      ids.map((id, idx) => db.update(apps).set({ sortOrder: idx + 1 }).where(eq(apps.id, id))),
+    );
+    res.json({ ok: true });
+  } catch {
+    res.status(400).json({ error: 'Invalid reorder payload' });
+  }
+});
+
+// ---------- UPCOMING / CLOSED TESTING APPS (ADMIN) ----------
+const upcomingAppSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  slug: z.string().trim().min(1).max(80),
+  tagline: z.string().trim().max(300).default(''),
+  testingStage: z.string().trim().max(60).default('Closed Testing'),
+  platform: z.string().trim().max(60).default(''),
+  iconKey: z.string().trim().min(1).max(40).default('sparkles'),
+  iconUrl: safeUrlSchema.nullable().optional(),
+  accentColor: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, 'Use hex color like #7c3aed'),
+  targetRelease: z.string().trim().max(60).default('Coming Soon'),
+  spotsNote: z.string().trim().max(120).default(''),
+  ctaLabel: z.string().trim().max(60).default('Join Closed Test'),
+  ctaUrl: safeUrlSchema.default('#contact'),
+  googleGroupLabel: z.string().trim().max(60).default('1. Join Google Group'),
+  googleGroupUrl: safeUrlSchema.default(''),
+  playStoreLabel: z.string().trim().max(60).default('2. Get App on Play Store'),
+  playStoreUrl: safeUrlSchema.default(''),
+  popupNote: z.string().trim().max(300).default(''),
+  visible: z.boolean().default(true),
+  sortOrder: z.number().int().default(0),
+});
+
+app.get('/api/admin/upcoming-apps', requireAuth, requireAdmin, async (_req, res) => {
+  if (!isDbConfigured) {
+    res.json([...mockStore.upcomingApps].sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id));
+    return;
+  }
+  await ensureSeeded();
+  const rows = await db
+    .select()
+    .from(upcomingApps)
+    .orderBy(asc(upcomingApps.sortOrder), asc(upcomingApps.id));
+  res.json(rows);
+});
+
+app.post('/api/admin/upcoming-apps', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const parsed = upcomingAppSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid upcoming app data' });
+      return;
+    }
+    if (!isDbConfigured) {
+      if (mockStore.upcomingApps.some((a) => a.slug === parsed.data.slug)) {
+        res.status(409).json({ error: 'Failed to create upcoming app (check if slug is unique)' });
+        return;
+      }
+      const created = {
+        id: nextMockId(),
+        ...parsed.data,
+        iconUrl: parsed.data.iconUrl || null,
+        createdAt: new Date(),
+      };
+      mockStore.upcomingApps.push(created);
+      res.status(201).json(created);
+      return;
+    }
+    const [created] = await db
+      .insert(upcomingApps)
+      .values({
+        ...parsed.data,
+        iconUrl: parsed.data.iconUrl || null,
+      })
+      .returning();
+    res.status(201).json(created);
+  } catch (error) {
+    console.error('Create upcoming app failed:', error);
+    res.status(500).json({ error: 'Failed to create upcoming app (check if slug is unique)' });
+  }
+});
+
+app.put('/api/admin/upcoming-apps/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid upcoming app ID' });
+      return;
+    }
+    const parsed = upcomingAppSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid upcoming app data' });
+      return;
+    }
+    if (!isDbConfigured) {
+      const idx = mockStore.upcomingApps.findIndex((a) => a.id === id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Upcoming app not found' });
+        return;
+      }
+      if (mockStore.upcomingApps.some((a) => a.id !== id && a.slug === parsed.data.slug)) {
+        res.status(409).json({ error: 'Slug already in use' });
+        return;
+      }
+      const updated = {
+        ...mockStore.upcomingApps[idx],
+        ...parsed.data,
+        iconUrl: parsed.data.iconUrl || null,
+      };
+      mockStore.upcomingApps[idx] = updated;
+      res.json(updated);
+      return;
+    }
+    const [updated] = await db
+      .update(upcomingApps)
+      .set({
+        ...parsed.data,
+        iconUrl: parsed.data.iconUrl || null,
+      })
+      .where(eq(upcomingApps.id, id))
+      .returning();
+    if (!updated) {
+      res.status(404).json({ error: 'Upcoming app not found' });
+      return;
+    }
+    res.json(updated);
+  } catch (error) {
+    console.error('Update upcoming app failed:', error);
+    res.status(500).json({ error: 'Failed to update upcoming app' });
+  }
+});
+
+app.patch('/api/admin/upcoming-apps/:id/visibility', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid upcoming app ID' });
+      return;
+    }
+    const parsed = z.object({ visible: z.boolean() }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid visibility value' });
+      return;
+    }
+    if (!isDbConfigured) {
+      const found = mockStore.upcomingApps.find((a) => a.id === id);
+      if (!found) {
+        res.status(404).json({ error: 'Upcoming app not found' });
+        return;
+      }
+      found.visible = parsed.data.visible;
+      res.json(found);
+      return;
+    }
+    const [updated] = await db
+      .update(upcomingApps)
+      .set({ visible: parsed.data.visible })
+      .where(eq(upcomingApps.id, id))
+      .returning();
+    if (!updated) {
+      res.status(404).json({ error: 'Upcoming app not found' });
+      return;
+    }
+    res.json(updated);
+  } catch (error) {
+    console.error('Toggle upcoming app visibility failed:', error);
+    res.status(500).json({ error: 'Failed to toggle upcoming app visibility' });
+  }
+});
+
+app.delete('/api/admin/upcoming-apps/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid upcoming app ID' });
+      return;
+    }
+    if (!isDbConfigured) {
+      mockStore.upcomingApps = mockStore.upcomingApps.filter((a) => a.id !== id);
+      res.status(204).end();
+      return;
+    }
+    await db.delete(upcomingApps).where(eq(upcomingApps.id, id));
+    res.status(204).end();
+  } catch (error) {
+    console.error('Delete upcoming app failed:', error);
+    res.status(500).json({ error: 'Failed to delete upcoming app' });
+  }
+});
+
+app.post('/api/admin/upcoming-apps/reorder', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const ids = z.array(z.number().int()).parse(req.body?.ids);
+    if (!isDbConfigured) {
+      ids.forEach((id, idx) => {
+        const found = mockStore.upcomingApps.find((a) => a.id === id);
+        if (found) found.sortOrder = idx + 1;
+      });
+      res.json({ ok: true });
+      return;
+    }
+    await Promise.all(
+      ids.map((id, idx) =>
+        db.update(upcomingApps).set({ sortOrder: idx + 1 }).where(eq(upcomingApps.id, id)),
+      ),
+    );
+    res.json({ ok: true });
+  } catch {
+    res.status(400).json({ error: 'Invalid reorder payload' });
+  }
+});
+
+// ---------- SECTIONS MANAGER (How We Work, Services, FAQ) ----------
+const sectionSchema = z.object({
+  sectionType: z.enum(['how_we_work', 'services', 'faq']),
+  title: z.string().trim().min(1).max(160),
+  description: z.string().trim().min(1).max(800),
+  iconKey: z.string().trim().max(40).nullable().optional(),
+  stepLabel: z.string().trim().max(20).nullable().optional(),
+  sortOrder: z.number().int().default(0),
+});
+
+app.get('/api/admin/sections', requireAuth, requireAdmin, async (_req, res) => {
+  if (!isDbConfigured) {
+    res.json([...mockStore.sectionsItems].sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id));
+    return;
+  }
+  await ensureSeeded();
+  const rows = await db
+    .select()
+    .from(sectionsItems)
+    .orderBy(asc(sectionsItems.sortOrder), asc(sectionsItems.id));
+  res.json(rows);
+});
+
+app.post('/api/admin/sections', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const parsed = sectionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid section item' });
+      return;
+    }
+    if (!isDbConfigured) {
+      const created = {
+        id: nextMockId(),
+        ...parsed.data,
+        iconKey: parsed.data.iconKey || null,
+        stepLabel: parsed.data.stepLabel || null,
+      };
+      mockStore.sectionsItems.push(created);
+      res.status(201).json(created);
+      return;
+    }
+    const [created] = await db
+      .insert(sectionsItems)
+      .values({
+        ...parsed.data,
+        iconKey: parsed.data.iconKey || null,
+        stepLabel: parsed.data.stepLabel || null,
+      })
+      .returning();
+    res.status(201).json(created);
+  } catch (error) {
+    console.error('Create section failed:', error);
+    res.status(500).json({ error: 'Failed to create section item' });
+  }
+});
+
+app.put('/api/admin/sections/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid section item ID' });
+      return;
+    }
+    const parsed = sectionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid section item' });
+      return;
+    }
+    if (!isDbConfigured) {
+      const idx = mockStore.sectionsItems.findIndex((s) => s.id === id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Section item not found' });
+        return;
+      }
+      const updated = {
+        ...mockStore.sectionsItems[idx],
+        ...parsed.data,
+        iconKey: parsed.data.iconKey || null,
+        stepLabel: parsed.data.stepLabel || null,
+      };
+      mockStore.sectionsItems[idx] = updated;
+      res.json(updated);
+      return;
+    }
+    const [updated] = await db
+      .update(sectionsItems)
+      .set({
+        ...parsed.data,
+        iconKey: parsed.data.iconKey || null,
+        stepLabel: parsed.data.stepLabel || null,
+      })
+      .where(eq(sectionsItems.id, id))
+      .returning();
+    if (!updated) {
+      res.status(404).json({ error: 'Section item not found' });
+      return;
+    }
+    res.json(updated);
+  } catch (error) {
+    console.error('Update section failed:', error);
+    res.status(500).json({ error: 'Failed to update section item' });
+  }
+});
+
+app.delete('/api/admin/sections/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid section item ID' });
+      return;
+    }
+    if (!isDbConfigured) {
+      mockStore.sectionsItems = mockStore.sectionsItems.filter((s) => s.id !== id);
+      res.status(204).end();
+      return;
+    }
+    await db.delete(sectionsItems).where(eq(sectionsItems.id, id));
+    res.status(204).end();
+  } catch {
+    res.status(500).json({ error: 'Failed to delete item' });
+  }
+});
+
+app.post('/api/admin/sections/reorder', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const ids = z.array(z.number().int()).parse(req.body?.ids);
+    if (!isDbConfigured) {
+      ids.forEach((id, idx) => {
+        const found = mockStore.sectionsItems.find((s) => s.id === id);
+        if (found) found.sortOrder = idx + 1;
+      });
+      res.json({ ok: true });
+      return;
+    }
+    await Promise.all(
+      ids.map((id, idx) =>
+        db.update(sectionsItems).set({ sortOrder: idx + 1 }).where(eq(sectionsItems.id, id)),
+      ),
+    );
+    res.json({ ok: true });
+  } catch {
+    res.status(400).json({ error: 'Invalid reorder payload' });
+  }
+});
+
+// ---------- PRICING MANAGER (ADMIN) ----------
+const pricingSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  audience: z.string().trim().min(1).max(120),
+  price: z.string().trim().min(1).max(40),
+  period: z.string().trim().min(1).max(60),
+  description: z.string().trim().min(1).max(300),
+  featuresJson: z.array(z.string().trim().min(1).max(140)).min(1),
+  ctaLabel: z.string().trim().min(1).max(60),
+  ctaHref: safeUrlSchema,
+  highlighted: z.boolean().default(false),
+  sortOrder: z.number().int().default(0),
+});
+
+app.get('/api/admin/pricing', requireAuth, requireAdmin, async (_req, res) => {
+  if (!isDbConfigured) {
+    res.json([...mockStore.pricingPlans].sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id));
+    return;
+  }
+  await ensureSeeded();
+  const rows = await db
+    .select()
+    .from(pricingPlans)
+    .orderBy(asc(pricingPlans.sortOrder), asc(pricingPlans.id));
+  res.json(rows);
+});
+
+app.post('/api/admin/pricing', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const parsed = pricingSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid plan data' });
+      return;
+    }
+    if (!isDbConfigured) {
+      const created = { id: nextMockId(), ...parsed.data };
+      mockStore.pricingPlans.push(created);
+      res.status(201).json(created);
+      return;
+    }
+    const [created] = await db.insert(pricingPlans).values(parsed.data).returning();
+    res.status(201).json(created);
+  } catch {
+    res.status(500).json({ error: 'Failed to create plan' });
+  }
+});
+
+app.put('/api/admin/pricing/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid pricing plan ID' });
+      return;
+    }
+    const parsed = pricingSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid plan data' });
+      return;
+    }
+    if (!isDbConfigured) {
+      const idx = mockStore.pricingPlans.findIndex((p) => p.id === id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Pricing plan not found' });
+        return;
+      }
+      const updated = { ...mockStore.pricingPlans[idx], ...parsed.data };
+      mockStore.pricingPlans[idx] = updated;
+      res.json(updated);
+      return;
+    }
+    const [updated] = await db
+      .update(pricingPlans)
+      .set(parsed.data)
+      .where(eq(pricingPlans.id, id))
+      .returning();
+    if (!updated) {
+      res.status(404).json({ error: 'Pricing plan not found' });
+      return;
+    }
+    res.json(updated);
+  } catch {
+    res.status(500).json({ error: 'Failed to update plan' });
+  }
+});
+
+app.delete('/api/admin/pricing/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid pricing plan ID' });
+      return;
+    }
+    if (!isDbConfigured) {
+      mockStore.pricingPlans = mockStore.pricingPlans.filter((p) => p.id !== id);
+      res.status(204).end();
+      return;
+    }
+    await db.delete(pricingPlans).where(eq(pricingPlans.id, id));
+    res.status(204).end();
+  } catch {
+    res.status(500).json({ error: 'Failed to delete plan' });
+  }
+});
+
+// ---------- CUSTOM PAGES MANAGER ----------
+const RESERVED_SLUGS = new Set(['blog', 'admin', 'api', 'uploads', 'sitemap.xml', 'robots.txt']);
+
+const customPageSchema = z.object({
+  title: z.string().trim().min(2).max(120),
+  slug: z
+    .string()
+    .trim()
+    .min(2)
+    .max(100)
+    .regex(/^[a-z0-9-]+$/, 'Slug may only contain lowercase letters, numbers, and hyphens')
+    .refine((s) => !RESERVED_SLUGS.has(s), { message: 'This slug is reserved' }),
+  subtitle: z.string().trim().min(2).max(300),
+  body: z.string().trim().max(20000).default(''),
+  coverImage: safeUrlSchema.nullable().optional(),
+  showInNav: z.boolean().default(true),
+  status: z.enum(['draft', 'published']).default('published'),
+  seoTitle: z.string().trim().min(2).max(120),
+  seoDescription: z.string().trim().min(2).max(260),
+  sortOrder: z.number().int().default(0),
+});
+
+app.get('/api/admin/pages', requireAuth, async (req: AuthRequest, res) => {
+  if (!isDbConfigured) {
+    const sorted = [...mockStore.customPages].sort(
+      (a, b) => a.sortOrder - b.sortOrder || a.id - b.id,
+    );
+    if (req.authUser?.role !== 'admin') {
+      res.json(
+        sorted.map((pg) => ({
+          id: pg.id,
+          title: pg.title,
+          slug: pg.slug,
+          status: pg.status,
+        })),
+      );
+      return;
+    }
+    res.json(sorted);
+    return;
+  }
+  await ensureSeeded();
+  if (req.authUser?.role !== 'admin') {
+    const rows = await db
+      .select({
+        id: customPages.id,
+        title: customPages.title,
+        slug: customPages.slug,
+        status: customPages.status,
+      })
+      .from(customPages)
+      .orderBy(asc(customPages.sortOrder), asc(customPages.id));
+    res.json(rows);
+    return;
+  }
+  const rows = await db
+    .select()
+    .from(customPages)
+    .orderBy(asc(customPages.sortOrder), asc(customPages.id));
+  res.json(rows);
+});
+
+app.post('/api/admin/pages', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const parsed = customPageSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid page data' });
+      return;
+    }
+    if (!isDbConfigured) {
+      if (mockStore.customPages.some((pg) => pg.slug === parsed.data.slug)) {
+        res.status(409).json({ error: 'Failed to create page (ensure slug is unique)' });
+        return;
+      }
+      const created = {
+        id: nextMockId(),
+        ...parsed.data,
+        coverImage: parsed.data.coverImage || null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      mockStore.customPages.push(created);
+      res.status(201).json(created);
+      return;
+    }
+    const [created] = await db
+      .insert(customPages)
+      .values({ ...parsed.data, coverImage: parsed.data.coverImage || null })
+      .returning();
+    res.status(201).json(created);
+  } catch (error) {
+    console.error('Create custom page failed:', error);
+    res.status(500).json({ error: 'Failed to create page (ensure slug is unique)' });
+  }
+});
+
+app.put('/api/admin/pages/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid page ID' });
+      return;
+    }
+    const parsed = customPageSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid page data' });
+      return;
+    }
+    if (!isDbConfigured) {
+      const idx = mockStore.customPages.findIndex((pg) => pg.id === id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Page not found' });
+        return;
+      }
+      if (mockStore.customPages.some((pg) => pg.id !== id && pg.slug === parsed.data.slug)) {
+        res.status(409).json({ error: 'Failed to update page (ensure slug is unique)' });
+        return;
+      }
+      const updated = {
+        ...mockStore.customPages[idx],
+        ...parsed.data,
+        coverImage: parsed.data.coverImage || null,
+        updatedAt: new Date(),
+      };
+      mockStore.customPages[idx] = updated;
+      res.json(updated);
+      return;
+    }
+    const [updated] = await db
+      .update(customPages)
+      .set({
+        ...parsed.data,
+        coverImage: parsed.data.coverImage || null,
+        updatedAt: new Date(),
+      })
+      .where(eq(customPages.id, id))
+      .returning();
+    if (!updated) {
+      res.status(404).json({ error: 'Page not found' });
+      return;
+    }
+    res.json(updated);
+  } catch {
+    res.status(500).json({ error: 'Failed to update page (ensure slug is unique)' });
+  }
+});
+
+app.delete('/api/admin/pages/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid page ID' });
+      return;
+    }
+    if (!isDbConfigured) {
+      mockStore.customPages = mockStore.customPages.filter((pg) => pg.id !== id);
+      mockStore.blogPosts.forEach((post) => {
+        if (post.pageId === id) {
+          post.pageId = null;
+        }
+      });
+      res.status(204).end();
+      return;
+    }
+    await db.delete(customPages).where(eq(customPages.id, id));
+    res.status(204).end();
+  } catch {
+    res.status(500).json({ error: 'Failed to delete page' });
+  }
+});
+
+// ---------- BLOG / POSTS MANAGER (ADMIN & EDITOR) ----------
+const blogSchema = z.object({
+  pageId: z.number().int().nullable().optional(),
+  title: z.string().trim().min(2).max(180),
+  slug: z
+    .string()
+    .trim()
+    .min(2)
+    .max(180)
+    .regex(/^[a-z0-9-]+$/, 'Slug may only contain lowercase letters, numbers, and hyphens'),
+  category: z.string().trim().min(1).max(60),
+  excerpt: z.string().trim().min(10).max(400),
+  content: z.string().trim().min(10),
+  coverImage: safeUrlSchema,
+  authorName: z.string().trim().min(1).max(80),
+  authorAvatar: safeUrlSchema.nullable().optional(),
+  seoTitle: z.string().trim().min(2).max(120),
+  seoDescription: z.string().trim().min(2).max(260),
+  status: z.enum(['draft', 'published', 'scheduled']),
+  publishedAt: z.string().optional(),
+});
+
+app.get('/api/admin/blog', requireAuth, async (req, res) => {
+  const pageIdParam = req.query['pageId'];
+  if (!isDbConfigured) {
+    let rows = [...mockStore.blogPosts];
+    if (pageIdParam === 'main') {
+      rows = rows.filter((p) => p.pageId === null);
+    } else if (typeof pageIdParam === 'string' && /^\d+$/.test(pageIdParam)) {
+      const targetPageId = Number(pageIdParam);
+      rows = rows.filter((p) => p.pageId === targetPageId);
+    }
+    rows.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+    res.json(rows);
+    return;
+  }
+  await ensureSeeded();
+  if (pageIdParam === 'main') {
+    const rows = await db
+      .select()
+      .from(blogPosts)
+      .where(isNull(blogPosts.pageId))
+      .orderBy(desc(blogPosts.updatedAt));
+    res.json(rows);
+    return;
+  }
+  if (typeof pageIdParam === 'string' && /^\d+$/.test(pageIdParam)) {
+    const rows = await db
+      .select()
+      .from(blogPosts)
+      .where(eq(blogPosts.pageId, Number(pageIdParam)))
+      .orderBy(desc(blogPosts.updatedAt));
+    res.json(rows);
+    return;
+  }
+  const rows = await db.select().from(blogPosts).orderBy(desc(blogPosts.updatedAt));
+  res.json(rows);
+});
+
+app.post('/api/admin/blog', requireAuth, async (req, res) => {
+  try {
+    const parsed = blogSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid post data' });
+      return;
+    }
+    const pubDate = parsed.data.publishedAt ? new Date(parsed.data.publishedAt) : new Date();
+    const resolvedPubDate = Number.isNaN(pubDate.getTime()) ? new Date() : pubDate;
+
+    if (!isDbConfigured) {
+      if (parsed.data.pageId !== undefined && parsed.data.pageId !== null) {
+        const pageExists = mockStore.customPages.some((pg) => pg.id === parsed.data.pageId);
+        if (!pageExists) {
+          res.status(400).json({ error: 'Selected parent page does not exist' });
+          return;
+        }
+      }
+      if (mockStore.blogPosts.some((p) => p.slug === parsed.data.slug)) {
+        res.status(409).json({ error: 'Failed to create post (ensure slug is unique)' });
+        return;
+      }
+      const created = {
+        id: nextMockId(),
+        ...parsed.data,
+        pageId: parsed.data.pageId ?? null,
+        authorAvatar: parsed.data.authorAvatar || null,
+        publishedAt: resolvedPubDate,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      mockStore.blogPosts.push(created);
+      res.status(201).json(created);
+      return;
+    }
+
+    if (parsed.data.pageId !== undefined && parsed.data.pageId !== null) {
+      const [pageExists] = await db
+        .select({ id: customPages.id })
+        .from(customPages)
+        .where(eq(customPages.id, parsed.data.pageId))
+        .limit(1);
+      if (!pageExists) {
+        res.status(400).json({ error: 'Selected parent page does not exist' });
+        return;
+      }
+    }
+    const [created] = await db
+      .insert(blogPosts)
+      .values({
+        ...parsed.data,
+        pageId: parsed.data.pageId ?? null,
+        authorAvatar: parsed.data.authorAvatar || null,
+        publishedAt: resolvedPubDate,
+      })
+      .returning();
+    res.status(201).json(created);
+  } catch (error) {
+    console.error('Create blog post failed:', error);
+    res.status(500).json({ error: 'Failed to create post (ensure slug is unique)' });
+  }
+});
+
+app.put('/api/admin/blog/:id', requireAuth, async (req, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid post ID' });
+      return;
+    }
+    const parsed = blogSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid post data' });
+      return;
+    }
+    const pubDate = parsed.data.publishedAt ? new Date(parsed.data.publishedAt) : new Date();
+    const resolvedPubDate = Number.isNaN(pubDate.getTime()) ? new Date() : pubDate;
+
+    if (!isDbConfigured) {
+      if (parsed.data.pageId !== undefined && parsed.data.pageId !== null) {
+        const pageExists = mockStore.customPages.some((pg) => pg.id === parsed.data.pageId);
+        if (!pageExists) {
+          res.status(400).json({ error: 'Selected parent page does not exist' });
+          return;
+        }
+      }
+      const idx = mockStore.blogPosts.findIndex((p) => p.id === id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Post not found' });
+        return;
+      }
+      if (mockStore.blogPosts.some((p) => p.id !== id && p.slug === parsed.data.slug)) {
+        res.status(409).json({ error: 'Failed to update post (ensure slug is unique)' });
+        return;
+      }
+      const updated = {
+        ...mockStore.blogPosts[idx],
+        ...parsed.data,
+        pageId: parsed.data.pageId ?? null,
+        authorAvatar: parsed.data.authorAvatar || null,
+        publishedAt: resolvedPubDate,
+        updatedAt: new Date(),
+      };
+      mockStore.blogPosts[idx] = updated;
+      res.json(updated);
+      return;
+    }
+
+    if (parsed.data.pageId !== undefined && parsed.data.pageId !== null) {
+      const [pageExists] = await db
+        .select({ id: customPages.id })
+        .from(customPages)
+        .where(eq(customPages.id, parsed.data.pageId))
+        .limit(1);
+      if (!pageExists) {
+        res.status(400).json({ error: 'Selected parent page does not exist' });
+        return;
+      }
+    }
+    const [updated] = await db
+      .update(blogPosts)
+      .set({
+        ...parsed.data,
+        pageId: parsed.data.pageId ?? null,
+        authorAvatar: parsed.data.authorAvatar || null,
+        publishedAt: resolvedPubDate,
+        updatedAt: new Date(),
+      })
+      .where(eq(blogPosts.id, id))
+      .returning();
+    if (!updated) {
+      res.status(404).json({ error: 'Post not found' });
+      return;
+    }
+    res.json(updated);
+  } catch (error) {
+    console.error('Update blog post failed:', error);
+    res.status(500).json({ error: 'Failed to update post (ensure slug is unique)' });
+  }
+});
+
+app.delete('/api/admin/blog/:id', requireAuth, async (req, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid post ID' });
+      return;
+    }
+    if (!isDbConfigured) {
+      mockStore.blogPosts = mockStore.blogPosts.filter((p) => p.id !== id);
+      res.status(204).end();
+      return;
+    }
+    await db.delete(blogPosts).where(eq(blogPosts.id, id));
+    res.status(204).end();
+  } catch {
+    res.status(500).json({ error: 'Failed to delete post' });
+  }
+});
+
+// ---------- CONTACT MESSAGES (ADMIN) ----------
+app.get('/api/admin/messages', requireAuth, requireAdmin, async (_req, res) => {
+  if (!isDbConfigured) {
+    res.json(
+      [...mockStore.contactMessages].sort(
+        (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+      ),
+    );
+    return;
+  }
+  await ensureSeeded();
+  const rows = await db
+    .select()
+    .from(contactMessages)
+    .orderBy(desc(contactMessages.createdAt));
+  res.json(rows);
+});
+
+app.patch('/api/admin/messages/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid message ID' });
+      return;
+    }
+    const isRead = Boolean(req.body?.isRead);
+    if (!isDbConfigured) {
+      const found = mockStore.contactMessages.find((m) => m.id === id);
+      if (!found) {
+        res.status(404).json({ error: 'Message not found' });
+        return;
+      }
+      found.isRead = isRead;
+      res.json(found);
+      return;
+    }
+    const [updated] = await db
+      .update(contactMessages)
+      .set({ isRead })
+      .where(eq(contactMessages.id, id))
+      .returning();
+    if (!updated) {
+      res.status(404).json({ error: 'Message not found' });
+      return;
+    }
+    res.json(updated);
+  } catch {
+    res.status(500).json({ error: 'Failed to update message status' });
+  }
+});
+
+app.delete('/api/admin/messages/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid message ID' });
+      return;
+    }
+    if (!isDbConfigured) {
+      mockStore.contactMessages = mockStore.contactMessages.filter((m) => m.id !== id);
+      res.status(204).end();
+      return;
+    }
+    await db.delete(contactMessages).where(eq(contactMessages.id, id));
+    res.status(204).end();
+  } catch {
+    res.status(500).json({ error: 'Failed to delete message' });
+  }
+});
+
+app.get('/api/admin/messages/export', requireAuth, requireAdmin, async (_req, res) => {
+  try {
+    const rows = !isDbConfigured
+      ? [...mockStore.contactMessages].sort(
+          (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+        )
+      : await db
+          .select()
+          .from(contactMessages)
+          .orderBy(desc(contactMessages.createdAt));
+    const header = ['ID', 'Name', 'Email', 'Subject', 'Message', 'Status', 'Created At']
+      .map(escapeCsvCell)
+      .join(',');
+    const lines = rows.map((r) =>
+      [
+        r.id,
+        r.name,
+        r.email,
+        r.subject,
+        r.message,
+        r.isRead ? 'Read' : 'Unread',
+        r.createdAt.toISOString(),
+      ]
+        .map(escapeCsvCell)
+        .join(','),
+    );
+    res
+      .header('Content-Type', 'text/csv; charset=utf-8')
+      .header('Content-Disposition', 'attachment; filename="thard-studio-messages.csv"')
+      .send([header, ...lines].join('\n'));
+  } catch {
+    res.status(500).json({ error: 'Failed to export CSV' });
+  }
+});
+
+// ---------- MEDIA LIBRARY ----------
+const ALLOWED_MIME: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+};
+
+const uploadMediaSchema = z.object({
+  filename: z.string().trim().min(1).max(160),
+  mimeType: z.string().trim(),
+  dataBase64: z.string().min(10),
+  altText: z.string().trim().min(1).max(200),
+});
+
+app.get('/api/admin/media', requireAuth, async (_req, res) => {
+  if (!isDbConfigured) {
+    res.json(
+      [...mockStore.mediaItems].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()),
+    );
+    return;
+  }
+  await ensureSeeded();
+  const rows = await db.select().from(mediaItems).orderBy(desc(mediaItems.createdAt));
+  res.json(rows);
+});
+
+app.post('/api/admin/media', requireAuth, async (req, res) => {
+  try {
+    const parsed = uploadMediaSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid upload payload' });
+      return;
+    }
+
+    const ext = ALLOWED_MIME[parsed.data.mimeType];
+    if (!ext) {
+      res.status(400).json({ error: 'Unsupported file type. Use PNG, JPEG, WEBP, or GIF.' });
+      return;
+    }
+
+    const base64Clean = parsed.data.dataBase64.replace(/^data:[^;]+;base64,/, '');
+    const buffer = Buffer.from(base64Clean, 'base64');
+    if (buffer.byteLength === 0 || buffer.byteLength > 5 * 1024 * 1024) {
+      res.status(400).json({ error: 'File must be between 1 byte and 5MB' });
+      return;
+    }
+    if (!isValidImageMagic(parsed.data.mimeType, buffer)) {
+      res.status(400).json({ error: 'File contents do not match declared image type.' });
+      return;
+    }
+
+    const safeDiskName = `${crypto.randomUUID()}.${ext}`;
+    const resolvedPath = path.resolve(UPLOADS_DIR, safeDiskName);
+    if (!resolvedPath.startsWith(UPLOADS_DIR + path.sep)) {
+      res.status(400).json({ error: 'Invalid file destination' });
+      return;
+    }
+
+    fs.writeFileSync(resolvedPath, buffer);
+    const publicUrl = `/uploads/${safeDiskName}`;
+
+    if (!isDbConfigured) {
+      const created = {
+        id: nextMockId(),
+        filename: parsed.data.filename,
+        url: publicUrl,
+        mimeType: parsed.data.mimeType,
+        sizeBytes: buffer.byteLength,
+        altText: parsed.data.altText,
+        createdAt: new Date(),
+      };
+      mockStore.mediaItems.unshift(created);
+      res.status(201).json(created);
+      return;
+    }
+
+    const [created] = await db
+      .insert(mediaItems)
+      .values({
+        filename: parsed.data.filename,
+        url: publicUrl,
+        mimeType: parsed.data.mimeType,
+        sizeBytes: buffer.byteLength,
+        altText: parsed.data.altText,
+      })
+      .returning();
+
+    res.status(201).json(created);
+  } catch (error) {
+    console.error('Upload failed:', error);
+    res.status(500).json({ error: 'Failed to upload image' });
+  }
+});
+
+app.delete('/api/admin/media/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid media ID' });
+      return;
+    }
+    if (!isDbConfigured) {
+      const item = mockStore.mediaItems.find((m) => m.id === id);
+      if (item && item.url.startsWith('/uploads/')) {
+        const diskName = path.basename(item.url);
+        const resolvedPath = path.resolve(UPLOADS_DIR, diskName);
+        if (resolvedPath.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(resolvedPath)) {
+          fs.unlinkSync(resolvedPath);
+        }
+      }
+      mockStore.mediaItems = mockStore.mediaItems.filter((m) => m.id !== id);
+      res.status(204).end();
+      return;
+    }
+    const [item] = await db.select().from(mediaItems).where(eq(mediaItems.id, id)).limit(1);
+    if (item && item.url.startsWith('/uploads/')) {
+      const diskName = path.basename(item.url);
+      const resolvedPath = path.resolve(UPLOADS_DIR, diskName);
+      if (resolvedPath.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(resolvedPath)) {
+        fs.unlinkSync(resolvedPath);
+      }
+    }
+    await db.delete(mediaItems).where(eq(mediaItems.id, id));
+    res.status(204).end();
+  } catch {
+    res.status(500).json({ error: 'Failed to delete media item' });
+  }
+});
+
+// ---------- USERS & ROLES (ADMIN) ----------
+const createUserSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  email: z.string().trim().email().max(160),
+  role: z.enum(['admin', 'editor']),
+  password: z.string().min(8).max(128).optional(),
+});
+
+app.get('/api/admin/users', requireAuth, requireAdmin, async (_req, res) => {
+  if (!isDbConfigured) {
+    const rows = [...mockStore.users]
+      .sort((a, b) => a.id - b.id)
+      .map((u) => ({
+        id: u.id,
+        name: u.name,
+        email: u.email,
+        role: u.role,
+        avatarUrl: u.avatarUrl,
+        hasPassword: Boolean(u.passwordHash),
+        createdAt: u.createdAt,
+      }));
+    res.json(rows);
+    return;
+  }
+  const rows = await db
+    .select({
+      id: users.id,
+      name: users.name,
+      email: users.email,
+      role: users.role,
+      avatarUrl: users.avatarUrl,
+      hasPassword: sql<boolean>`${users.passwordHash} IS NOT NULL`,
+      createdAt: users.createdAt,
+    })
+    .from(users)
+    .orderBy(asc(users.id));
+  res.json(rows);
+});
+
+app.post('/api/admin/users', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const parsed = createUserSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid user payload' });
+      return;
+    }
+
+    const email = parsed.data.email.toLowerCase();
+    const passwordHash = parsed.data.password ? hashPassword(parsed.data.password) : null;
+
+    if (!isDbConfigured) {
+      if (mockStore.users.some((u) => u.email.toLowerCase() === email)) {
+        res.status(409).json({ error: 'Unable to create user (email may already exist)' });
+        return;
+      }
+      const created = {
+        id: nextMockId(),
+        uid: null,
+        name: parsed.data.name,
+        email,
+        passwordHash,
+        role: parsed.data.role,
+        avatarUrl: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      mockStore.users.push(created);
+      res.status(201).json({
+        id: created.id,
+        name: created.name,
+        email: created.email,
+        role: created.role,
+        avatarUrl: created.avatarUrl,
+        createdAt: created.createdAt,
+        hasPassword: Boolean(passwordHash),
+      });
+      return;
+    }
+
+    const [created] = await db
+      .insert(users)
+      .values({
+        name: parsed.data.name,
+        email,
+        role: parsed.data.role,
+        passwordHash,
+      })
+      .returning({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        role: users.role,
+        avatarUrl: users.avatarUrl,
+        createdAt: users.createdAt,
+      });
+
+    res.status(201).json({ ...created, hasPassword: Boolean(passwordHash) });
+  } catch (error) {
+    console.error('Create user failed:', error);
+    res.status(500).json({ error: 'Unable to create user (email may already exist)' });
+  }
+});
+
+app.put('/api/admin/users/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid user ID' });
+      return;
+    }
+    const parsed = createUserSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid user data' });
+      return;
+    }
+
+    const lowerEmail = parsed.data.email.toLowerCase();
+
+    if (!isDbConfigured) {
+      const idx = mockStore.users.findIndex((u) => u.id === id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'User not found' });
+        return;
+      }
+      if (mockStore.users.some((u) => u.id !== id && u.email.toLowerCase() === lowerEmail)) {
+        res.status(409).json({ error: 'Unable to update user (email may already exist)' });
+        return;
+      }
+      const existing = mockStore.users[idx];
+      const updated = {
+        ...existing,
+        name: parsed.data.name,
+        email: lowerEmail,
+        role: parsed.data.role,
+        passwordHash: parsed.data.password
+          ? hashPassword(parsed.data.password)
+          : existing.passwordHash,
+        updatedAt: new Date(),
+      };
+      mockStore.users[idx] = updated;
+      res.json({
+        id: updated.id,
+        name: updated.name,
+        email: updated.email,
+        role: updated.role,
+        avatarUrl: updated.avatarUrl,
+        createdAt: updated.createdAt,
+      });
+      return;
+    }
+
+    const updateFields: Record<string, unknown> = {
+      name: parsed.data.name,
+      email: lowerEmail,
+      role: parsed.data.role,
+      updatedAt: new Date(),
+    };
+    if (parsed.data.password) {
+      updateFields['passwordHash'] = hashPassword(parsed.data.password);
+    }
+
+    const [updated] = await db
+      .update(users)
+      .set(updateFields)
+      .where(eq(users.id, id))
+      .returning({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        role: users.role,
+        avatarUrl: users.avatarUrl,
+        createdAt: users.createdAt,
+      });
+
+    if (!updated) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    res.json(updated);
+  } catch {
+    res.status(500).json({ error: 'Failed to update user' });
+  }
+});
+
+app.delete('/api/admin/users/:id', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid user ID' });
+      return;
+    }
+    if (req.authUser?.id === id) {
+      res.status(400).json({ error: 'You cannot delete your own active account.' });
+      return;
+    }
+    if (!isDbConfigured) {
+      mockStore.users = mockStore.users.filter((u) => u.id !== id);
+      res.status(204).end();
+      return;
+    }
+    await db.delete(users).where(eq(users.id, id));
+    res.status(204).end();
+  } catch {
+    res.status(500).json({ error: 'Failed to delete user' });
+  }
+});
+
+app.all('/api/*', (_req, res) => {
+  res.status(404).json({ error: 'API endpoint not found' });
+});
+
+// ---------- VITE DEV OR STATIC PRODUCTION ----------
+async function startServer() {
+  if (process.env['NODE_ENV'] !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    app.use(express.static(DIST_DIR));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(DIST_DIR, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Thard Studio server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();

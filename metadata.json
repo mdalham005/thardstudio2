@@ -1,0 +1,8 @@
+{
+  "name": "Thard Studio",
+  "description": "Thard Studio creates innovative, user-friendly apps that make everyday life smarter, easier, and enjoyable. Discover, explore & enjoy daily!",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
