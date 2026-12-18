@@ -17,6 +17,8 @@ import { ResilientImage } from '../components/ResilientImage.tsx';
 import { Reveal } from '../components/Reveal.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import { UpcomingAppsSection } from '../components/UpcomingAppsSection.tsx';
+import { extractPostMeta } from '../lib/postBlocks.ts';
+import { applySeoHead } from '../lib/seoHead.ts';
 import type { PublicSiteData } from '../types/cms.ts';
 
 function formatDate(iso: string): string {
@@ -56,12 +58,14 @@ export function HomePage() {
         if (!active) return;
         setData(payload);
         if (payload.faq.length > 0) setOpenFaqId(payload.faq[0].id);
-        if (payload.siteSettings?.seoTitle) {
-          document.title = payload.siteSettings.seoTitle;
-        }
-        const metaDesc = document.querySelector('meta[name="description"]');
-        if (metaDesc && payload.siteSettings?.seoDescription) {
-          metaDesc.setAttribute('content', payload.siteSettings.seoDescription);
+        if (payload.siteSettings) {
+          applySeoHead({
+            title: payload.siteSettings.seoTitle || payload.siteSettings.brandName,
+            description: payload.siteSettings.seoDescription || payload.siteSettings.description,
+            url: '/',
+            type: 'website',
+            siteName: payload.siteSettings.brandName,
+          });
         }
       })
       .catch((err) => {
@@ -437,9 +441,83 @@ export function HomePage() {
         </section>
       )}
 
-      {/* 9. FAQ Accordion */}
+      {/* 9. Latest Blog Posts */}
+      {siteSettings.blogVisible !== false && latestPosts.length > 0 && (
+      <section id="blog" className="w-full py-9 sm:py-11 bg-white">
+        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
+        <Reveal>
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+          <div>
+            <p className="text-xs font-semibold tracking-wide text-[#f58a4f] mb-1.5">
+              Studio Journal
+            </p>
+            <h2 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950">
+              Latest blog posts
+            </h2>
+          </div>
+          <Link
+            to="/blog"
+            className="group inline-flex items-center gap-1.5 font-display text-sm font-semibold text-[#7c3aed] hover:text-[#f58a4f] transition-colors whitespace-nowrap shrink-0"
+          >
+            <span>View all posts</span>
+            <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform duration-200" />
+          </Link>
+        </div>
+        </Reveal>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {latestPosts.map((post, idx) => {
+            const postMeta = extractPostMeta(post.content);
+            return (
+              <Reveal key={post.id} delay={idx * 75} className="flex">
+              <Link
+                to={`/blog/${post.slug}`}
+                className="group w-full rounded-[20px] bg-white border border-neutral-200/90 overflow-hidden hover:-translate-y-1 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.16)] transition-all duration-200 flex flex-col"
+              >
+                <div className="aspect-[4/3] w-full overflow-hidden bg-neutral-100">
+                  <ResilientImage
+                    src={post.coverImage}
+                    alt={postMeta.coverAlt || post.title}
+                    className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                    fallbackClassName="w-full h-full"
+                  />
+                </div>
+                <div className="p-4 sm:p-5 flex flex-col flex-1">
+                  <h3 className="font-display text-lg font-bold tracking-tight text-neutral-950 group-hover:text-[#7c3aed] transition-colors mb-1.5 line-clamp-2">
+                    {post.title}
+                  </h3>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-500 mb-2.5">
+                    <span className="font-medium text-neutral-700">{post.category}</span>
+                    <span aria-hidden="true">·</span>
+                    <time dateTime={post.publishedAt}>{formatDate(post.publishedAt)}</time>
+                    {postMeta.showLabelsPublic &&
+                      postMeta.labels.slice(0, 2).map((label) => (
+                        <span
+                          key={label}
+                          className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#7c3aed]/10 text-[#7c3aed] text-[11px] font-semibold"
+                        >
+                          {label}
+                        </span>
+                      ))}
+                  </div>
+                  {postMeta.showExcerptPublic !== false && post.excerpt?.trim() && (
+                    <p className="text-sm text-neutral-600 leading-relaxed line-clamp-3">
+                      {post.excerpt}
+                    </p>
+                  )}
+                </div>
+              </Link>
+              </Reveal>
+            );
+          })}
+        </div>
+        </div>
+      </section>
+      )}
+
+      {/* 10. FAQ Accordion */}
       {siteSettings.faqVisible !== false && faq.length > 0 && (
-      <section id="faq" className="w-full py-9 sm:py-11 bg-white">
+      <section id="faq" className="w-full py-9 sm:py-11 bg-[#fff9f6] border-t border-neutral-100">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
         <div className="max-w-3xl mx-auto">
           <Reveal>
@@ -494,66 +572,6 @@ export function HomePage() {
             })}
           </div>
           </Reveal>
-        </div>
-        </div>
-      </section>
-      )}
-
-      {/* 10. Latest Blog Posts */}
-      {siteSettings.blogVisible !== false && latestPosts.length > 0 && (
-      <section id="blog" className="w-full py-9 sm:py-11 bg-[#fff9f6] border-t border-neutral-100">
-        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
-        <Reveal>
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
-          <div>
-            <p className="text-xs font-semibold tracking-wide text-[#f58a4f] mb-1.5">
-              Studio Journal
-            </p>
-            <h2 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950">
-              Latest blog posts
-            </h2>
-          </div>
-          <Link
-            to="/blog"
-            className="group inline-flex items-center gap-1.5 font-display text-sm font-semibold text-[#7c3aed] hover:text-[#f58a4f] transition-colors whitespace-nowrap shrink-0"
-          >
-            <span>View all posts</span>
-            <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform duration-200" />
-          </Link>
-        </div>
-        </Reveal>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {latestPosts.map((post, idx) => (
-            <Reveal key={post.id} delay={idx * 75} className="flex">
-            <Link
-              to={`/blog/${post.slug}`}
-              className="group w-full rounded-[20px] bg-white border border-neutral-200/90 overflow-hidden hover:-translate-y-1 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.16)] transition-all duration-200 flex flex-col"
-            >
-              <div className="aspect-[4/3] w-full overflow-hidden bg-neutral-100">
-                <ResilientImage
-                  src={post.coverImage}
-                  alt={post.title}
-                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                  fallbackClassName="w-full h-full"
-                />
-              </div>
-              <div className="p-4 sm:p-5 flex flex-col flex-1">
-                <div className="flex items-center gap-2 text-xs text-neutral-500 mb-2.5">
-                  <span className="font-medium text-neutral-700">{post.category}</span>
-                  <span aria-hidden="true">·</span>
-                  <time dateTime={post.publishedAt}>{formatDate(post.publishedAt)}</time>
-                </div>
-                <h3 className="font-display text-lg font-bold tracking-tight text-neutral-950 group-hover:text-[#7c3aed] transition-colors mb-2 line-clamp-2">
-                  {post.title}
-                </h3>
-                <p className="text-sm text-neutral-600 leading-relaxed line-clamp-3">
-                  {post.excerpt}
-                </p>
-              </div>
-            </Link>
-            </Reveal>
-          ))}
         </div>
         </div>
       </section>

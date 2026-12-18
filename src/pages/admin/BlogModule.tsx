@@ -1,22 +1,65 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlignCenter,
+  AlignJustify,
+  AlignLeft,
+  AlignRight,
+  ArrowDown,
+  ArrowUp,
   Bold,
+  Code,
+  Code2,
+  Columns2,
+  Copy,
+  ExternalLink,
   Eye,
+  EyeOff,
   Heading2,
   Heading3,
   Image as ImageIcon,
   Italic,
+  LayoutTemplate,
   Link2,
   List,
+  ListOrdered,
   Loader2,
+  Minus,
+  MousePointerClick,
   Pencil,
+  Pilcrow,
   Plus,
   Quote,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  Square,
+  Table2,
+  Tag,
   Trash2,
+  Type,
+  Underline,
+  X,
 } from 'lucide-react';
 import { ResilientImage } from '../../components/ResilientImage.tsx';
-import { RichContent } from '../../components/RichContent.tsx';
+import { PostBlocksView, RichMarkdown } from '../../components/RichContent.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
+import {
+  type BlockSpacingStyle,
+  convertContentToDocument,
+  createBlockId,
+  DEFAULT_BLOCK_STYLE,
+  DEFAULT_PAGE_STYLE,
+  DEFAULT_POST_META,
+  extractPostMeta,
+  makeDefaultBlock,
+  normalizePostMeta,
+  type PostBlock,
+  type PostDocumentV2,
+  type PostPageStyle,
+  type PostSeoMeta,
+  serializePostDocument,
+} from '../../lib/postBlocks.ts';
+import { renderSafeHtmlToReact, stripHtmlTags } from '../../lib/safeHtml.ts';
 import type { BlogPost, CustomPage } from '../../types/cms.ts';
 import { MediaPickerModal } from './MediaModule.tsx';
 
@@ -31,6 +74,36 @@ function toLocalDatetimeInput(iso?: string | null): string {
   return new Date(date.getTime() - offset).toISOString().slice(0, 16);
 }
 
+const BG_PRESETS = [
+  { label: 'None', value: 'transparent' },
+  { label: 'White', value: '#ffffff' },
+  { label: 'Warm', value: '#fff9f6' },
+  { label: 'Peach', value: '#fff0ea' },
+  { label: 'Violet', value: '#f5f3ff' },
+  { label: 'Dark', value: '#111827' },
+];
+
+const BLOCK_TYPE_META: Record<PostBlock['type'], { label: string; badge: string }> = {
+  text: { label: 'Text Section', badge: 'Text' },
+  image: { label: 'Image Block', badge: 'Image' },
+  image_text: { label: 'Image + Text', badge: 'Split / Stack' },
+  html: { label: 'HTML / Blogger Post Block', badge: 'HTML' },
+  quote: { label: 'Quote Callout', badge: 'Quote' },
+  cta: { label: 'Button / CTA', badge: 'Action' },
+  divider: { label: 'Divider / Spacer', badge: 'Space' },
+};
+
+const PRESET_LABELS = [
+  'Guide',
+  'Tutorial',
+  'Case Study',
+  'Release Notes',
+  'Product Design',
+  'Engineering',
+  'Android',
+  'iOS',
+];
+
 export function BlogModule({
   initialPageId,
   onClearInitialPage,
@@ -44,11 +117,30 @@ export function BlogModule({
   const [filterPage, setFilterPage] = useState<string>('all');
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<Partial<BlogPost> | null>(null);
-  const [preview, setPreview] = useState(false);
+  const [doc, setDoc] = useState<PostDocumentV2>({
+    version: 2,
+    pageStyle: { ...DEFAULT_PAGE_STYLE },
+    meta: { ...DEFAULT_POST_META },
+    blocks: [makeDefaultBlock('text'), makeDefaultBlock('image_text')],
+  });
+  const [editorTab, setEditorTab] = useState<'blocks' | 'seo_labels' | 'page_style' | 'preview'>(
+    'blocks',
+  );
+  const [activeBlockId, setActiveBlockId] = useState<string | null>(null);
+  const [labelInput, setLabelInput] = useState('');
+  const [tagInput, setTagInput] = useState('');
+  const [htmlViewModes, setHtmlViewModes] = useState<Record<string, 'code' | 'split' | 'preview'>>({});
+  const [textPreviewMap, setTextPreviewMap] = useState<Record<string, boolean>>({});
+  const htmlTextareaRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+  const bodyTextareaRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pickerTarget, setPickerTarget] = useState<'cover' | 'inline' | null>(null);
-  const contentRef = useRef<HTMLTextAreaElement | null>(null);
+  const [pickerTarget, setPickerTarget] = useState<
+    | { kind: 'cover' }
+    | { kind: 'block'; blockId: string }
+    | { kind: 'html-block'; blockId: string }
+    | null
+  >(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -72,16 +164,31 @@ export function BlogModule({
     loadData();
   }, [loadData]);
 
-  useEffect(() => {
-    if (initialPageId !== undefined && initialPageId !== null) {
-      setFilterPage(String(initialPageId));
+  const startNewPost = useCallback(
+    (pageId: number | null = null) => {
+      const initialBlocks: PostBlock[] = [
+        makeDefaultBlock('text'),
+        makeDefaultBlock('image_text'),
+      ];
+      const freshDoc: PostDocumentV2 = {
+        version: 2,
+        pageStyle: { ...DEFAULT_PAGE_STYLE },
+        meta: { ...DEFAULT_POST_META },
+        blocks: initialBlocks,
+      };
+      setDoc(freshDoc);
+      setActiveBlockId(initialBlocks[1].id);
+      setEditorTab('blocks');
+      setLabelInput('');
+      setTagInput('');
+      setError(null);
       setEditing({
-        pageId: initialPageId,
+        pageId,
         title: '',
         slug: '',
         category: 'Updates',
         excerpt: '',
-        content: '## Overview\n\nWrite your post content here...',
+        content: serializePostDocument(freshDoc),
         coverImage: '/src/assets/images/blog_habit_design_1797594592921.jpg',
         authorName: user?.name || 'Thard Studio',
         seoTitle: '',
@@ -89,27 +196,196 @@ export function BlogModule({
         status: 'published',
         publishedAt: new Date().toISOString(),
       });
+    },
+    [user?.name],
+  );
+
+  const openExistingPost = (post: BlogPost) => {
+    const parsedDoc = convertContentToDocument(post.content);
+    setDoc({
+      ...parsedDoc,
+      meta: normalizePostMeta(parsedDoc.meta),
+    });
+    setActiveBlockId(parsedDoc.blocks[0]?.id ?? null);
+    setEditorTab('blocks');
+    setLabelInput('');
+    setTagInput('');
+    setError(null);
+    setEditing(post);
+  };
+
+  useEffect(() => {
+    if (initialPageId !== undefined && initialPageId !== null) {
+      setFilterPage(String(initialPageId));
+      startNewPost(initialPageId);
       onClearInitialPage?.();
     }
-  }, [initialPageId, onClearInitialPage, user?.name]);
+  }, [initialPageId, onClearInitialPage, startNewPost]);
 
-  const insertFormatting = (prefix: string, suffix = '') => {
-    if (!editing) return;
-    const el = contentRef.current;
-    const current = editing.content || '';
-    if (!el) {
-      setEditing({ ...editing, content: `${current}${prefix}${suffix}` });
-      return;
+  const updatePageStyle = (patch: Partial<PostPageStyle>) => {
+    setDoc((prev) => ({
+      ...prev,
+      pageStyle: { ...prev.pageStyle, ...patch },
+    }));
+  };
+
+  const updatePostMeta = (patch: Partial<PostSeoMeta>) => {
+    setDoc((prev) => ({
+      ...prev,
+      meta: { ...normalizePostMeta(prev.meta), ...patch },
+    }));
+  };
+
+  const addLabels = (rawText: string) => {
+    const parts = rawText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!parts.length) return;
+    const current = normalizePostMeta(doc.meta).labels;
+    const merged = Array.from(new Set([...current, ...parts])).slice(0, 10);
+    updatePostMeta({ labels: merged });
+    setLabelInput('');
+  };
+
+  const removeLabel = (label: string) => {
+    const current = normalizePostMeta(doc.meta).labels;
+    updatePostMeta({ labels: current.filter((l) => l !== label) });
+  };
+
+  const addSeoTags = (rawText: string) => {
+    const parts = rawText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!parts.length) return;
+    const current = normalizePostMeta(doc.meta).seoTags;
+    const merged = Array.from(new Set([...current, ...parts])).slice(0, 20);
+    updatePostMeta({ seoTags: merged });
+    setTagInput('');
+  };
+
+  const removeSeoTag = (tag: string) => {
+    const current = normalizePostMeta(doc.meta).seoTags;
+    updatePostMeta({ seoTags: current.filter((t) => t !== tag) });
+  };
+
+  const formatBlockBody = (
+    blockId: string,
+    mode: 'wrap' | 'line',
+    prefix: string,
+    suffix = '',
+    placeholder = 'text',
+  ) => {
+    const block = doc.blocks.find((b) => b.id === blockId);
+    if (!block || (block.type !== 'text' && block.type !== 'image_text')) return;
+    const current = block.body || '';
+    const textarea = bodyTextareaRefs.current[blockId];
+    const start = textarea?.selectionStart ?? current.length;
+    const end = textarea?.selectionEnd ?? current.length;
+
+    let next = current;
+    let nextCursor = start;
+
+    if (mode === 'wrap') {
+      const selected = current.slice(start, end) || placeholder;
+      const inserted = `${prefix}${selected}${suffix}`;
+      next = `${current.slice(0, start)}${inserted}${current.slice(end)}`;
+      nextCursor = start + inserted.length;
+    } else {
+      const lineStart = current.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+      const lineEndIdx = current.indexOf('\n', end);
+      const blockEnd = lineEndIdx === -1 ? current.length : lineEndIdx;
+      const segment = current.slice(lineStart, blockEnd) || placeholder;
+      const lines = segment.split('\n').map((ln, idx) => {
+        if (prefix === '1. ') {
+          return `${idx + 1}. ${ln.replace(/^\d+\.\s+|^[-*]\s+/, '')}`;
+        }
+        return `${prefix}${ln.replace(/^[-*]\s+|^#{1,3}\s+|^>\s+/, '')}`;
+      });
+      const replaced = lines.join('\n');
+      next = `${current.slice(0, lineStart)}${replaced}${current.slice(blockEnd)}`;
+      nextCursor = lineStart + replaced.length;
     }
-    const start = el.selectionStart;
-    const end = el.selectionEnd;
-    const selected = current.slice(start, end) || 'text';
-    const next = `${current.slice(0, start)}${prefix}${selected}${suffix}${current.slice(end)}`;
-    setEditing({ ...editing, content: next });
-    setTimeout(() => {
-      el.focus();
-      el.setSelectionRange(start + prefix.length, start + prefix.length + selected.length);
-    }, 0);
+
+    setDoc((prev) => ({
+      ...prev,
+      blocks: prev.blocks.map((b) =>
+        b.id === blockId && (b.type === 'text' || b.type === 'image_text')
+          ? { ...b, body: next }
+          : b,
+      ),
+    }));
+
+    if (textarea) {
+      requestAnimationFrame(() => {
+        textarea.focus();
+        textarea.setSelectionRange(nextCursor, nextCursor);
+      });
+    }
+  };
+
+  const addBlock = (type: PostBlock['type']) => {
+    const newBlock = makeDefaultBlock(type);
+    setDoc((prev) => ({
+      ...prev,
+      blocks: [...prev.blocks, newBlock],
+    }));
+    setActiveBlockId(newBlock.id);
+  };
+
+  const updateBlock = (blockId: string, updater: (blk: PostBlock) => PostBlock) => {
+    setDoc((prev) => ({
+      ...prev,
+      blocks: prev.blocks.map((b) => (b.id === blockId ? updater(b) : b)),
+    }));
+  };
+
+  const updateBlockStyle = (blockId: string, patch: Partial<BlockSpacingStyle>) => {
+    updateBlock(blockId, (blk) => ({
+      ...blk,
+      style: { ...blk.style, ...patch },
+    }));
+  };
+
+  const moveBlock = (index: number, direction: -1 | 1) => {
+    setDoc((prev) => {
+      const next = [...prev.blocks];
+      const target = index + direction;
+      if (target < 0 || target >= next.length) return prev;
+      [next[index], next[target]] = [next[target], next[index]];
+      return { ...prev, blocks: next };
+    });
+  };
+
+  const duplicateBlock = (index: number) => {
+    setDoc((prev) => {
+      const source = prev.blocks[index];
+      if (!source) return prev;
+      const copy: PostBlock = {
+        ...JSON.parse(JSON.stringify(source)),
+        id: createBlockId(),
+      };
+      const next = [...prev.blocks];
+      next.splice(index + 1, 0, copy);
+      setActiveBlockId(copy.id);
+      return { ...prev, blocks: next };
+    });
+  };
+
+  const removeBlock = (blockId: string) => {
+    setDoc((prev) => {
+      const next = prev.blocks.filter((b) => b.id !== blockId);
+      if (next.length === 0) {
+        const fallback = makeDefaultBlock('text');
+        setActiveBlockId(fallback.id);
+        return { ...prev, blocks: [fallback] };
+      }
+      if (activeBlockId === blockId) {
+        setActiveBlockId(next[0].id);
+      }
+      return { ...prev, blocks: next };
+    });
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -123,6 +399,7 @@ export function BlogModule({
         .trim()
         .replace(/[^a-z0-9-]+/g, '-')
         .replace(/^-|-$/g, '');
+      const serialized = serializePostDocument(doc);
       const url = editing.id ? `/api/admin/blog/${editing.id}` : '/api/admin/blog';
       const method = editing.id ? 'PUT' : 'POST';
       const res = await authFetch(url, {
@@ -133,7 +410,7 @@ export function BlogModule({
           slug: cleanSlug,
           category: editing.category || 'Studio News',
           excerpt: editing.excerpt || '',
-          content: editing.content || '',
+          content: serialized,
           coverImage:
             editing.coverImage || '/src/assets/images/blog_habit_design_1797594592921.jpg',
           authorName: editing.authorName || user?.name || 'Thard Studio',
@@ -148,7 +425,6 @@ export function BlogModule({
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to save article');
       setEditing(null);
-      setPreview(false);
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Save failed');
@@ -177,31 +453,94 @@ export function BlogModule({
     return found ? `${found.title} (/${found.slug})` : 'Main Blog (/blog)';
   };
 
+  const getPublicPostUrl = (post: Partial<BlogPost>) => {
+    if (!post.slug) return '/blog';
+    if (post.pageId) {
+      const pg = pages.find((p) => p.id === post.pageId);
+      if (pg) return `/${pg.slug}/${post.slug}`;
+    }
+    return `/blog/${post.slug}`;
+  };
+
   if (editing) {
+    const ps = doc.pageStyle;
+    const previewContainerClass =
+      ps.containerWidth === 'narrow'
+        ? 'max-w-2xl'
+        : ps.containerWidth === 'wide'
+          ? 'max-w-5xl'
+          : ps.containerWidth === 'full'
+            ? 'max-w-6xl'
+            : 'max-w-3xl';
+    const previewBgClass =
+      ps.pageBg === 'warm'
+        ? 'bg-[#fff9f6]'
+        : ps.pageBg === 'soft'
+          ? 'bg-neutral-50'
+          : 'bg-white';
+    const previewHeaderAlign =
+      ps.headerAlign === 'center'
+        ? 'text-center items-center'
+        : ps.headerAlign === 'right'
+          ? 'text-right items-end'
+          : 'text-left items-start';
+    const previewCoverAspect =
+      ps.coverAspect === '16/9'
+        ? 'aspect-[16/9]'
+        : ps.coverAspect === '21/9'
+          ? 'aspect-[21/9]'
+          : ps.coverAspect === '4/3'
+            ? 'aspect-[4/3]'
+            : ps.coverAspect === 'auto'
+              ? ''
+              : 'aspect-[16/10]';
+    const previewCoverRounded =
+      ps.coverRounded === 'none'
+        ? 'rounded-none'
+        : ps.coverRounded === 'md'
+          ? 'rounded-xl'
+          : ps.coverRounded === '2xl'
+            ? 'rounded-3xl'
+            : 'rounded-[22px]';
+
     return (
       <form onSubmit={handleSave} className="space-y-5">
+        {/* Top Action Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-display text-lg font-bold text-neutral-950">
-            {editing.id ? 'Edit Post' : 'Write New Post'}
-          </h2>
-          <div className="flex items-center gap-2">
+          <div>
+            <h2 className="font-display text-lg font-bold text-neutral-950">
+              {editing.id ? 'Post Designer — Edit Post' : 'Post Designer — New Custom Post'}
+            </h2>
+            <p className="text-xs text-neutral-500">
+              Build custom sections, pair images with text, and set alignment, padding, and margin freely.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {editing.id && editing.slug && (
+              <a
+                href={getPublicPostUrl(editing)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-semibold text-neutral-700 hover:bg-neutral-50"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>View Post Page</span>
+              </a>
+            )}
             <button
               type="button"
-              onClick={() => setPreview((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-semibold cursor-pointer"
-            >
-              <Eye className="w-3.5 h-3.5" />
-              <span>{preview ? 'Back to Editor' : 'Preview Article'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setEditing(null);
-                setPreview(false);
-              }}
-              className="px-3.5 py-2 rounded-xl border border-neutral-200 text-xs font-semibold cursor-pointer"
+              onClick={() => setEditing(null)}
+              className="px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-semibold hover:bg-neutral-50 cursor-pointer"
             >
               Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 cursor-pointer"
+            >
+              {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>{editing.id ? 'Update Post' : 'Publish Post'}</span>
             </button>
           </div>
         </div>
@@ -212,299 +551,2547 @@ export function BlogModule({
           </div>
         )}
 
-        <div className="rounded-2xl border border-neutral-200 bg-white p-6 space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="md:col-span-2">
-              <label className="block text-xs font-semibold text-neutral-700 mb-1">Title</label>
-              <input
-                type="text"
-                required
-                value={editing.title || ''}
-                onChange={(e) => {
-                  const title = e.target.value;
-                  setEditing({
-                    ...editing,
-                    title,
-                    slug: editing.id
-                      ? editing.slug
-                      : title
-                          .toLowerCase()
-                          .replace(/[^a-z0-9]+/g, '-')
-                          .replace(/^-|-$/g, ''),
-                  });
-                }}
-                className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                Publish Under
-              </label>
-              <select
-                value={editing.pageId ?? ''}
-                onChange={(e) =>
-                  setEditing({
-                    ...editing,
-                    pageId: e.target.value ? Number(e.target.value) : null,
-                  })
-                }
-                className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm bg-white"
-              >
-                <option value="">Main Blog (/blog)</option>
-                {pages.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title} (/{p.slug})
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-neutral-700 mb-1">Slug</label>
-              <input
-                type="text"
-                required
-                value={editing.slug || ''}
-                onChange={(e) => setEditing({ ...editing, slug: e.target.value })}
-                className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm font-mono"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-neutral-700 mb-1">Category</label>
-              <input
-                type="text"
-                required
-                value={editing.category || ''}
-                onChange={(e) => setEditing({ ...editing, category: e.target.value })}
-                className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-neutral-700 mb-1">Status</label>
-              <select
-                value={editing.status || 'published'}
-                onChange={(e) =>
-                  setEditing({
-                    ...editing,
-                    status: e.target.value as 'draft' | 'published' | 'scheduled',
-                  })
-                }
-                className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm bg-white"
-              >
-                <option value="published">Published</option>
-                <option value="draft">Draft</option>
-                <option value="scheduled">Scheduled</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                Publish Date / Schedule
-              </label>
-              <input
-                type="datetime-local"
-                value={toLocalDatetimeInput(editing.publishedAt)}
-                onChange={(e) =>
-                  setEditing({
-                    ...editing,
-                    publishedAt: e.target.value
-                      ? new Date(e.target.value).toISOString()
-                      : new Date().toISOString(),
-                  })
-                }
-                className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm font-mono"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                Cover Image URL
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  required
-                  value={editing.coverImage || ''}
-                  onChange={(e) => setEditing({ ...editing, coverImage: e.target.value })}
-                  className="flex-1 px-3.5 py-2 rounded-xl border border-neutral-200 text-sm font-mono"
-                />
-                <button
-                  type="button"
-                  onClick={() => setPickerTarget('cover')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-200 text-xs font-semibold hover:bg-neutral-50 cursor-pointer"
-                >
-                  <ImageIcon className="w-3.5 h-3.5" />
-                  <span>Library</span>
-                </button>
-              </div>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-neutral-700 mb-1">Author Name</label>
-              <input
-                type="text"
-                required
-                value={editing.authorName || ''}
-                onChange={(e) => setEditing({ ...editing, authorName: e.target.value })}
-                className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-neutral-700 mb-1">Excerpt</label>
-            <textarea
-              rows={2}
-              required
-              minLength={10}
-              value={editing.excerpt || ''}
-              onChange={(e) => setEditing({ ...editing, excerpt: e.target.value })}
-              className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
-            />
-          </div>
-
-          {/* Rich Text Editor + Preview */}
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-              <label className="text-xs font-semibold text-neutral-700">Article Content</label>
-              {!preview && (
-                <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl border border-neutral-200 bg-neutral-50">
-                  <button
-                    type="button"
-                    onClick={() => insertFormatting('**', '**')}
-                    title="Bold"
-                    className="p-1.5 rounded-lg hover:bg-white cursor-pointer"
-                  >
-                    <Bold className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => insertFormatting('*', '*')}
-                    title="Italic"
-                    className="p-1.5 rounded-lg hover:bg-white cursor-pointer"
-                  >
-                    <Italic className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => insertFormatting('\n## ', '')}
-                    title="Heading 2"
-                    className="p-1.5 rounded-lg hover:bg-white cursor-pointer"
-                  >
-                    <Heading2 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => insertFormatting('\n### ', '')}
-                    title="Heading 3"
-                    className="p-1.5 rounded-lg hover:bg-white cursor-pointer"
-                  >
-                    <Heading3 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => insertFormatting('\n- ', '')}
-                    title="Bullet list"
-                    className="p-1.5 rounded-lg hover:bg-white cursor-pointer"
-                  >
-                    <List className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => insertFormatting('\n> ', '')}
-                    title="Quote"
-                    className="p-1.5 rounded-lg hover:bg-white cursor-pointer"
-                  >
-                    <Quote className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => insertFormatting('[', '](https://thardstudio.com)')}
-                    title="Link"
-                    className="p-1.5 rounded-lg hover:bg-white cursor-pointer"
-                  >
-                    <Link2 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPickerTarget('inline')}
-                    title="Insert image from library"
-                    className="p-1.5 rounded-lg hover:bg-white cursor-pointer"
-                  >
-                    <ImageIcon className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {preview ? (
-              <div className="rounded-2xl border border-neutral-200 p-6 bg-white min-h-[260px]">
-                <RichContent content={editing.content || ''} />
-              </div>
-            ) : (
-              <textarea
-                ref={contentRef}
-                rows={12}
-                required
-                minLength={10}
-                value={editing.content || ''}
-                onChange={(e) => setEditing({ ...editing, content: e.target.value })}
-                className="w-full px-4 py-3 rounded-xl border border-neutral-200 text-sm font-mono leading-relaxed"
-              />
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-neutral-100">
-            <div>
-              <label className="block text-xs font-semibold text-neutral-700 mb-1">SEO Title</label>
-              <input
-                type="text"
-                required
-                value={editing.seoTitle || ''}
-                onChange={(e) => setEditing({ ...editing, seoTitle: e.target.value })}
-                className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                SEO Description
-              </label>
-              <input
-                type="text"
-                required
-                value={editing.seoDescription || ''}
-                onChange={(e) => setEditing({ ...editing, seoDescription: e.target.value })}
-                className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
-              />
-            </div>
-          </div>
+        {/* Mode Tabs */}
+        <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl bg-neutral-100 border border-neutral-200/80">
+          <button
+            type="button"
+            onClick={() => setEditorTab('blocks')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              editorTab === 'blocks'
+                ? 'bg-white text-neutral-950 shadow-xs'
+                : 'text-neutral-600 hover:text-neutral-950'
+            }`}
+          >
+            <LayoutTemplate className="w-3.5 h-3.5" />
+            <span>Post Details &amp; Blocks ({doc.blocks.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setEditorTab('seo_labels')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              editorTab === 'seo_labels'
+                ? 'bg-white text-neutral-950 shadow-xs'
+                : 'text-neutral-600 hover:text-neutral-950'
+            }`}
+          >
+            <Tag className="w-3.5 h-3.5" />
+            <span>
+              SEO Tags, Labels &amp; Alt (
+              {normalizePostMeta(doc.meta).seoTags.length +
+                normalizePostMeta(doc.meta).labels.length}
+              )
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setEditorTab('page_style')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              editorTab === 'page_style'
+                ? 'bg-white text-neutral-950 shadow-xs'
+                : 'text-neutral-600 hover:text-neutral-950'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>Post Page Layout</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setEditorTab('preview')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              editorTab === 'preview'
+                ? 'bg-white text-[#7c3aed] shadow-xs'
+                : 'text-neutral-600 hover:text-neutral-950'
+            }`}
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>Live Page Preview</span>
+          </button>
         </div>
 
-        <button
-          type="submit"
-          disabled={saving}
-          className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-neutral-950 text-white text-sm font-semibold hover:bg-neutral-800 cursor-pointer"
-        >
-          {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-          <span>{editing.id ? 'Update Post' : 'Publish Post'}</span>
-        </button>
+        {/* TAB 1: POST DETAILS + VISUAL BLOCK DESIGNER */}
+        {editorTab === 'blocks' && (
+          <div className="space-y-5">
+            {/* Post Info Card */}
+            <div className="rounded-2xl border border-neutral-200 bg-white p-5 space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                    Post Title
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editing.title || ''}
+                    onChange={(e) => {
+                      const title = e.target.value;
+                      setEditing({
+                        ...editing,
+                        title,
+                        slug: editing.id
+                          ? editing.slug
+                          : title
+                              .toLowerCase()
+                              .replace(/[^a-z0-9]+/g, '-')
+                              .replace(/^-|-$/g, ''),
+                      });
+                    }}
+                    placeholder="Enter post title"
+                    className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                    Publish Under
+                  </label>
+                  <select
+                    value={editing.pageId ?? ''}
+                    onChange={(e) =>
+                      setEditing({
+                        ...editing,
+                        pageId: e.target.value ? Number(e.target.value) : null,
+                      })
+                    }
+                    className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm bg-white"
+                  >
+                    <option value="">Main Blog (/blog)</option>
+                    {pages.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title} (/{p.slug})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1">Slug</label>
+                  <input
+                    type="text"
+                    required
+                    value={editing.slug || ''}
+                    onChange={(e) => setEditing({ ...editing, slug: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                    Category
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editing.category || ''}
+                    onChange={(e) => setEditing({ ...editing, category: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                    Status
+                  </label>
+                  <select
+                    value={editing.status || 'published'}
+                    onChange={(e) =>
+                      setEditing({
+                        ...editing,
+                        status: e.target.value as 'draft' | 'published' | 'scheduled',
+                      })
+                    }
+                    className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm bg-white"
+                  >
+                    <option value="published">Published</option>
+                    <option value="draft">Draft</option>
+                    <option value="scheduled">Scheduled</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                    Publish Date
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={toLocalDatetimeInput(editing.publishedAt)}
+                    onChange={(e) =>
+                      setEditing({
+                        ...editing,
+                        publishedAt: e.target.value
+                          ? new Date(e.target.value).toISOString()
+                          : new Date().toISOString(),
+                      })
+                    }
+                    className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-xs font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                    Cover Image URL
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={editing.coverImage || ''}
+                      onChange={(e) => setEditing({ ...editing, coverImage: e.target.value })}
+                      className="flex-1 px-3.5 py-2 rounded-xl border border-neutral-200 text-sm font-mono min-w-0"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setPickerTarget({ kind: 'cover' })}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-200 text-xs font-semibold hover:bg-neutral-50 cursor-pointer shrink-0"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span>Library</span>
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                    Cover Image Alt Text (SEO)
+                  </label>
+                  <input
+                    type="text"
+                    value={normalizePostMeta(doc.meta).coverAlt}
+                    onChange={(e) => updatePostMeta({ coverAlt: e.target.value })}
+                    placeholder="Describe the cover image for Google & screen readers"
+                    className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                    Author Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editing.authorName || ''}
+                    onChange={(e) => setEditing({ ...editing, authorName: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <label className="text-xs font-semibold text-neutral-700">
+                    Short Excerpt
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const shown = normalizePostMeta(doc.meta).showExcerptPublic !== false;
+                      updatePostMeta({ showExcerptPublic: !shown });
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                      normalizePostMeta(doc.meta).showExcerptPublic !== false
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                        : 'bg-neutral-100 border-neutral-200 text-neutral-600 hover:bg-neutral-200'
+                    }`}
+                    title="Toggle whether the excerpt shows publicly on blog cards and posts"
+                  >
+                    {normalizePostMeta(doc.meta).showExcerptPublic !== false ? (
+                      <>
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Shown publicly</span>
+                      </>
+                    ) : (
+                      <>
+                        <EyeOff className="w-3.5 h-3.5" />
+                        <span>Hidden publicly</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <textarea
+                  rows={2}
+                  required
+                  minLength={10}
+                  value={editing.excerpt || ''}
+                  onChange={(e) => setEditing({ ...editing, excerpt: e.target.value })}
+                  placeholder="Write a 1–2 sentence summary (used for SEO & optional card preview)..."
+                  className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-neutral-100">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                    Post Labels (click to toggle)
+                  </label>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {PRESET_LABELS.map((lbl) => {
+                      const active = normalizePostMeta(doc.meta).labels.includes(lbl);
+                      return (
+                        <button
+                          key={lbl}
+                          type="button"
+                          onClick={() => (active ? removeLabel(lbl) : addLabels(lbl))}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#7c3aed] text-white border-[#7c3aed]'
+                              : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-50'
+                          }`}
+                        >
+                          {active ? `✓ ${lbl}` : `+ ${lbl}`}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() => setEditorTab('seo_labels')}
+                      className="px-2.5 py-1 rounded-lg text-xs font-semibold text-[#7c3aed] hover:underline cursor-pointer"
+                    >
+                      + Custom / SEO Tags
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                    Quick Add SEO Tags (comma separated)
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={tagInput}
+                      onChange={(e) => setTagInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          addSeoTags(tagInput);
+                        }
+                      }}
+                      placeholder="e.g. mobile design, android utility, habit tracker"
+                      className="flex-1 px-3 py-1.5 rounded-xl border border-neutral-200 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => addSeoTags(tagInput)}
+                      className="px-3 py-1.5 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 cursor-pointer shrink-0"
+                    >
+                      Add
+                    </button>
+                  </div>
+                  {normalizePostMeta(doc.meta).seoTags.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 mt-2">
+                      {normalizePostMeta(doc.meta).seoTags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-neutral-100 border border-neutral-200 text-[11px] font-medium text-neutral-800"
+                        >
+                          <span>#{tag}</span>
+                          <button
+                            type="button"
+                            onClick={() => removeSeoTag(tag)}
+                            aria-label={`Remove tag ${tag}`}
+                            className="text-neutral-400 hover:text-red-600 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Add Block Palette */}
+            <div className="rounded-2xl border border-neutral-200 bg-white p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-sm font-bold text-neutral-950">
+                    Content Blocks Builder
+                  </h3>
+                  <p className="text-xs text-neutral-500">
+                    Click a block type to add it to your post, then customize layout, alignment, padding, and margin.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => addBlock('image_text')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#7c3aed] text-white text-xs font-semibold hover:opacity-95 cursor-pointer"
+                  >
+                    <Columns2 className="w-3.5 h-3.5" />
+                    <span>+ Image &amp; Text</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addBlock('text')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-200 bg-white text-neutral-800 text-xs font-semibold hover:bg-neutral-50 cursor-pointer"
+                  >
+                    <Type className="w-3.5 h-3.5" />
+                    <span>+ Text</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addBlock('image')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-200 bg-white text-neutral-800 text-xs font-semibold hover:bg-neutral-50 cursor-pointer"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    <span>+ Image</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addBlock('quote')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-200 bg-white text-neutral-800 text-xs font-semibold hover:bg-neutral-50 cursor-pointer"
+                  >
+                    <Quote className="w-3.5 h-3.5" />
+                    <span>+ Quote</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addBlock('cta')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-200 bg-white text-neutral-800 text-xs font-semibold hover:bg-neutral-50 cursor-pointer"
+                  >
+                    <MousePointerClick className="w-3.5 h-3.5" />
+                    <span>+ CTA Button</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addBlock('html')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#7c3aed]/40 bg-[#f5f3ff] text-[#6d28d9] text-xs font-semibold hover:bg-[#ede9fe] cursor-pointer"
+                  >
+                    <Code2 className="w-3.5 h-3.5" />
+                    <span>+ HTML (Blogger)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addBlock('divider')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-200 bg-white text-neutral-800 text-xs font-semibold hover:bg-neutral-50 cursor-pointer"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                    <span>+ Divider</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Block Cards List */}
+            <div className="space-y-3">
+              {doc.blocks.map((block, idx) => {
+                const isOpen = activeBlockId === block.id;
+                const meta = BLOCK_TYPE_META[block.type];
+                const summaryTitle =
+                  block.type === 'text'
+                    ? block.heading || block.body.slice(0, 50) || 'Text section'
+                    : block.type === 'image_text'
+                      ? block.heading || 'Image + Text split'
+                      : block.type === 'image'
+                        ? block.caption || block.alt || 'Image block'
+                        : block.type === 'html'
+                          ? stripHtmlTags(block.html).slice(0, 55) || 'Custom HTML snippet'
+                          : block.type === 'quote'
+                            ? block.quote.slice(0, 50) || 'Quote'
+                            : block.type === 'cta'
+                              ? block.title || block.buttonLabel || 'Button CTA'
+                              : `${block.variant} (${block.height}px)`;
+
+                return (
+                  <div
+                    key={block.id}
+                    className={`rounded-2xl border bg-white transition-colors ${
+                      isOpen ? 'border-[#7c3aed]/50 shadow-sm' : 'border-neutral-200'
+                    }`}
+                  >
+                    {/* Block Header */}
+                    <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveBlockId(isOpen ? null : block.id)}
+                        className="flex items-center gap-3 text-left min-w-0 flex-1 cursor-pointer"
+                      >
+                        <span className="font-mono text-[11px] font-semibold text-neutral-400 tabular-nums shrink-0">
+                          #{idx + 1}
+                        </span>
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-neutral-100 text-neutral-700 shrink-0">
+                          {meta.badge}
+                        </span>
+                        <span className="font-display text-sm font-semibold text-neutral-950 truncate">
+                          {summaryTitle}
+                        </span>
+                      </button>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => moveBlock(idx, -1)}
+                          disabled={idx === 0}
+                          title="Move up"
+                          className="p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-100 disabled:opacity-30 cursor-pointer"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveBlock(idx, 1)}
+                          disabled={idx === doc.blocks.length - 1}
+                          title="Move down"
+                          className="p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-100 disabled:opacity-30 cursor-pointer"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => duplicateBlock(idx)}
+                          title="Duplicate block"
+                          className="p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-100 cursor-pointer"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeBlock(block.id)}
+                          title="Delete block"
+                          className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Expanded Block Editor */}
+                    {isOpen && (
+                      <div className="border-t border-neutral-100 p-4 sm:p-5 space-y-5 bg-neutral-50/40">
+                        {/* Block-specific content fields */}
+                        {block.type === 'text' && (() => {
+                          const isPreview = Boolean(textPreviewMap[block.id]);
+                          return (
+                            <div className="space-y-3">
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                <div className="sm:col-span-2">
+                                  <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                    Heading (optional)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={block.heading}
+                                    onChange={(e) =>
+                                      updateBlock(block.id, (b) =>
+                                        b.type === 'text' ? { ...b, heading: e.target.value } : b,
+                                      )
+                                    }
+                                    placeholder="Optional section title"
+                                    className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                    Heading Size
+                                  </label>
+                                  <select
+                                    value={block.headingSize}
+                                    onChange={(e) =>
+                                      updateBlock(block.id, (b) =>
+                                        b.type === 'text'
+                                          ? {
+                                              ...b,
+                                              headingSize: e.target.value as 'sm' | 'md' | 'lg',
+                                            }
+                                          : b,
+                                      )
+                                    }
+                                    className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                  >
+                                    <option value="sm">Small</option>
+                                    <option value="md">Medium</option>
+                                    <option value="lg">Large</option>
+                                  </select>
+                                </div>
+                              </div>
+
+                              <div>
+                                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                                  <span className="text-xs font-semibold text-neutral-700">
+                                    Content
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setTextPreviewMap((prev) => ({
+                                        ...prev,
+                                        [block.id]: !prev[block.id],
+                                      }))
+                                    }
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                                      isPreview
+                                        ? 'bg-neutral-950 text-white border-neutral-950'
+                                        : 'bg-white text-neutral-600 border-neutral-200 hover:bg-neutral-50'
+                                    }`}
+                                  >
+                                    <Eye className="w-3 h-3" />
+                                    <span>{isPreview ? 'Edit' : 'Preview'}</span>
+                                  </button>
+                                </div>
+
+                                {/* Icon Formatting Toolbar */}
+                                <div className="flex flex-wrap items-center justify-between gap-2 p-1.5 mb-2 rounded-xl bg-white border border-neutral-200">
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        formatBlockBody(block.id, 'wrap', '**', '**', 'bold text')
+                                      }
+                                      className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                      title="Bold"
+                                      aria-label="Bold"
+                                    >
+                                      <Bold className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        formatBlockBody(block.id, 'wrap', '*', '*', 'italic text')
+                                      }
+                                      className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                      title="Italic"
+                                      aria-label="Italic"
+                                    >
+                                      <Italic className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        formatBlockBody(
+                                          block.id,
+                                          'wrap',
+                                          '[',
+                                          '](https://)',
+                                          'link text',
+                                        )
+                                      }
+                                      className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                      title="Insert Link"
+                                      aria-label="Insert Link"
+                                    >
+                                      <Link2 className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        formatBlockBody(block.id, 'wrap', '`', '`', 'code')
+                                      }
+                                      className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                      title="Inline Code"
+                                      aria-label="Inline Code"
+                                    >
+                                      <Code className="w-3.5 h-3.5" />
+                                    </button>
+                                    <span className="w-px h-4 bg-neutral-200 mx-0.5" aria-hidden="true" />
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        formatBlockBody(block.id, 'line', '### ', '', 'Subheading')
+                                      }
+                                      className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                      title="Subheading"
+                                      aria-label="Subheading"
+                                    >
+                                      <Heading3 className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        formatBlockBody(block.id, 'line', '- ', '', 'List item')
+                                      }
+                                      className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                      title="Bullet List"
+                                      aria-label="Bullet List"
+                                    >
+                                      <List className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        formatBlockBody(block.id, 'line', '1. ', '', 'Step item')
+                                      }
+                                      className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                      title="Numbered List"
+                                      aria-label="Numbered List"
+                                    >
+                                      <ListOrdered className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        formatBlockBody(block.id, 'line', '> ', '', 'Quote')
+                                      }
+                                      className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                      title="Quote"
+                                      aria-label="Quote"
+                                    >
+                                      <Quote className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+
+                                  {/* Font Size Selector with Icon */}
+                                  <div
+                                    className="inline-flex items-center gap-1 pl-2 border-l border-neutral-200"
+                                    title="Body Font Size"
+                                  >
+                                    <Type className="w-3.5 h-3.5 text-neutral-400 mr-0.5" />
+                                    {(
+                                      [
+                                        ['sm', 'S'],
+                                        ['base', 'M'],
+                                        ['lg', 'L'],
+                                      ] as const
+                                    ).map(([szVal, szLabel]) => (
+                                      <button
+                                        key={szVal}
+                                        type="button"
+                                        onClick={() =>
+                                          updateBlock(block.id, (b) =>
+                                            b.type === 'text' ? { ...b, fontSize: szVal } : b,
+                                          )
+                                        }
+                                        className={`px-2 py-0.5 rounded-md text-[11px] font-semibold cursor-pointer ${
+                                          block.fontSize === szVal
+                                            ? 'bg-neutral-950 text-white'
+                                            : 'text-neutral-600 hover:bg-neutral-100'
+                                        }`}
+                                      >
+                                        {szLabel}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+
+                                {isPreview ? (
+                                  <div className="rounded-xl border border-neutral-200 bg-white p-4 min-h-[120px]">
+                                    <RichMarkdown
+                                      content={block.body}
+                                      fontSize={block.fontSize}
+                                      compact
+                                    />
+                                  </div>
+                                ) : (
+                                  <textarea
+                                    ref={(el) => {
+                                      bodyTextareaRefs.current[block.id] = el;
+                                    }}
+                                    rows={5}
+                                    value={block.body}
+                                    onChange={(e) =>
+                                      updateBlock(block.id, (b) =>
+                                        b.type === 'text' ? { ...b, body: e.target.value } : b,
+                                      )
+                                    }
+                                    placeholder="Write or paste your content..."
+                                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 bg-white text-sm leading-relaxed"
+                                  />
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
+
+                        {block.type === 'image' && (
+                          <div className="space-y-4">
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Image URL
+                                </label>
+                                <div className="flex gap-2">
+                                  <input
+                                    type="text"
+                                    value={block.imageUrl}
+                                    onChange={(e) =>
+                                      updateBlock(block.id, (b) =>
+                                        b.type === 'image' ? { ...b, imageUrl: e.target.value } : b,
+                                      )
+                                    }
+                                    className="flex-1 px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-mono min-w-0"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPickerTarget({ kind: 'block', blockId: block.id })
+                                    }
+                                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-semibold hover:bg-neutral-50 cursor-pointer shrink-0"
+                                  >
+                                    <ImageIcon className="w-3.5 h-3.5" />
+                                    <span>Library</span>
+                                  </button>
+                                </div>
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Alt Text (SEO)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={block.alt}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'image' ? { ...b, alt: e.target.value } : b,
+                                    )
+                                  }
+                                  placeholder="Describe image for search engines"
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Caption (optional)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={block.caption}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'image' ? { ...b, caption: e.target.value } : b,
+                                    )
+                                  }
+                                  placeholder="Optional caption below image"
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Image Alignment
+                                </label>
+                                <select
+                                  value={block.align}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'image'
+                                        ? {
+                                            ...b,
+                                            align: e.target.value as
+                                              | 'left'
+                                              | 'center'
+                                              | 'right'
+                                              | 'full',
+                                          }
+                                        : b,
+                                    )
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs"
+                                >
+                                  <option value="left">Align Left</option>
+                                  <option value="center">Align Center</option>
+                                  <option value="right">Align Right</option>
+                                  <option value="full">Full Width (100%)</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Image Width ({block.widthPercent}%)
+                                </label>
+                                <input
+                                  type="range"
+                                  min={25}
+                                  max={100}
+                                  step={5}
+                                  disabled={block.align === 'full'}
+                                  value={block.align === 'full' ? 100 : block.widthPercent}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'image'
+                                        ? { ...b, widthPercent: Number(e.target.value) }
+                                        : b,
+                                    )
+                                  }
+                                  className="w-full accent-[#7c3aed] mt-2"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Corners ({block.imageRounded}px)
+                                </label>
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={36}
+                                  step={2}
+                                  value={block.imageRounded}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'image'
+                                        ? { ...b, imageRounded: Number(e.target.value) }
+                                        : b,
+                                    )
+                                  }
+                                  className="w-full accent-[#7c3aed] mt-2"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Shadow
+                                </label>
+                                <select
+                                  value={block.shadow}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'image'
+                                        ? {
+                                            ...b,
+                                            shadow: e.target.value as 'none' | 'sm' | 'md' | 'lg',
+                                          }
+                                        : b,
+                                    )
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs"
+                                >
+                                  <option value="none">None</option>
+                                  <option value="sm">Soft</option>
+                                  <option value="md">Medium</option>
+                                  <option value="lg">Deep</option>
+                                </select>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {block.type === 'image_text' && (
+                          <div className="space-y-4">
+                            {/* Visual Placement Bar */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Image Position
+                                </label>
+                                <select
+                                  value={block.layout}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'image_text'
+                                        ? {
+                                            ...b,
+                                            layout: e.target.value as
+                                              | 'image-left'
+                                              | 'image-right'
+                                              | 'image-top'
+                                              | 'image-bottom',
+                                          }
+                                        : b,
+                                    )
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-semibold"
+                                >
+                                  <option value="image-left">Image Left · Text Right</option>
+                                  <option value="image-right">Image Right · Text Left</option>
+                                  <option value="image-top">Image Top · Text Below</option>
+                                  <option value="image-bottom">Text Top · Image Below</option>
+                                </select>
+                              </div>
+
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Image Width Split
+                                </label>
+                                <select
+                                  value={block.imageRatio}
+                                  disabled={
+                                    block.layout === 'image-top' ||
+                                    block.layout === 'image-bottom'
+                                  }
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'image_text'
+                                        ? {
+                                            ...b,
+                                            imageRatio: Number(e.target.value) as
+                                              | 33
+                                              | 40
+                                              | 50
+                                              | 60,
+                                          }
+                                        : b,
+                                    )
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs disabled:opacity-50"
+                                >
+                                  <option value={33}>33% Image / 67% Text</option>
+                                  <option value={40}>40% Image / 60% Text</option>
+                                  <option value={50}>50% Image / 50% Text</option>
+                                  <option value={60}>60% Image / 40% Text</option>
+                                </select>
+                              </div>
+
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Vertical Align
+                                </label>
+                                <select
+                                  value={block.verticalAlign}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'image_text'
+                                        ? {
+                                            ...b,
+                                            verticalAlign: e.target.value as
+                                              | 'start'
+                                              | 'center'
+                                              | 'end',
+                                          }
+                                        : b,
+                                    )
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs"
+                                >
+                                  <option value="start">Align Top</option>
+                                  <option value="center">Align Middle</option>
+                                  <option value="end">Align Bottom</option>
+                                </select>
+                              </div>
+
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Gap ({block.gap}px) · Radius ({block.imageRounded}px)
+                                </label>
+                                <div className="flex items-center gap-2 pt-1.5">
+                                  <input
+                                    type="range"
+                                    min={8}
+                                    max={56}
+                                    step={4}
+                                    value={block.gap}
+                                    title="Gap between image and text"
+                                    onChange={(e) =>
+                                      updateBlock(block.id, (b) =>
+                                        b.type === 'image_text'
+                                          ? { ...b, gap: Number(e.target.value) }
+                                          : b,
+                                      )
+                                    }
+                                    className="w-1/2 accent-[#7c3aed]"
+                                  />
+                                  <input
+                                    type="range"
+                                    min={0}
+                                    max={32}
+                                    step={2}
+                                    value={block.imageRounded}
+                                    title="Image corner radius"
+                                    onChange={(e) =>
+                                      updateBlock(block.id, (b) =>
+                                        b.type === 'image_text'
+                                          ? { ...b, imageRounded: Number(e.target.value) }
+                                          : b,
+                                      )
+                                    }
+                                    className="w-1/2 accent-[#f58a4f]"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Image URL
+                                </label>
+                                <div className="flex gap-2">
+                                  <input
+                                    type="text"
+                                    value={block.imageUrl}
+                                    onChange={(e) =>
+                                      updateBlock(block.id, (b) =>
+                                        b.type === 'image_text'
+                                          ? { ...b, imageUrl: e.target.value }
+                                          : b,
+                                      )
+                                    }
+                                    className="flex-1 px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-mono min-w-0"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPickerTarget({ kind: 'block', blockId: block.id })
+                                    }
+                                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-semibold hover:bg-neutral-50 cursor-pointer shrink-0"
+                                  >
+                                    <ImageIcon className="w-3.5 h-3.5" />
+                                    <span>Library</span>
+                                  </button>
+                                </div>
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Image Alt Text (SEO)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={block.alt}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'image_text' ? { ...b, alt: e.target.value } : b,
+                                    )
+                                  }
+                                  placeholder="Describe visual for search engines"
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Image Caption (optional)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={block.caption}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'image_text'
+                                        ? { ...b, caption: e.target.value }
+                                        : b,
+                                    )
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="space-y-2.5">
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Section Heading (optional)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={block.heading}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'image_text'
+                                        ? { ...b, heading: e.target.value }
+                                        : b,
+                                    )
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                />
+                              </div>
+                              <div>
+                                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                                  <span className="text-xs font-semibold text-neutral-700">
+                                    Companion Text
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setTextPreviewMap((prev) => ({
+                                        ...prev,
+                                        [block.id]: !prev[block.id],
+                                      }))
+                                    }
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                                      textPreviewMap[block.id]
+                                        ? 'bg-neutral-950 text-white border-neutral-950'
+                                        : 'bg-white text-neutral-600 border-neutral-200 hover:bg-neutral-50'
+                                    }`}
+                                  >
+                                    <Eye className="w-3 h-3" />
+                                    <span>{textPreviewMap[block.id] ? 'Edit' : 'Preview'}</span>
+                                  </button>
+                                </div>
+
+                                <div className="flex flex-wrap items-center justify-between gap-2 p-1.5 mb-2 rounded-xl bg-white border border-neutral-200">
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        formatBlockBody(block.id, 'wrap', '**', '**', 'bold text')
+                                      }
+                                      className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                      title="Bold"
+                                      aria-label="Bold"
+                                    >
+                                      <Bold className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        formatBlockBody(block.id, 'wrap', '*', '*', 'italic text')
+                                      }
+                                      className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                      title="Italic"
+                                      aria-label="Italic"
+                                    >
+                                      <Italic className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        formatBlockBody(
+                                          block.id,
+                                          'wrap',
+                                          '[',
+                                          '](https://)',
+                                          'link text',
+                                        )
+                                      }
+                                      className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                      title="Insert Link"
+                                      aria-label="Insert Link"
+                                    >
+                                      <Link2 className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        formatBlockBody(block.id, 'wrap', '`', '`', 'code')
+                                      }
+                                      className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                      title="Inline Code"
+                                      aria-label="Inline Code"
+                                    >
+                                      <Code className="w-3.5 h-3.5" />
+                                    </button>
+                                    <span className="w-px h-4 bg-neutral-200 mx-0.5" aria-hidden="true" />
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        formatBlockBody(block.id, 'line', '- ', '', 'List item')
+                                      }
+                                      className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                      title="Bullet List"
+                                      aria-label="Bullet List"
+                                    >
+                                      <List className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        formatBlockBody(block.id, 'line', '1. ', '', 'Step item')
+                                      }
+                                      className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                      title="Numbered List"
+                                      aria-label="Numbered List"
+                                    >
+                                      <ListOrdered className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        formatBlockBody(block.id, 'line', '> ', '', 'Quote')
+                                      }
+                                      className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                      title="Quote"
+                                      aria-label="Quote"
+                                    >
+                                      <Quote className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+
+                                  <div
+                                    className="inline-flex items-center gap-1 pl-2 border-l border-neutral-200"
+                                    title="Text Font Size"
+                                  >
+                                    <Type className="w-3.5 h-3.5 text-neutral-400 mr-0.5" />
+                                    {(
+                                      [
+                                        ['sm', 'S'],
+                                        ['base', 'M'],
+                                        ['lg', 'L'],
+                                      ] as const
+                                    ).map(([szVal, szLabel]) => (
+                                      <button
+                                        key={szVal}
+                                        type="button"
+                                        onClick={() =>
+                                          updateBlock(block.id, (b) =>
+                                            b.type === 'image_text' ? { ...b, fontSize: szVal } : b,
+                                          )
+                                        }
+                                        className={`px-2 py-0.5 rounded-md text-[11px] font-semibold cursor-pointer ${
+                                          (block.fontSize || 'base') === szVal
+                                            ? 'bg-neutral-950 text-white'
+                                            : 'text-neutral-600 hover:bg-neutral-100'
+                                        }`}
+                                      >
+                                        {szLabel}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+
+                                {textPreviewMap[block.id] ? (
+                                  <div className="rounded-xl border border-neutral-200 bg-white p-4 min-h-[100px]">
+                                    <RichMarkdown
+                                      content={block.body}
+                                      fontSize={block.fontSize || 'base'}
+                                      compact
+                                    />
+                                  </div>
+                                ) : (
+                                  <textarea
+                                    ref={(el) => {
+                                      bodyTextareaRefs.current[block.id] = el;
+                                    }}
+                                    rows={4}
+                                    value={block.body}
+                                    onChange={(e) =>
+                                      updateBlock(block.id, (b) =>
+                                        b.type === 'image_text'
+                                          ? { ...b, body: e.target.value }
+                                          : b,
+                                      )
+                                    }
+                                    placeholder="Write companion text..."
+                                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 bg-white text-sm leading-relaxed"
+                                  />
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {block.type === 'quote' && (
+                          <div className="space-y-3">
+                            <div>
+                              <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                Quote Text
+                              </label>
+                              <textarea
+                                rows={3}
+                                value={block.quote}
+                                onChange={(e) =>
+                                  updateBlock(block.id, (b) =>
+                                    b.type === 'quote' ? { ...b, quote: e.target.value } : b,
+                                  )
+                                }
+                                className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                              />
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Author / Source (optional)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={block.author}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'quote' ? { ...b, author: e.target.value } : b,
+                                    )
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Quote Style
+                                </label>
+                                <select
+                                  value={block.accent}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'quote'
+                                        ? {
+                                            ...b,
+                                            accent: e.target.value as
+                                              | 'orange'
+                                              | 'purple'
+                                              | 'dark'
+                                              | 'minimal',
+                                          }
+                                        : b,
+                                    )
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                >
+                                  <option value="orange">Warm Peach Card</option>
+                                  <option value="purple">Soft Violet Card</option>
+                                  <option value="dark">Dark Slate Card</option>
+                                  <option value="minimal">Minimal Left Accent Line</option>
+                                </select>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {block.type === 'cta' && (
+                          <div className="space-y-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Title
+                                </label>
+                                <input
+                                  type="text"
+                                  value={block.title}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'cta' ? { ...b, title: e.target.value } : b,
+                                    )
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Button Alignment
+                                </label>
+                                <select
+                                  value={block.buttonAlign}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'cta'
+                                        ? {
+                                            ...b,
+                                            buttonAlign: e.target.value as
+                                              | 'left'
+                                              | 'center'
+                                              | 'right',
+                                          }
+                                        : b,
+                                    )
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                >
+                                  <option value="left">Left</option>
+                                  <option value="center">Center</option>
+                                  <option value="right">Right</option>
+                                </select>
+                              </div>
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                Description
+                              </label>
+                              <textarea
+                                rows={2}
+                                value={block.description}
+                                onChange={(e) =>
+                                  updateBlock(block.id, (b) =>
+                                    b.type === 'cta' ? { ...b, description: e.target.value } : b,
+                                  )
+                                }
+                                className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                              />
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Button Label
+                                </label>
+                                <input
+                                  type="text"
+                                  value={block.buttonLabel}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'cta' ? { ...b, buttonLabel: e.target.value } : b,
+                                    )
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Button URL
+                                </label>
+                                <input
+                                  type="text"
+                                  value={block.buttonUrl}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'cta' ? { ...b, buttonUrl: e.target.value } : b,
+                                    )
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm font-mono"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {block.type === 'html' && (() => {
+                          const mode = htmlViewModes[block.id] || 'split';
+                          const insertSnippet = (prefix: string, suffix = '', fallback = '') => {
+                            const textarea = htmlTextareaRefs.current[block.id];
+                            const current = block.html || '';
+                            if (!textarea) {
+                              const next = `${current}${current && !current.endsWith('\n') ? '\n' : ''}${prefix}${fallback}${suffix}`;
+                              updateBlock(block.id, (b) =>
+                                b.type === 'html' ? { ...b, html: next } : b,
+                              );
+                              return;
+                            }
+                            const start = textarea.selectionStart ?? current.length;
+                            const end = textarea.selectionEnd ?? current.length;
+                            const selected = current.slice(start, end) || fallback;
+                            const replacement = `${prefix}${selected}${suffix}`;
+                            const next = `${current.slice(0, start)}${replacement}${current.slice(end)}`;
+                            updateBlock(block.id, (b) =>
+                              b.type === 'html' ? { ...b, html: next } : b,
+                            );
+                            requestAnimationFrame(() => {
+                              textarea.focus();
+                              const caret = start + replacement.length;
+                              textarea.setSelectionRange(caret, caret);
+                            });
+                          };
+
+                          return (
+                            <div className="space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <span className="text-xs font-bold text-neutral-900">
+                                    HTML Post Editor (Blogger-style)
+                                  </span>
+                                  <p className="text-[11px] text-neutral-500">
+                                    Paste or write HTML tags like &lt;h2&gt;, &lt;p&gt;, &lt;b&gt;, &lt;a&gt;, &lt;img&gt;, &lt;ul&gt;, &lt;table&gt;, &lt;blockquote&gt;, or styled &lt;div&gt;. Scripts are automatically stripped.
+                                  </p>
+                                </div>
+                                <div className="inline-flex items-center gap-1 bg-white p-1 rounded-xl border border-neutral-200">
+                                  {(
+                                    [
+                                      ['code', 'HTML Code'],
+                                      ['split', 'Split'],
+                                      ['preview', 'Preview'],
+                                    ] as const
+                                  ).map(([mVal, mLabel]) => (
+                                    <button
+                                      key={mVal}
+                                      type="button"
+                                      onClick={() =>
+                                        setHtmlViewModes((prev) => ({ ...prev, [block.id]: mVal }))
+                                      }
+                                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                                        mode === mVal
+                                          ? 'bg-neutral-950 text-white'
+                                          : 'text-neutral-600 hover:text-neutral-950'
+                                      }`}
+                                    >
+                                      {mLabel}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              {/* Blogger HTML Icon Formatting Toolbar */}
+                              <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl bg-white border border-neutral-200">
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => insertSnippet('<h2>', '</h2>\n', 'Section Heading')}
+                                    className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                    title="Heading H2"
+                                    aria-label="Heading H2"
+                                  >
+                                    <Heading2 className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => insertSnippet('<h3>', '</h3>\n', 'Subheading')}
+                                    className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                    title="Heading H3"
+                                    aria-label="Heading H3"
+                                  >
+                                    <Heading3 className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => insertSnippet('<p>', '</p>\n', 'Paragraph text here.')}
+                                    className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                    title="Paragraph"
+                                    aria-label="Paragraph"
+                                  >
+                                    <Pilcrow className="w-3.5 h-3.5" />
+                                  </button>
+                                  <span className="w-px h-4 bg-neutral-200 mx-0.5" aria-hidden="true" />
+                                  <button
+                                    type="button"
+                                    onClick={() => insertSnippet('<b>', '</b>', 'bold text')}
+                                    className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                    title="Bold"
+                                    aria-label="Bold"
+                                  >
+                                    <Bold className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => insertSnippet('<i>', '</i>', 'italic text')}
+                                    className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                    title="Italic"
+                                    aria-label="Italic"
+                                  >
+                                    <Italic className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => insertSnippet('<u>', '</u>', 'underlined text')}
+                                    className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                    title="Underline"
+                                    aria-label="Underline"
+                                  >
+                                    <Underline className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      insertSnippet('<a href="https://example.com" target="_blank">', '</a>', 'Link text')
+                                    }
+                                    className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                    title="Insert Link"
+                                    aria-label="Insert Link"
+                                  >
+                                    <Link2 className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPickerTarget({ kind: 'html-block', blockId: block.id })
+                                    }
+                                    className="p-1.5 rounded-lg bg-[#f5f3ff] text-[#6d28d9] hover:bg-[#ede9fe] cursor-pointer"
+                                    title="Insert Image from Media Library"
+                                    aria-label="Insert Image from Media Library"
+                                  >
+                                    <ImageIcon className="w-3.5 h-3.5" />
+                                  </button>
+                                  <span className="w-px h-4 bg-neutral-200 mx-0.5" aria-hidden="true" />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      insertSnippet(
+                                        '<ul>\n  <li>',
+                                        '</li>\n  <li>Second item</li>\n</ul>\n',
+                                        'First item',
+                                      )
+                                    }
+                                    className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                    title="Bullet List"
+                                    aria-label="Bullet List"
+                                  >
+                                    <List className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      insertSnippet(
+                                        '<ol>\n  <li>',
+                                        '</li>\n  <li>Second step</li>\n</ol>\n',
+                                        'First step',
+                                      )
+                                    }
+                                    className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                    title="Numbered List"
+                                    aria-label="Numbered List"
+                                  >
+                                    <ListOrdered className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      insertSnippet('<blockquote>', '</blockquote>\n', 'Highlighted quote...')
+                                    }
+                                    className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                    title="Quote"
+                                    aria-label="Quote"
+                                  >
+                                    <Quote className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      insertSnippet(
+                                        '<div style="background:#fff9f6; border:1px solid #f58a4f; border-radius:16px; padding:16px; margin:12px 0;">\n  <b>Note:</b> ',
+                                        '\n</div>\n',
+                                        'Important takeaway here.',
+                                      )
+                                    }
+                                    className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                    title="Styled Callout Box"
+                                    aria-label="Styled Callout Box"
+                                  >
+                                    <Square className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      insertSnippet(
+                                        '<table>\n  <thead><tr><th>Feature</th><th>Status</th></tr></thead>\n  <tbody>\n    <tr><td>Android</td><td>Live</td></tr>\n  </tbody>\n</table>\n',
+                                        '',
+                                        '',
+                                      )
+                                    }
+                                    className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                    title="Table"
+                                    aria-label="Table"
+                                  >
+                                    <Table2 className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => insertSnippet('<hr />\n', '', '')}
+                                    className="p-1.5 rounded-lg text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                    title="Divider"
+                                    aria-label="Divider"
+                                  >
+                                    <Minus className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+
+                                <div
+                                  className="inline-flex items-center gap-1 pl-2 border-l border-neutral-200"
+                                  title="Wrap selection with Font Size"
+                                >
+                                  <Type className="w-3.5 h-3.5 text-neutral-400 mr-0.5" />
+                                  {(
+                                    [
+                                      ['14px', 'S'],
+                                      ['16px', 'M'],
+                                      ['20px', 'L'],
+                                    ] as const
+                                  ).map(([pxVal, lbl]) => (
+                                    <button
+                                      key={pxVal}
+                                      type="button"
+                                      onClick={() =>
+                                        insertSnippet(
+                                          `<span style="font-size:${pxVal};">`,
+                                          '</span>',
+                                          'sized text',
+                                        )
+                                      }
+                                      className="px-2 py-0.5 rounded-md text-[11px] font-semibold text-neutral-600 hover:bg-neutral-100 cursor-pointer"
+                                    >
+                                      {lbl}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              <div
+                                className={`grid gap-3 ${
+                                  mode === 'split' ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'
+                                }`}
+                              >
+                                {mode !== 'preview' && (
+                                  <div>
+                                    <textarea
+                                      ref={(el) => {
+                                        htmlTextareaRefs.current[block.id] = el;
+                                      }}
+                                      rows={11}
+                                      value={block.html}
+                                      onChange={(e) =>
+                                        updateBlock(block.id, (b) =>
+                                          b.type === 'html' ? { ...b, html: e.target.value } : b,
+                                        )
+                                      }
+                                      placeholder="<h2>Your Blogger HTML title</h2>&#10;<p>Write or paste HTML markup directly here...</p>"
+                                      spellCheck={false}
+                                      className="w-full px-3.5 py-3 rounded-xl border border-neutral-200 bg-neutral-950 text-neutral-100 font-mono text-xs leading-relaxed"
+                                    />
+                                  </div>
+                                )}
+
+                                {mode !== 'code' && (
+                                  <div className="rounded-xl border border-neutral-200 bg-white p-4 overflow-x-auto min-h-[220px]">
+                                    <div className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400 mb-2">
+                                      Live HTML Output Preview
+                                    </div>
+                                    <div className="max-w-none">
+                                      {block.html.trim() ? (
+                                        renderSafeHtmlToReact(block.html)
+                                      ) : (
+                                        <p className="text-xs text-neutral-400 italic">
+                                          HTML preview will appear here as you type...
+                                        </p>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
+
+                        {block.type === 'divider' && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                Style
+                              </label>
+                              <select
+                                value={block.variant}
+                                onChange={(e) =>
+                                  updateBlock(block.id, (b) =>
+                                    b.type === 'divider'
+                                      ? {
+                                          ...b,
+                                          variant: e.target.value as 'line' | 'dots' | 'space',
+                                        }
+                                      : b,
+                                  )
+                                }
+                                className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                              >
+                                <option value="line">Subtle Horizontal Line</option>
+                                <option value="dots">Three Minimal Dots</option>
+                                <option value="space">Pure Blank Spacer</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                Height ({block.height}px)
+                              </label>
+                              <input
+                                type="range"
+                                min={8}
+                                max={120}
+                                step={4}
+                                value={block.height}
+                                onChange={(e) =>
+                                  updateBlock(block.id, (b) =>
+                                    b.type === 'divider'
+                                      ? { ...b, height: Number(e.target.value) }
+                                      : b,
+                                  )
+                                }
+                                className="w-full accent-[#7c3aed] mt-2"
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {/* UNIVERSAL BLOCK SPACING, ALIGNMENT & SURFACE CONTROLS */}
+                        <div className="pt-4 border-t border-neutral-200/80 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-neutral-800">
+                              Alignment, Margin, Padding &amp; Box Style
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateBlockStyle(block.id, { ...DEFAULT_BLOCK_STYLE })
+                              }
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-neutral-500 hover:text-neutral-900 cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Reset spacing</span>
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                            {/* Text Alignment */}
+                            <div>
+                              <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                                Text Align
+                              </label>
+                              <div className="grid grid-cols-4 gap-1 bg-white p-1 rounded-xl border border-neutral-200">
+                                {(
+                                  [
+                                    ['left', AlignLeft],
+                                    ['center', AlignCenter],
+                                    ['right', AlignRight],
+                                    ['justify', AlignJustify],
+                                  ] as const
+                                ).map(([val, Icon]) => (
+                                  <button
+                                    key={val}
+                                    type="button"
+                                    onClick={() => updateBlockStyle(block.id, { textAlign: val })}
+                                    title={`Align ${val}`}
+                                    className={`py-1.5 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
+                                      block.style.textAlign === val
+                                        ? 'bg-neutral-950 text-white'
+                                        : 'text-neutral-500 hover:text-neutral-900'
+                                    }`}
+                                  >
+                                    <Icon className="w-3.5 h-3.5" />
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            {/* Margin Top / Bottom */}
+                            <div>
+                              <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                                Margin Top / Bottom (px)
+                              </label>
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={120}
+                                  value={block.style.marginTop}
+                                  onChange={(e) =>
+                                    updateBlockStyle(block.id, {
+                                      marginTop: Number(e.target.value) || 0,
+                                    })
+                                  }
+                                  title="Margin Top (px)"
+                                  className="w-full px-2.5 py-1.5 rounded-xl border border-neutral-200 bg-white text-xs font-mono"
+                                />
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={120}
+                                  value={block.style.marginBottom}
+                                  onChange={(e) =>
+                                    updateBlockStyle(block.id, {
+                                      marginBottom: Number(e.target.value) || 0,
+                                    })
+                                  }
+                                  title="Margin Bottom (px)"
+                                  className="w-full px-2.5 py-1.5 rounded-xl border border-neutral-200 bg-white text-xs font-mono"
+                                />
+                              </div>
+                            </div>
+
+                            {/* Padding X / Y */}
+                            <div>
+                              <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                                Padding X / Y (px)
+                              </label>
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={80}
+                                  value={block.style.paddingX}
+                                  onChange={(e) =>
+                                    updateBlockStyle(block.id, {
+                                      paddingX: Number(e.target.value) || 0,
+                                    })
+                                  }
+                                  title="Padding Left & Right (px)"
+                                  className="w-full px-2.5 py-1.5 rounded-xl border border-neutral-200 bg-white text-xs font-mono"
+                                />
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={80}
+                                  value={block.style.paddingY}
+                                  onChange={(e) =>
+                                    updateBlockStyle(block.id, {
+                                      paddingY: Number(e.target.value) || 0,
+                                    })
+                                  }
+                                  title="Padding Top & Bottom (px)"
+                                  className="w-full px-2.5 py-1.5 rounded-xl border border-neutral-200 bg-white text-xs font-mono"
+                                />
+                              </div>
+                            </div>
+
+                            {/* Background Presets */}
+                            <div>
+                              <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                                Box Background
+                              </label>
+                              <div className="flex flex-wrap items-center gap-1">
+                                {BG_PRESETS.map((preset) => (
+                                  <button
+                                    key={preset.label}
+                                    type="button"
+                                    onClick={() =>
+                                      updateBlockStyle(block.id, { bgColor: preset.value })
+                                    }
+                                    title={preset.label}
+                                    style={{
+                                      backgroundColor:
+                                        preset.value === 'transparent' ? '#ffffff' : preset.value,
+                                    }}
+                                    className={`w-6 h-6 rounded-lg border text-[9px] font-bold flex items-center justify-center cursor-pointer ${
+                                      block.style.bgColor === preset.value
+                                        ? 'ring-2 ring-[#7c3aed] border-[#7c3aed]'
+                                        : 'border-neutral-300'
+                                    }`}
+                                  >
+                                    {preset.value === 'transparent' ? '×' : ''}
+                                  </button>
+                                ))}
+                                <input
+                                  type="color"
+                                  value={
+                                    block.style.bgColor.startsWith('#')
+                                      ? block.style.bgColor
+                                      : '#ffffff'
+                                  }
+                                  onChange={(e) =>
+                                    updateBlockStyle(block.id, { bgColor: e.target.value })
+                                  }
+                                  title="Custom background color"
+                                  className="w-6 h-6 rounded-lg border border-neutral-300 cursor-pointer p-0 bg-white"
+                                />
+                              </div>
+                            </div>
+
+                            {/* Border & Radius */}
+                            <div>
+                              <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                                Radius ({block.style.borderRadius}px) &amp; Border
+                              </label>
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={40}
+                                  value={block.style.borderRadius}
+                                  onChange={(e) =>
+                                    updateBlockStyle(block.id, {
+                                      borderRadius: Number(e.target.value) || 0,
+                                    })
+                                  }
+                                  className="w-16 px-2 py-1.5 rounded-xl border border-neutral-200 bg-white text-xs font-mono"
+                                />
+                                <label className="inline-flex items-center gap-1.5 text-xs text-neutral-700 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={block.style.border}
+                                    onChange={(e) =>
+                                      updateBlockStyle(block.id, { border: e.target.checked })
+                                    }
+                                    className="rounded accent-[#7c3aed]"
+                                  />
+                                  <span>Border</span>
+                                </label>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: SEO TAGS, POST LABELS & IMAGE ALT SUITE */}
+        {editorTab === 'seo_labels' && (() => {
+          const meta = normalizePostMeta(doc.meta);
+          const effectiveTitle = (editing.seoTitle || editing.title || 'Untitled Post').trim();
+          const effectiveDesc = (
+            editing.seoDescription ||
+            editing.excerpt ||
+            'Read this article on Thard Studio.'
+          ).trim();
+          const titleLen = effectiveTitle.length;
+          const descLen = effectiveDesc.length;
+
+          return (
+            <div className="space-y-5">
+              {/* Post Labels */}
+              <div className="rounded-2xl border border-neutral-200 bg-white p-6 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="font-display text-base font-bold text-neutral-950">
+                      Post Labels (Private / SEO)
+                    </h3>
+                    <p className="text-xs text-neutral-500 mt-0.5">
+                      Organize posts and boost search metadata without cluttering public views.
+                    </p>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-neutral-700 bg-neutral-50 border border-neutral-200 px-3 py-1.5 rounded-xl cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(meta.showLabelsPublic)}
+                      onChange={(e) => updatePostMeta({ showLabelsPublic: e.target.checked })}
+                      className="w-3.5 h-3.5 rounded accent-[#7c3aed]"
+                    />
+                    <span>Show labels publicly (off = private)</span>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {PRESET_LABELS.map((lbl) => {
+                    const active = meta.labels.includes(lbl);
+                    return (
+                      <button
+                        key={lbl}
+                        type="button"
+                        onClick={() => (active ? removeLabel(lbl) : addLabels(lbl))}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#7c3aed] text-white border-[#7c3aed]'
+                            : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-50'
+                        }`}
+                      >
+                        {active ? `✓ ${lbl}` : `+ ${lbl}`}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex gap-2 max-w-md">
+                  <input
+                    type="text"
+                    value={labelInput}
+                    onChange={(e) => setLabelInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addLabels(labelInput);
+                      }
+                    }}
+                    placeholder="Add custom label (comma separated)..."
+                    className="flex-1 px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => addLabels(labelInput)}
+                    className="px-4 py-2 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 cursor-pointer shrink-0"
+                  >
+                    Add Label
+                  </button>
+                </div>
+
+                {meta.labels.length > 0 && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {meta.labels.map((lbl) => (
+                      <span
+                        key={lbl}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#fff0ea] border border-[#f58a4f]/30 text-xs font-semibold text-neutral-900"
+                      >
+                        <span>{lbl}</span>
+                        <button
+                          type="button"
+                          onClick={() => removeLabel(lbl)}
+                          aria-label={`Remove label ${lbl}`}
+                          className="text-neutral-500 hover:text-red-600 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* SEO Tags & Search Meta */}
+              <div className="rounded-2xl border border-neutral-200 bg-white p-6 space-y-5">
+                <div>
+                  <h3 className="font-display text-base font-bold text-neutral-950">
+                    SEO Tags, Search Snippet &amp; Alt Text
+                  </h3>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    Optimize meta tags, OpenGraph / Twitter cards, Schema.org keywords, and image alt attributes.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-semibold text-neutral-700">SEO Title</label>
+                      <span
+                        className={`font-mono text-[11px] tabular-nums ${
+                          titleLen >= 30 && titleLen <= 65
+                            ? 'text-emerald-600'
+                            : 'text-neutral-500'
+                        }`}
+                      >
+                        {titleLen}/60 chars
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      value={editing.seoTitle || ''}
+                      onChange={(e) => setEditing({ ...editing, seoTitle: e.target.value })}
+                      placeholder="30–60 chars recommended (defaults to title)"
+                      className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                      Cover Image Alt Text (SEO)
+                    </label>
+                    <input
+                      type="text"
+                      value={meta.coverAlt}
+                      onChange={(e) => updatePostMeta({ coverAlt: e.target.value })}
+                      placeholder="Describe cover photo clearly for search engines"
+                      className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-neutral-700">
+                      SEO Meta Description
+                    </label>
+                    <span
+                      className={`font-mono text-[11px] tabular-nums ${
+                        descLen >= 110 && descLen <= 165
+                          ? 'text-emerald-600'
+                          : 'text-neutral-500'
+                      }`}
+                    >
+                      {descLen}/160 chars
+                    </span>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={editing.seoDescription || ''}
+                    onChange={(e) => setEditing({ ...editing, seoDescription: e.target.value })}
+                    placeholder="120–160 chars recommended (defaults to excerpt)"
+                    className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
+                  />
+                </div>
+
+                {/* SEO Keywords / Tags */}
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                    SEO Tags / Keywords (hidden publicly — added to meta keywords, article:tag &amp; JSON-LD for Google ranking)
+                  </label>
+                  <div className="flex gap-2 max-w-lg">
+                    <input
+                      type="text"
+                      value={tagInput}
+                      onChange={(e) => setTagInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          addSeoTags(tagInput);
+                        }
+                      }}
+                      placeholder="Add SEO keyword tags (comma separated)..."
+                      className="flex-1 px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => addSeoTags(tagInput)}
+                      className="px-4 py-2 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 cursor-pointer shrink-0"
+                    >
+                      Add Tag
+                    </button>
+                  </div>
+                  {meta.seoTags.length > 0 && (
+                    <div className="flex flex-wrap gap-2 mt-2.5">
+                      {meta.seoTags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-neutral-100 border border-neutral-200 text-xs font-medium text-neutral-800"
+                        >
+                          <span>#{tag}</span>
+                          <button
+                            type="button"
+                            onClick={() => removeSeoTag(tag)}
+                            aria-label={`Remove tag ${tag}`}
+                            className="text-neutral-400 hover:text-red-600 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Canonical & Indexing */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center pt-2 border-t border-neutral-100">
+                  <div>
+                    <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                      Custom Canonical URL (optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={meta.canonicalUrl}
+                      onChange={(e) => updatePostMeta({ canonicalUrl: e.target.value })}
+                      placeholder="Leave empty to auto-use current post URL"
+                      className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-xs font-mono"
+                    />
+                  </div>
+                  <label className="inline-flex items-center gap-2.5 text-sm font-medium text-neutral-800 cursor-pointer pt-4">
+                    <input
+                      type="checkbox"
+                      checked={meta.noIndex}
+                      onChange={(e) => updatePostMeta({ noIndex: e.target.checked })}
+                      className="w-4 h-4 rounded accent-[#7c3aed]"
+                    />
+                    <span>Hide post from search engine indexing (noindex)</span>
+                  </label>
+                </div>
+
+                {/* Google Search Snippet Preview */}
+                <div className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-4 space-y-1">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-neutral-500 mb-1.5">
+                    <Search className="w-3.5 h-3.5" />
+                    <span>Google Search Snippet Preview</span>
+                  </div>
+                  <div className="text-xs text-emerald-700 font-mono truncate">
+                    https://thardstudio.com{getPublicPostUrl(editing)}
+                  </div>
+                  <div className="text-base font-semibold text-[#1a0dab] leading-snug line-clamp-1">
+                    {effectiveTitle}
+                  </div>
+                  <p className="text-xs text-neutral-600 leading-relaxed line-clamp-2">
+                    {effectiveDesc}
+                  </p>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* TAB 3: POST PAGE LAYOUT SETTINGS */}
+        {editorTab === 'page_style' && (
+          <div className="rounded-2xl border border-neutral-200 bg-white p-6 space-y-6">
+            <div>
+              <h3 className="font-display text-base font-bold text-neutral-950">
+                Public Post Page Appearance
+              </h3>
+              <p className="text-xs text-neutral-500 mt-0.5">
+                Customize how the public article page looks—width, header alignment, cover styling, and vertical spacing.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Page Container Width
+                </label>
+                <select
+                  value={ps.containerWidth}
+                  onChange={(e) =>
+                    updatePageStyle({
+                      containerWidth: e.target.value as PostPageStyle['containerWidth'],
+                    })
+                  }
+                  className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                >
+                  <option value="narrow">Narrow (Reading Focus · 672px)</option>
+                  <option value="medium">Standard (Editorial · 768px)</option>
+                  <option value="wide">Wide (Showcase · 1024px)</option>
+                  <option value="full">Extra Wide (Magazine · 1152px)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Post Header Alignment
+                </label>
+                <select
+                  value={ps.headerAlign}
+                  onChange={(e) =>
+                    updatePageStyle({
+                      headerAlign: e.target.value as PostPageStyle['headerAlign'],
+                    })
+                  }
+                  className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                >
+                  <option value="left">Align Left</option>
+                  <option value="center">Centered Header</option>
+                  <option value="right">Align Right</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Page Canvas Background
+                </label>
+                <select
+                  value={ps.pageBg}
+                  onChange={(e) =>
+                    updatePageStyle({
+                      pageBg: e.target.value as PostPageStyle['pageBg'],
+                    })
+                  }
+                  className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                >
+                  <option value="white">Clean White</option>
+                  <option value="warm">Warm Studio Tint (#fff9f6)</option>
+                  <option value="soft">Soft Neutral Gray</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Top Page Padding ({ps.topPadding}px)
+                </label>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={4}
+                  value={ps.topPadding}
+                  onChange={(e) => updatePageStyle({ topPadding: Number(e.target.value) })}
+                  className="w-full accent-[#7c3aed] mt-2"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Bottom Page Padding ({ps.bottomPadding}px)
+                </label>
+                <input
+                  type="range"
+                  min={0}
+                  max={120}
+                  step={4}
+                  value={ps.bottomPadding}
+                  onChange={(e) => updatePageStyle({ bottomPadding: Number(e.target.value) })}
+                  className="w-full accent-[#7c3aed] mt-2"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Gap Between Blocks ({ps.blockGap}px)
+                </label>
+                <input
+                  type="range"
+                  min={0}
+                  max={56}
+                  step={4}
+                  value={ps.blockGap}
+                  onChange={(e) => updatePageStyle({ blockGap: Number(e.target.value) })}
+                  className="w-full accent-[#7c3aed] mt-2"
+                />
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-neutral-100 grid grid-cols-1 sm:grid-cols-3 gap-4 items-center">
+              <label className="inline-flex items-center gap-2.5 text-sm font-semibold text-neutral-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={ps.showCover}
+                  onChange={(e) => updatePageStyle({ showCover: e.target.checked })}
+                  className="w-4 h-4 rounded accent-[#7c3aed]"
+                />
+                <span>Show Cover Image on Post Page</span>
+              </label>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Cover Aspect Ratio
+                </label>
+                <select
+                  value={ps.coverAspect}
+                  disabled={!ps.showCover}
+                  onChange={(e) =>
+                    updatePageStyle({
+                      coverAspect: e.target.value as PostPageStyle['coverAspect'],
+                    })
+                  }
+                  className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-sm disabled:opacity-45"
+                >
+                  <option value="16/10">16:10 Editorial</option>
+                  <option value="16/9">16:9 Widescreen</option>
+                  <option value="21/9">21:9 Cinema Banner</option>
+                  <option value="4/3">4:3 Classic</option>
+                  <option value="auto">Natural Original Size</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Cover Corner Style
+                </label>
+                <select
+                  value={ps.coverRounded}
+                  disabled={!ps.showCover}
+                  onChange={(e) =>
+                    updatePageStyle({
+                      coverRounded: e.target.value as PostPageStyle['coverRounded'],
+                    })
+                  }
+                  className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-sm disabled:opacity-45"
+                >
+                  <option value="none">Square Corners</option>
+                  <option value="md">Medium Rounded</option>
+                  <option value="xl">Large Rounded</option>
+                  <option value="2xl">Extra Rounded</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: LIVE PAGE PREVIEW */}
+        {editorTab === 'preview' && (
+          <div className="rounded-2xl border border-neutral-200 overflow-hidden shadow-xs">
+            <div className="bg-neutral-100 border-b border-neutral-200 px-4 py-2.5 flex items-center justify-between text-xs text-neutral-600">
+              <span>Live Post Page Preview · Width: {ps.containerWidth} · Align: {ps.headerAlign}</span>
+              <span className="font-mono text-[11px]">{getPublicPostUrl(editing)}</span>
+            </div>
+            <div
+              style={{
+                paddingTop: `${ps.topPadding}px`,
+                paddingBottom: `${ps.bottomPadding}px`,
+              }}
+              className={`px-4 sm:px-8 ${previewBgClass}`}
+            >
+              <div className={`${previewContainerClass} mx-auto`}>
+                <div className={`flex flex-col ${previewHeaderAlign} mb-8`}>
+                  <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950 mb-3 w-full">
+                    {editing.title || 'Untitled Custom Post'}
+                  </h1>
+                  {normalizePostMeta(doc.meta).showExcerptPublic !== false && editing.excerpt?.trim() && (
+                    <p className="text-sm sm:text-base text-neutral-600 leading-relaxed max-w-2xl mb-3">
+                      {editing.excerpt}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-500">
+                    <span className="font-semibold text-[#7c3aed]">{editing.category || 'Category'}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>By {editing.authorName || 'Thard Studio'}</span>
+                    {normalizePostMeta(doc.meta).showLabelsPublic &&
+                      normalizePostMeta(doc.meta).labels.map((lbl) => (
+                        <span
+                          key={lbl}
+                          className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#7c3aed]/10 text-[#7c3aed] text-[11px] font-semibold"
+                        >
+                          {lbl}
+                        </span>
+                      ))}
+                  </div>
+                </div>
+
+                {ps.showCover && editing.coverImage && (
+                  <div
+                    className={`${previewCoverAspect} w-full ${previewCoverRounded} overflow-hidden border border-neutral-200/80 mb-8 bg-neutral-100`}
+                  >
+                    <ResilientImage
+                      src={editing.coverImage}
+                      alt={normalizePostMeta(doc.meta).coverAlt || editing.title || 'Post cover'}
+                      className={`w-full ${previewCoverAspect ? 'h-full' : 'h-auto'} object-cover`}
+                      fallbackClassName="w-full h-full"
+                    />
+                  </div>
+                )}
+
+                <PostBlocksView doc={doc} />
+              </div>
+            </div>
+          </div>
+        )}
 
         <MediaPickerModal
           open={pickerTarget !== null}
           onClose={() => setPickerTarget(null)}
-          onSelect={(url) => {
-            if (pickerTarget === 'cover') {
+          onSelect={(url, altText) => {
+            if (!pickerTarget) return;
+            if (pickerTarget.kind === 'cover') {
               setEditing({ ...editing, coverImage: url });
-            } else if (pickerTarget === 'inline') {
-              setEditing({
-                ...editing,
-                content: `${editing.content || ''}\n\n![Studio visual](${url})\n`,
+              if (altText && !normalizePostMeta(doc.meta).coverAlt) {
+                updatePostMeta({ coverAlt: altText });
+              }
+            } else if (pickerTarget.kind === 'html-block') {
+              const safeAlt = (altText || 'Post image').replace(/"/g, '&quot;');
+              const imgTag = `<img src="${url}" alt="${safeAlt}" style="max-width:100%; border-radius:16px;" />\n`;
+              updateBlock(pickerTarget.blockId, (b) =>
+                b.type === 'html'
+                  ? {
+                      ...b,
+                      html: `${b.html}${b.html && !b.html.endsWith('\n') ? '\n' : ''}${imgTag}`,
+                    }
+                  : b,
+              );
+            } else {
+              updateBlock(pickerTarget.blockId, (b) => {
+                if (b.type === 'image' || b.type === 'image_text') {
+                  return {
+                    ...b,
+                    imageUrl: url,
+                    alt: b.alt?.trim() ? b.alt : altText || b.alt,
+                  };
+                }
+                return b;
               });
             }
           }}
@@ -522,30 +3109,15 @@ export function BlogModule({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <p className="text-sm text-neutral-600">
-          Write, schedule, and publish posts to the Main Blog or any custom Page.
+          Design custom posts with flexible image + text blocks, alignment, padding, and margin controls.
         </p>
         <button
           type="button"
-          onClick={() =>
-            setEditing({
-              pageId: defaultPageId,
-              title: '',
-              slug: '',
-              category: 'Product Design',
-              excerpt: '',
-              content: '## Introduction\n\nWrite your article here...',
-              coverImage: '/src/assets/images/blog_habit_design_1797594592921.jpg',
-              authorName: user?.name || 'Thard Studio',
-              seoTitle: '',
-              seoDescription: '',
-              status: 'published',
-              publishedAt: new Date().toISOString(),
-            })
-          }
+          onClick={() => startNewPost(defaultPageId)}
           className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-neutral-950 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
         >
           <Plus className="w-4 h-4" />
-          <span>New Post</span>
+          <span>New Custom Post</span>
         </button>
       </div>
 
@@ -600,7 +3172,7 @@ export function BlogModule({
           <div className="p-8 text-center text-xs text-neutral-500">Loading posts...</div>
         ) : posts.length === 0 ? (
           <div className="p-8 text-center text-xs text-neutral-500">
-            No posts found for this selection yet. Click "New Post" to add one.
+            No posts found for this selection yet. Click &quot;New Custom Post&quot; to design one.
           </div>
         ) : (
           posts.map((post) => (
@@ -618,19 +3190,43 @@ export function BlogModule({
                   <div className="font-display text-sm font-bold text-neutral-950 truncate">
                     {post.title}
                   </div>
-                  <div className="text-xs text-neutral-500">
-                    <span className="font-medium text-[#7c3aed]">{pageLabel(post.pageId)}</span> ·{' '}
-                    {post.category} · {post.status} ·{' '}
+                  <div className="text-xs text-neutral-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                    <span className="font-medium text-[#7c3aed]">{pageLabel(post.pageId)}</span>
+                    <span>·</span>
+                    <span>{post.category}</span>
+                    <span>·</span>
+                    <span>{post.status}</span>
+                    <span>·</span>
                     <span className="font-mono tabular-nums">
                       {new Date(post.publishedAt).toLocaleDateString()}
                     </span>
+                    {extractPostMeta(post.content).labels.map((lbl) => (
+                      <span
+                        key={lbl}
+                        className="px-1.5 py-0.5 rounded bg-[#fff0ea] text-[10px] font-semibold text-neutral-800"
+                      >
+                        {lbl}
+                      </span>
+                    ))}
                   </div>
                 </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
+                {post.status === 'published' && (
+                  <a
+                    href={getPublicPostUrl(post)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`View ${post.title}`}
+                    title="Open post page"
+                    className="p-2 rounded-lg text-neutral-500 hover:text-[#7c3aed] hover:bg-neutral-100"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                  </a>
+                )}
                 <button
                   type="button"
-                  onClick={() => setEditing(post)}
+                  onClick={() => openExistingPost(post)}
                   aria-label={`Edit ${post.title}`}
                   className="p-2 rounded-lg text-neutral-600 hover:bg-neutral-100 cursor-pointer"
                 >

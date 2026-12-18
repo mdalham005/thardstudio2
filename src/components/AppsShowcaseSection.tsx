@@ -103,15 +103,15 @@ export function AppCard({
             )}
             {(app.category?.trim() || app.name?.trim()) && (
               <div className="min-w-0">
-                {app.category?.trim() && (
-                  <span className="text-xs font-medium text-neutral-500 block truncate">
-                    {app.category}
-                  </span>
-                )}
                 {app.name?.trim() && (
                   <h3 className="font-display text-xl font-bold tracking-tight text-neutral-950 truncate">
                     {app.name}
                   </h3>
+                )}
+                {app.category?.trim() && (
+                  <span className="text-xs font-medium text-neutral-500 block truncate mt-0.5">
+                    {app.category}
+                  </span>
                 )}
               </div>
             )}

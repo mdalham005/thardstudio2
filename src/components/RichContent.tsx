@@ -1,4 +1,14 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
+import { ArrowRight } from 'lucide-react';
+import {
+  type BlockSpacingStyle,
+  type PostBlock,
+  type PostDocumentV2,
+  parsePostDocument,
+} from '../lib/postBlocks.ts';
+import { renderSafeHtmlToReact } from '../lib/safeHtml.ts';
+import { ResilientImage } from './ResilientImage.tsx';
 
 function isAllowedHref(href: string): boolean {
   const trimmed = href.trim();
@@ -13,7 +23,24 @@ function isAllowedHref(href: string): boolean {
   }
 }
 
-function renderInline(text: string): React.ReactNode[] {
+function isDarkHex(hex: string): boolean {
+  const clean = hex.trim().replace('#', '');
+  if (clean.length !== 3 && clean.length !== 6) return false;
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean;
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  if ([r, g, b].some(Number.isNaN)) return false;
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.5;
+}
+
+function renderInline(text: string, onDark = false): React.ReactNode[] {
   const tokens: React.ReactNode[] = [];
   const pattern = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
   let lastIndex = 0;
@@ -27,13 +54,16 @@ function renderInline(text: string): React.ReactNode[] {
     const token = match[0];
     if (token.startsWith('**') && token.endsWith('**')) {
       tokens.push(
-        <strong key={key++} className="font-semibold text-neutral-950">
+        <strong
+          key={key++}
+          className={onDark ? 'font-semibold text-white' : 'font-semibold text-neutral-950'}
+        >
           {token.slice(2, -2)}
         </strong>,
       );
     } else if (token.startsWith('*') && token.endsWith('*')) {
       tokens.push(
-        <em key={key++} className="italic text-neutral-800">
+        <em key={key++} className={onDark ? 'italic text-neutral-200' : 'italic text-neutral-800'}>
           {token.slice(1, -1)}
         </em>,
       );
@@ -41,7 +71,9 @@ function renderInline(text: string): React.ReactNode[] {
       tokens.push(
         <code
           key={key++}
-          className="px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-900 font-mono text-[0.875em]"
+          className={`px-1.5 py-0.5 rounded font-mono text-[0.875em] ${
+            onDark ? 'bg-white/15 text-white' : 'bg-neutral-100 text-neutral-900'
+          }`}
         >
           {token.slice(1, -1)}
         </code>,
@@ -56,7 +88,11 @@ function renderInline(text: string): React.ReactNode[] {
             href={m[2]}
             target={isExternal ? '_blank' : undefined}
             rel={isExternal ? 'noopener noreferrer' : undefined}
-            className="text-[#7c3aed] underline underline-offset-4 hover:text-[#f58a4f] transition-colors"
+            className={`underline underline-offset-4 transition-colors ${
+              onDark
+                ? 'text-[#a78bfa] hover:text-[#f58a4f]'
+                : 'text-[#7c3aed] hover:text-[#f58a4f]'
+            }`}
           >
             {m[1]}
           </a>,
@@ -74,11 +110,31 @@ function renderInline(text: string): React.ReactNode[] {
   return tokens;
 }
 
-export function RichContent({ content }: { content: string }) {
-  const lines = content.split(/\r?\n/);
+export function RichMarkdown({
+  content,
+  fontSize = 'base',
+  onDark = false,
+  compact = false,
+}: {
+  content: string;
+  fontSize?: 'sm' | 'base' | 'lg';
+  onDark?: boolean;
+  compact?: boolean;
+}) {
+  const lines = (content || '').split(/\r?\n/);
   const blocks: React.ReactNode[] = [];
   let i = 0;
   let blockKey = 0;
+
+  const textSizeClass =
+    fontSize === 'sm'
+      ? 'text-sm leading-6'
+      : fontSize === 'lg'
+        ? 'text-lg leading-8'
+        : 'text-base leading-7';
+
+  const bodyTextColor = onDark ? 'text-neutral-200' : 'text-neutral-700';
+  const headingColor = onDark ? 'text-white' : 'text-neutral-950';
 
   while (i < lines.length) {
     const line = lines[i].trim();
@@ -87,11 +143,13 @@ export function RichContent({ content }: { content: string }) {
       continue;
     }
 
-    // Image ![alt](url)
     const imgMatch = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(line);
     if (imgMatch && isAllowedHref(imgMatch[2])) {
       blocks.push(
-        <figure key={blockKey++} className="my-6 overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-50">
+        <figure
+          key={blockKey++}
+          className="my-5 overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-50"
+        >
           <img
             src={imgMatch[2]}
             alt={imgMatch[1] || 'Article illustration'}
@@ -113,9 +171,11 @@ export function RichContent({ content }: { content: string }) {
       blocks.push(
         <h3
           key={blockKey++}
-          className="font-display text-xl font-bold tracking-tight text-neutral-950 mt-8 mb-3"
+          className={`font-display text-xl font-bold tracking-tight ${headingColor} ${
+            compact ? 'mt-4 mb-2 first:mt-0' : 'mt-8 mb-3'
+          }`}
         >
-          {renderInline(line.slice(4))}
+          {renderInline(line.slice(4), onDark)}
         </h3>,
       );
       i++;
@@ -127,9 +187,11 @@ export function RichContent({ content }: { content: string }) {
       blocks.push(
         <h2
           key={blockKey++}
-          className="font-display text-2xl font-bold tracking-tight text-neutral-950 mt-10 mb-4"
+          className={`font-display text-2xl font-bold tracking-tight ${headingColor} ${
+            compact ? 'mt-5 mb-2.5 first:mt-0' : 'mt-10 mb-4'
+          }`}
         >
-          {renderInline(text)}
+          {renderInline(text, onDark)}
         </h2>,
       );
       i++;
@@ -145,7 +207,7 @@ export function RichContent({ content }: { content: string }) {
       blocks.push(
         <blockquote
           key={blockKey++}
-          className="my-6 rounded-2xl bg-[#fff0ea] border border-[#f58a4f]/25 px-6 py-4 text-neutral-800 italic leading-relaxed"
+          className="my-5 rounded-2xl bg-[#fff0ea] border border-[#f58a4f]/25 px-6 py-4 text-neutral-800 italic leading-relaxed"
         >
           {renderInline(quoteLines.join(' '))}
         </blockquote>,
@@ -163,9 +225,12 @@ export function RichContent({ content }: { content: string }) {
         i++;
       }
       blocks.push(
-        <ul key={blockKey++} className="my-4 space-y-2.5 pl-5 list-disc text-neutral-700 leading-relaxed">
+        <ul
+          key={blockKey++}
+          className={`my-3 space-y-2 pl-5 list-disc text-left ${bodyTextColor} ${textSizeClass}`}
+        >
           {items.map((item, idx) => (
-            <li key={idx}>{renderInline(item)}</li>
+            <li key={idx}>{renderInline(item, onDark)}</li>
           ))}
         </ul>,
       );
@@ -179,9 +244,12 @@ export function RichContent({ content }: { content: string }) {
         i++;
       }
       blocks.push(
-        <ol key={blockKey++} className="my-4 space-y-2.5 pl-5 list-decimal text-neutral-700 leading-relaxed">
+        <ol
+          key={blockKey++}
+          className={`my-3 space-y-2 pl-5 list-decimal text-left ${bodyTextColor} ${textSizeClass}`}
+        >
           {items.map((item, idx) => (
-            <li key={idx}>{renderInline(item)}</li>
+            <li key={idx}>{renderInline(item, onDark)}</li>
           ))}
         </ol>,
       );
@@ -212,11 +280,423 @@ export function RichContent({ content }: { content: string }) {
       continue;
     }
     blocks.push(
-      <p key={blockKey++} className="my-4 text-base text-neutral-700 leading-7">
-        {renderInline(paraLines.join(' '))}
+      <p
+        key={blockKey++}
+        className={`${compact ? 'my-2.5 first:mt-0 last:mb-0' : 'my-4'} ${textSizeClass} ${bodyTextColor}`}
+      >
+        {renderInline(paraLines.join(' '), onDark)}
       </p>,
     );
   }
 
   return <div className="max-w-none">{blocks}</div>;
+}
+
+function getAlignClass(align: BlockSpacingStyle['textAlign']): string {
+  if (align === 'center') return 'text-center';
+  if (align === 'right') return 'text-right';
+  if (align === 'justify') return 'text-justify';
+  return 'text-left';
+}
+
+function renderBlock(block: PostBlock): React.ReactNode {
+  const s = block.style;
+  const hasBg = s.bgColor && s.bgColor !== 'transparent';
+  const darkBg = hasBg ? isDarkHex(s.bgColor) : false;
+  const customText = s.textColor?.trim() || '';
+
+  const wrapperStyle: React.CSSProperties = {
+    marginTop: s.marginTop ? `${s.marginTop}px` : undefined,
+    marginBottom: s.marginBottom ? `${s.marginBottom}px` : undefined,
+    paddingLeft: s.paddingX ? `${s.paddingX}px` : undefined,
+    paddingRight: s.paddingX ? `${s.paddingX}px` : undefined,
+    paddingTop: s.paddingY ? `${s.paddingY}px` : undefined,
+    paddingBottom: s.paddingY ? `${s.paddingY}px` : undefined,
+    backgroundColor: hasBg ? s.bgColor : undefined,
+    color: customText || undefined,
+    borderRadius: hasBg || s.border ? `${s.borderRadius}px` : undefined,
+  };
+
+  const borderClass = s.border
+    ? darkBg
+      ? 'border border-white/15'
+      : 'border border-neutral-200/90'
+    : '';
+  const alignClass = getAlignClass(s.textAlign);
+
+  if (block.type === 'text') {
+    const headingClass =
+      block.headingSize === 'lg'
+        ? 'text-2xl sm:text-3xl'
+        : block.headingSize === 'sm'
+          ? 'text-lg sm:text-xl'
+          : 'text-xl sm:text-2xl';
+    const headingColor = customText ? '' : darkBg ? 'text-white' : 'text-neutral-950';
+
+    return (
+      <div key={block.id} style={wrapperStyle} className={`${borderClass} ${alignClass}`}>
+        {block.heading.trim() && (
+          <h2
+            className={`font-display font-bold tracking-tight mb-3 ${headingClass} ${headingColor}`}
+          >
+            {block.heading}
+          </h2>
+        )}
+        {block.body.trim() && (
+          <RichMarkdown
+            content={block.body}
+            fontSize={block.fontSize}
+            onDark={darkBg}
+            compact
+          />
+        )}
+      </div>
+    );
+  }
+
+  if (block.type === 'image') {
+    const shadowClass =
+      block.shadow === 'none'
+        ? ''
+        : block.shadow === 'lg'
+          ? 'shadow-xl'
+          : block.shadow === 'md'
+            ? 'shadow-md'
+            : 'shadow-sm';
+
+    const positionClass =
+      block.align === 'left'
+        ? 'mr-auto'
+        : block.align === 'right'
+          ? 'ml-auto'
+          : 'mx-auto';
+
+    return (
+      <div key={block.id} style={wrapperStyle} className={`${borderClass} ${alignClass}`}>
+        <figure
+          style={{
+            width: block.align === 'full' ? '100%' : `${block.widthPercent}%`,
+            maxWidth: '100%',
+          }}
+          className={positionClass}
+        >
+          <div
+            style={{ borderRadius: `${block.imageRounded}px` }}
+            className={`overflow-hidden border ${
+              darkBg ? 'border-white/15' : 'border-neutral-200/80'
+            } bg-neutral-100 ${shadowClass}`}
+          >
+            <ResilientImage
+              src={block.imageUrl}
+              alt={block.alt || block.caption || 'Post image'}
+              className="w-full h-auto object-cover block"
+              fallbackClassName="w-full aspect-[16/9]"
+            />
+          </div>
+          {block.caption.trim() && (
+            <figcaption
+              className={`mt-2.5 text-xs leading-relaxed ${
+                darkBg ? 'text-neutral-300' : 'text-neutral-500'
+              } ${alignClass}`}
+            >
+              {block.caption}
+            </figcaption>
+          )}
+        </figure>
+      </div>
+    );
+  }
+
+  if (block.type === 'image_text') {
+    const vertical = block.layout === 'image-top' || block.layout === 'image-bottom';
+    const vAlignClass =
+      block.verticalAlign === 'start'
+        ? 'items-start'
+        : block.verticalAlign === 'end'
+          ? 'items-end'
+          : 'items-center';
+
+    const imageEl = (
+      <div className={block.layout === 'image-right' ? 'md:order-2' : 'md:order-1'}>
+        <div
+          style={{ borderRadius: `${block.imageRounded}px` }}
+          className={`overflow-hidden border ${
+            darkBg ? 'border-white/15' : 'border-neutral-200/80'
+          } bg-neutral-100 shadow-xs`}
+        >
+          <ResilientImage
+            src={block.imageUrl}
+            alt={block.alt || block.heading || 'Post visual'}
+            className="w-full h-auto object-cover block"
+            fallbackClassName="w-full aspect-[4/3]"
+          />
+        </div>
+        {block.caption.trim() && (
+          <p
+            className={`mt-2 text-xs ${
+              darkBg ? 'text-neutral-300' : 'text-neutral-500'
+            } ${alignClass}`}
+          >
+            {block.caption}
+          </p>
+        )}
+      </div>
+    );
+
+    const textEl = (
+      <div
+        className={`${block.layout === 'image-right' ? 'md:order-1' : 'md:order-2'} ${alignClass} min-w-0`}
+      >
+        {block.heading.trim() && (
+          <h3
+            className={`font-display text-xl sm:text-2xl font-bold tracking-tight mb-2.5 ${
+              customText ? '' : darkBg ? 'text-white' : 'text-neutral-950'
+            }`}
+          >
+            {block.heading}
+          </h3>
+        )}
+        {block.body.trim() && (
+          <RichMarkdown
+            content={block.body}
+            fontSize={block.fontSize || 'base'}
+            onDark={darkBg}
+            compact
+          />
+        )}
+      </div>
+    );
+
+    if (vertical) {
+      return (
+        <div key={block.id} style={wrapperStyle} className={borderClass}>
+          <div style={{ gap: `${block.gap}px` }} className="flex flex-col">
+            {block.layout === 'image-bottom' ? (
+              <>
+                {textEl}
+                {imageEl}
+              </>
+            ) : (
+              <>
+                {imageEl}
+                {textEl}
+              </>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    const imgSpan =
+      block.imageRatio === 33
+        ? 'md:col-span-4'
+        : block.imageRatio === 40
+          ? 'md:col-span-5'
+          : block.imageRatio === 60
+            ? 'md:col-span-7'
+            : 'md:col-span-6';
+    const textSpan =
+      block.imageRatio === 33
+        ? 'md:col-span-8'
+        : block.imageRatio === 40
+          ? 'md:col-span-7'
+          : block.imageRatio === 60
+            ? 'md:col-span-5'
+            : 'md:col-span-6';
+
+    return (
+      <div key={block.id} style={wrapperStyle} className={borderClass}>
+        <div
+          style={{ gap: `${block.gap}px` }}
+          className={`grid grid-cols-1 md:grid-cols-12 ${vAlignClass}`}
+        >
+          <div className={`${imgSpan} ${block.layout === 'image-right' ? 'md:order-2' : 'md:order-1'}`}>
+            <div
+              style={{ borderRadius: `${block.imageRounded}px` }}
+              className={`overflow-hidden border ${
+                darkBg ? 'border-white/15' : 'border-neutral-200/80'
+              } bg-neutral-100 shadow-xs`}
+            >
+              <ResilientImage
+                src={block.imageUrl}
+                alt={block.alt || block.heading || 'Post visual'}
+                className="w-full h-auto object-cover block"
+                fallbackClassName="w-full aspect-[4/3]"
+              />
+            </div>
+            {block.caption.trim() && (
+              <p
+                className={`mt-2 text-xs ${
+                  darkBg ? 'text-neutral-300' : 'text-neutral-500'
+                } ${alignClass}`}
+              >
+                {block.caption}
+              </p>
+            )}
+          </div>
+          <div
+            className={`${textSpan} ${block.layout === 'image-right' ? 'md:order-1' : 'md:order-2'} ${alignClass} min-w-0`}
+          >
+            {block.heading.trim() && (
+              <h3
+                className={`font-display text-xl sm:text-2xl font-bold tracking-tight mb-2.5 ${
+                  customText ? '' : darkBg ? 'text-white' : 'text-neutral-950'
+                }`}
+              >
+                {block.heading}
+              </h3>
+            )}
+            {block.body.trim() && (
+              <RichMarkdown content={block.body} onDark={darkBg} compact />
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (block.type === 'quote') {
+    const presetClass =
+      block.accent === 'purple'
+        ? 'bg-[#f5f3ff] border border-[#7c3aed]/25 text-neutral-900'
+        : block.accent === 'dark'
+          ? 'bg-neutral-950 border border-neutral-800 text-white'
+          : block.accent === 'minimal'
+            ? 'border-l-4 border-[#7c3aed] pl-5 py-1 bg-transparent text-neutral-800'
+            : 'bg-[#fff0ea] border border-[#f58a4f]/25 text-neutral-900';
+
+    const quoteColorClass = block.accent === 'dark' ? 'text-white' : 'text-neutral-900';
+    const authorColorClass = block.accent === 'dark' ? 'text-neutral-400' : 'text-neutral-500';
+
+    return (
+      <div key={block.id} style={wrapperStyle}>
+        <blockquote
+          className={`rounded-2xl ${
+            block.accent === 'minimal' ? '' : 'px-6 py-5'
+          } ${presetClass} ${alignClass}`}
+        >
+          <p className={`text-base sm:text-lg italic leading-relaxed ${quoteColorClass}`}>
+            “{block.quote}”
+          </p>
+          {block.author.trim() && (
+            <footer className={`mt-2.5 text-xs font-semibold not-italic ${authorColorClass}`}>
+              — {block.author}
+            </footer>
+          )}
+        </blockquote>
+      </div>
+    );
+  }
+
+  if (block.type === 'cta') {
+    const safeUrl = isAllowedHref(block.buttonUrl) ? block.buttonUrl.trim() : '#';
+    const isInternal = safeUrl.startsWith('/') && !safeUrl.startsWith('//');
+    const isExternal = /^https?:\/\//i.test(safeUrl);
+    const btnAlignClass =
+      block.buttonAlign === 'center'
+        ? 'justify-center'
+        : block.buttonAlign === 'right'
+          ? 'justify-end'
+          : 'justify-start';
+
+    return (
+      <div key={block.id} style={wrapperStyle} className={`${borderClass} ${alignClass}`}>
+        {block.title.trim() && (
+          <h3
+            className={`font-display text-xl font-bold tracking-tight mb-2 ${
+              customText ? '' : darkBg ? 'text-white' : 'text-neutral-950'
+            }`}
+          >
+            {block.title}
+          </h3>
+        )}
+        {block.description.trim() && (
+          <p
+            className={`text-sm sm:text-base leading-relaxed mb-4 ${
+              customText ? '' : darkBg ? 'text-neutral-300' : 'text-neutral-600'
+            }`}
+          >
+            {block.description}
+          </p>
+        )}
+        {block.buttonLabel.trim() && (
+          <div className={`flex ${btnAlignClass}`}>
+            {isInternal ? (
+              <Link
+                to={safeUrl}
+                className="group inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-display text-sm font-semibold text-white bg-gradient-to-r from-[#7c3aed] via-[#c026d3] to-[#f58a4f] hover:opacity-95 hover:-translate-y-0.5 transition-all duration-200"
+              >
+                <span>{block.buttonLabel}</span>
+                <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform duration-200" />
+              </Link>
+            ) : (
+              <a
+                href={safeUrl}
+                target={isExternal ? '_blank' : undefined}
+                rel={isExternal ? 'noopener noreferrer' : undefined}
+                className="group inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-display text-sm font-semibold text-white bg-gradient-to-r from-[#7c3aed] via-[#c026d3] to-[#f58a4f] hover:opacity-95 hover:-translate-y-0.5 transition-all duration-200"
+              >
+                <span>{block.buttonLabel}</span>
+                <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform duration-200" />
+              </a>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (block.type === 'html') {
+    return (
+      <div
+        key={block.id}
+        style={wrapperStyle}
+        className={`${borderClass} ${alignClass} max-w-none overflow-x-auto`}
+      >
+        {renderSafeHtmlToReact(block.html)}
+      </div>
+    );
+  }
+
+  // Divider / Spacer
+  return (
+    <div
+      key={block.id}
+      style={{
+        ...wrapperStyle,
+        height: `${block.height}px`,
+      }}
+      className="flex items-center justify-center"
+    >
+      {block.variant === 'line' && (
+        <div className={`w-full h-px ${darkBg ? 'bg-white/15' : 'bg-neutral-200'}`} />
+      )}
+      {block.variant === 'dots' && (
+        <div className="flex items-center gap-2 text-neutral-400 text-sm tracking-widest" aria-hidden="true">
+          <span>•</span>
+          <span>•</span>
+          <span>•</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function PostBlocksView({ doc }: { doc: PostDocumentV2 }) {
+  return (
+    <div
+      style={{ gap: `${doc.pageStyle.blockGap}px` }}
+      className="flex flex-col w-full"
+    >
+      {doc.blocks.map((block) => renderBlock(block))}
+    </div>
+  );
+}
+
+export function RichContent({ content }: { content: string }) {
+  const doc = parsePostDocument(content);
+  if (doc) {
+    return <PostBlocksView doc={doc} />;
+  }
+  return <RichMarkdown content={content} />;
 }

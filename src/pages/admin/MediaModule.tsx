@@ -7,7 +7,7 @@ import type { MediaItem } from '../../types/cms.ts';
 export function MediaModule({
   onSelect,
 }: {
-  onSelect?: (url: string) => void;
+  onSelect?: (url: string, altText?: string) => void;
 }) {
   const { authFetch, user } = useAuth();
   const [items, setItems] = useState<MediaItem[]>([]);
@@ -150,7 +150,7 @@ export function MediaModule({
                   {onSelect ? (
                     <button
                       type="button"
-                      onClick={() => onSelect(item.url)}
+                      onClick={() => onSelect(item.url, item.altText)}
                       className="px-3 py-1.5 rounded-lg bg-[#7c3aed] text-white text-xs font-semibold cursor-pointer"
                     >
                       Use image
@@ -202,7 +202,7 @@ export function MediaPickerModal({
 }: {
   open: boolean;
   onClose: () => void;
-  onSelect: (url: string) => void;
+  onSelect: (url: string, altText?: string) => void;
 }) {
   if (!open) return null;
   return (
@@ -223,8 +223,8 @@ export function MediaPickerModal({
         </div>
         <div className="p-6 overflow-y-auto">
           <MediaModule
-            onSelect={(url) => {
-              onSelect(url);
+            onSelect={(url, altText) => {
+              onSelect(url, altText);
               onClose();
             }}
           />

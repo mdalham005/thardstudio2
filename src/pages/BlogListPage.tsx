@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { ResilientImage } from '../components/ResilientImage.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
+import { extractPostMeta } from '../lib/postBlocks.ts';
+import { applySeoHead } from '../lib/seoHead.ts';
 import type { AppItem, BlogPost, CustomPage, PublicSiteData, SiteSettings } from '../types/cms.ts';
 
 function formatDate(iso: string): string {
@@ -31,7 +33,14 @@ export function BlogListPage() {
         setSiteSettings(d.siteSettings);
         setCustomPages(d.customPages || []);
         setApps(d.apps || []);
-        document.title = `Blog — ${d.siteSettings.brandName}`;
+        applySeoHead({
+          title: `Blog — ${d.siteSettings.brandName}`,
+          description:
+            'Stories on mobile product design, everyday software craft, and updates across our app suite.',
+          url: '/blog',
+          type: 'website',
+          siteName: d.siteSettings.brandName,
+        });
       })
       .catch(() => {});
 
@@ -139,41 +148,55 @@ export function BlogListPage() {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {posts.map((post) => (
-              <Link
-                key={post.id}
-                to={`/blog/${post.slug}`}
-                className="group rounded-[20px] border border-neutral-200/90 bg-white overflow-hidden hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.16)] transition-all flex flex-col"
-              >
-                <div className="aspect-[4/3] w-full overflow-hidden bg-neutral-100">
-                  <ResilientImage
-                    src={post.coverImage}
-                    alt={post.title}
-                    className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                    fallbackClassName="w-full h-full"
-                  />
-                </div>
-                <div className="p-4 sm:p-5 flex flex-col flex-1 justify-between">
-                  <div>
-                    <div className="flex items-center gap-2 text-xs text-neutral-500 mb-2.5">
-                      <span className="font-medium text-neutral-700">{post.category}</span>
-                      <span aria-hidden="true">·</span>
-                      <time dateTime={post.publishedAt}>{formatDate(post.publishedAt)}</time>
-                    </div>
-                    <h2 className="font-display text-lg font-bold tracking-tight text-neutral-950 group-hover:text-[#7c3aed] transition-colors mb-2">
-                      {post.title}
-                    </h2>
-                    <p className="text-sm text-neutral-600 leading-relaxed line-clamp-3">
-                      {post.excerpt}
-                    </p>
+            {posts.map((post) => {
+              const postMeta = extractPostMeta(post.content);
+              return (
+                <Link
+                  key={post.id}
+                  to={`/blog/${post.slug}`}
+                  className="group rounded-[20px] border border-neutral-200/90 bg-white overflow-hidden hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.16)] transition-all flex flex-col"
+                >
+                  <div className="aspect-[4/3] w-full overflow-hidden bg-neutral-100">
+                    <ResilientImage
+                      src={post.coverImage}
+                      alt={postMeta.coverAlt || post.title}
+                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                      fallbackClassName="w-full h-full"
+                    />
                   </div>
-                  <span className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-[#7c3aed]">
-                    <span>Read article</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </span>
-                </div>
-              </Link>
-            ))}
+                  <div className="p-4 sm:p-5 flex flex-col flex-1 justify-between">
+                    <div>
+                      <h2 className="font-display text-lg font-bold tracking-tight text-neutral-950 group-hover:text-[#7c3aed] transition-colors mb-1.5">
+                        {post.title}
+                      </h2>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-500 mb-2.5">
+                        <span className="font-medium text-neutral-700">{post.category}</span>
+                        <span aria-hidden="true">·</span>
+                        <time dateTime={post.publishedAt}>{formatDate(post.publishedAt)}</time>
+                        {postMeta.showLabelsPublic &&
+                          postMeta.labels.slice(0, 2).map((label) => (
+                            <span
+                              key={label}
+                              className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#7c3aed]/10 text-[#7c3aed] text-[11px] font-semibold"
+                            >
+                              {label}
+                            </span>
+                          ))}
+                      </div>
+                      {postMeta.showExcerptPublic !== false && post.excerpt?.trim() && (
+                        <p className="text-sm text-neutral-600 leading-relaxed line-clamp-3">
+                          {post.excerpt}
+                        </p>
+                      )}
+                    </div>
+                    <span className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-[#7c3aed]">
+                      <span>Read article</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
+                </Link>
+              );
+            })}
           </div>
         )}
 
