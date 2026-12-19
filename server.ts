@@ -1,9 +1,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import express from 'express';
-import { and, asc, count, desc, eq, ilike, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, isDbConfigured } from './src/db/index.ts';
 import { mockStore, nextMockId } from './src/db/mockStore.ts';
@@ -32,6 +33,7 @@ import {
   safeEqual,
   signSessionToken,
   verifyPassword,
+  verifySessionToken,
 } from './src/lib/security.ts';
 import { requireAdmin, requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 
@@ -65,8 +67,99 @@ app.use(
 // Sliding-window in-memory IP rate limiter
 const rateLimitBuckets = new Map<string, number[]>();
 
+function normalizeIp(raw: string | undefined | null): string {
+  if (!raw) return 'unknown';
+  let ip = raw.split(',')[0]?.trim() || '';
+  if (!ip) return 'unknown';
+  if (ip.startsWith('::ffff:')) {
+    ip = ip.slice('::ffff:'.length);
+  }
+  if (ip === '::1') {
+    ip = '127.0.0.1';
+  }
+  return ip.slice(0, 64) || 'unknown';
+}
+
 function getClientIp(req: express.Request): string {
-  return (req.ip || req.socket.remoteAddress || 'unknown').toString();
+  const forwarded = req.headers['x-forwarded-for'];
+  const fwdStr = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  return normalizeIp(fwdStr || req.ip || req.socket.remoteAddress || 'unknown');
+}
+
+function hasValidAdminBearerToken(req: express.Request): boolean {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token) return false;
+  const payload = verifySessionToken(token);
+  return Boolean(payload && payload.role === 'admin');
+}
+
+async function getAdminIpsList(): Promise<string[]> {
+  if (!isDbConfigured) {
+    const arr = Array.isArray(mockStore.siteSettings.adminIpsJson)
+      ? mockStore.siteSettings.adminIpsJson
+      : [];
+    return Array.from(new Set(arr.map((ip) => normalizeIp(ip)).filter((ip) => ip !== 'unknown')));
+  }
+  const [row] = await db
+    .select({ adminIpsJson: siteSettings.adminIpsJson })
+    .from(siteSettings)
+    .limit(1);
+  const arr = Array.isArray(row?.adminIpsJson) ? row.adminIpsJson : [];
+  return Array.from(new Set(arr.map((ip) => normalizeIp(ip)).filter((ip) => ip !== 'unknown')));
+}
+
+async function recordAdminIp(rawIp: string): Promise<string[]> {
+  const ip = normalizeIp(rawIp);
+  if (ip === 'unknown') return getAdminIpsList();
+  if (!isDbConfigured) {
+    const current = Array.isArray(mockStore.siteSettings.adminIpsJson)
+      ? mockStore.siteSettings.adminIpsJson.map((x) => normalizeIp(x)).filter((x) => x !== 'unknown')
+      : [];
+    const next = [ip, ...current.filter((x) => x !== ip)].slice(0, 30);
+    mockStore.siteSettings.adminIpsJson = next;
+    return next;
+  }
+  const [row] = await db
+    .select({ id: siteSettings.id, adminIpsJson: siteSettings.adminIpsJson })
+    .from(siteSettings)
+    .limit(1);
+  if (!row) return [ip];
+  const current = Array.isArray(row.adminIpsJson)
+    ? row.adminIpsJson.map((x) => normalizeIp(x)).filter((x) => x !== 'unknown')
+    : [];
+  if (current[0] === ip) return current;
+  const next = [ip, ...current.filter((x) => x !== ip)].slice(0, 30);
+  await db
+    .update(siteSettings)
+    .set({ adminIpsJson: next, updatedAt: new Date() })
+    .where(eq(siteSettings.id, row.id));
+  return next;
+}
+
+async function removeAdminIp(rawIp: string): Promise<string[]> {
+  const ip = normalizeIp(rawIp);
+  if (!isDbConfigured) {
+    const current = Array.isArray(mockStore.siteSettings.adminIpsJson)
+      ? mockStore.siteSettings.adminIpsJson
+      : [];
+    const next = current.filter((x) => normalizeIp(x) !== ip);
+    mockStore.siteSettings.adminIpsJson = next;
+    return next;
+  }
+  const [row] = await db
+    .select({ id: siteSettings.id, adminIpsJson: siteSettings.adminIpsJson })
+    .from(siteSettings)
+    .limit(1);
+  if (!row) return [];
+  const current = Array.isArray(row.adminIpsJson) ? row.adminIpsJson : [];
+  const next = current.filter((x) => normalizeIp(x) !== ip);
+  await db
+    .update(siteSettings)
+    .set({ adminIpsJson: next, updatedAt: new Date() })
+    .where(eq(siteSettings.id, row.id));
+  return next;
 }
 
 function isRateLimited(key: string, maxAttempts: number, windowMs: number): boolean {
@@ -374,11 +467,18 @@ app.get('/sitemap.xml', async (req, res) => {
       });
       const appUrls = visibleApps.flatMap((a) => {
         const s = encodeURIComponent(a.slug);
-        return [
+        const out = [
           `<url><loc>${origin}/apps/${s}</loc><changefreq>weekly</changefreq><priority>0.85</priority></url>`,
-          `<url><loc>${origin}/apps/${s}/privacy</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>`,
-          `<url><loc>${origin}/apps/${s}/delete-account</loc><changefreq>monthly</changefreq><priority>0.4</priority></url>`,
         ];
+        if (a.privacyEnabled && a.privacyPolicy?.trim()) {
+          const pSlug = encodeURIComponent((a.privacySlug || 'privacy').trim().toLowerCase());
+          out.push(`<url><loc>${origin}/apps/${s}/${pSlug}</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>`);
+        }
+        if (a.dataDeletionEnabled && a.dataDeletionInfo?.trim()) {
+          const dSlug = encodeURIComponent((a.dataDeletionSlug || 'delete-account').trim().toLowerCase());
+          out.push(`<url><loc>${origin}/apps/${s}/${dSlug}</loc><changefreq>monthly</changefreq><priority>0.4</priority></url>`);
+        }
+        return out;
       });
       const urls = [
         `<url><loc>${origin}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>`,
@@ -415,7 +515,15 @@ app.get('/sitemap.xml', async (req, res) => {
         .where(eq(customPages.status, 'published'))
         .orderBy(asc(customPages.sortOrder)),
       db
-        .select({ slug: apps.slug })
+        .select({
+          slug: apps.slug,
+          privacyEnabled: apps.privacyEnabled,
+          privacySlug: apps.privacySlug,
+          privacyPolicy: apps.privacyPolicy,
+          dataDeletionEnabled: apps.dataDeletionEnabled,
+          dataDeletionSlug: apps.dataDeletionSlug,
+          dataDeletionInfo: apps.dataDeletionInfo,
+        })
         .from(apps)
         .where(eq(apps.visible, true))
         .orderBy(asc(apps.sortOrder)),
@@ -437,11 +545,18 @@ app.get('/sitemap.xml', async (req, res) => {
     });
     const appUrls = visibleApps.flatMap((a) => {
       const s = encodeURIComponent(a.slug);
-      return [
+      const out = [
         `<url><loc>${origin}/apps/${s}</loc><changefreq>weekly</changefreq><priority>0.85</priority></url>`,
-        `<url><loc>${origin}/apps/${s}/privacy</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>`,
-        `<url><loc>${origin}/apps/${s}/delete-account</loc><changefreq>monthly</changefreq><priority>0.4</priority></url>`,
       ];
+      if (a.privacyEnabled && a.privacyPolicy?.trim()) {
+        const pSlug = encodeURIComponent((a.privacySlug || 'privacy').trim().toLowerCase());
+        out.push(`<url><loc>${origin}/apps/${s}/${pSlug}</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>`);
+      }
+      if (a.dataDeletionEnabled && a.dataDeletionInfo?.trim()) {
+        const dSlug = encodeURIComponent((a.dataDeletionSlug || 'delete-account').trim().toLowerCase());
+        out.push(`<url><loc>${origin}/apps/${s}/${dSlug}</loc><changefreq>monthly</changefreq><priority>0.4</priority></url>`);
+      }
+      return out;
     });
 
     const urls = [
@@ -1124,22 +1239,73 @@ app.post('/api/public/waitlist', async (req, res) => {
   }
 });
 
+const BOT_UA_PATTERN =
+  /bot|crawl|spider|slurp|mediapartners|headless|lighthouse|pingdom|uptimerobot|statuscake|facebookexternalhit|twitterbot|linkedinbot|whatsapp|telegrambot|slackbot|discordbot|preview|curl|wget|python-requests/i;
+
+function normalizeTrackedPath(raw: unknown): string | null {
+  if (typeof raw !== 'string') return '/';
+  const cleaned = raw.split('?')[0].split('#')[0].trim();
+  if (!cleaned) return '/';
+  const withSlash = cleaned.startsWith('/') ? cleaned : `/${cleaned}`;
+  if (withSlash.startsWith('/admin') || withSlash.startsWith('/api')) return null;
+  const trimmed =
+    withSlash.length > 1 && withSlash.endsWith('/') ? withSlash.slice(0, -1) : withSlash;
+  return trimmed.slice(0, 200) || '/';
+}
+
 app.post('/api/public/visit', async (req, res) => {
   try {
-    const rawPath = typeof req.body?.path === 'string' ? req.body.path.slice(0, 200) : '/';
+    const userAgent = String(req.headers['user-agent'] || '');
+    if (BOT_UA_PATTERN.test(userAgent)) {
+      res.status(204).end();
+      return;
+    }
+
+    const cleanPath = normalizeTrackedPath(req.body?.path);
+    if (!cleanPath) {
+      res.status(204).end();
+      return;
+    }
+
     const rawRef =
-      typeof req.body?.referrer === 'string' ? req.body.referrer.slice(0, 300) : null;
+      typeof req.body?.referrer === 'string' && req.body.referrer.trim()
+        ? req.body.referrer.trim().slice(0, 300)
+        : null;
+    const visitorIp = getClientIp(req);
+
+    // Rate limit rapid bursts from a single IP to avoid inflated stats
+    if (visitorIp !== 'unknown' && isRateLimited(`visit:${visitorIp}`, 120, 60 * 1000)) {
+      res.status(204).end();
+      return;
+    }
+
+    // Do not count visits from an authenticated admin or an IP used by the admin
+    if (hasValidAdminBearerToken(req)) {
+      res.status(204).end();
+      return;
+    }
+    const adminIps = await getAdminIpsList();
+    if (visitorIp !== 'unknown' && adminIps.includes(visitorIp)) {
+      res.status(204).end();
+      return;
+    }
+
     if (!isDbConfigured) {
       mockStore.siteVisits.push({
         id: nextMockId(),
-        path: rawPath,
+        path: cleanPath,
         referrer: rawRef,
+        ipAddress: visitorIp !== 'unknown' ? visitorIp : null,
         visitedAt: new Date(),
       });
       res.status(204).end();
       return;
     }
-    await db.insert(siteVisits).values({ path: rawPath, referrer: rawRef });
+    await db.insert(siteVisits).values({
+      path: cleanPath,
+      referrer: rawRef,
+      ipAddress: visitorIp !== 'unknown' ? visitorIp : null,
+    });
     res.status(204).end();
   } catch {
     res.status(204).end();
@@ -1220,6 +1386,7 @@ app.post('/api/auth/login', async (req, res) => {
           adminUser.role = 'admin';
           adminUser.updatedAt = new Date();
         }
+        await recordAdminIp(ip).catch(() => {});
         const token = signSessionToken({
           userId: adminUser.id,
           email: adminUser.email,
@@ -1254,6 +1421,7 @@ app.post('/api/auth/login', async (req, res) => {
           role: users.role,
         });
 
+      await recordAdminIp(ip).catch(() => {});
       const token = signSessionToken({
         userId: adminUser.id,
         email: adminUser.email,
@@ -1287,6 +1455,9 @@ app.post('/api/auth/login', async (req, res) => {
     }
 
     const role = user.role === 'admin' ? 'admin' : 'editor';
+    if (role === 'admin') {
+      await recordAdminIp(ip).catch(() => {});
+    }
     const token = signSessionToken({ userId: user.id, email: user.email, role });
     res.json({
       token,
@@ -1299,6 +1470,9 @@ app.post('/api/auth/login', async (req, res) => {
 });
 
 app.get('/api/auth/me', requireAuth, async (req: AuthRequest, res) => {
+  if (req.authUser?.role === 'admin') {
+    await recordAdminIp(getClientIp(req)).catch(() => {});
+  }
   res.json({ user: req.authUser });
 });
 
@@ -1306,11 +1480,19 @@ app.get('/api/auth/me', requireAuth, async (req: AuthRequest, res) => {
 app.get('/api/admin/dashboard', requireAuth, async (req: AuthRequest, res) => {
   try {
     const isAdmin = req.authUser?.role === 'admin';
+    const currentIp = getClientIp(req);
+    const adminIpsList = isAdmin ? await recordAdminIp(currentIp).catch(() => getAdminIpsList()) : await getAdminIpsList();
+    const adminIpSet = new Set(adminIpsList.map((x) => normalizeIp(x)));
+
     if (!isDbConfigured) {
       const nowTime = Date.now();
       const publishedPosts = mockStore.blogPosts.filter(
         (p) => p.status === 'published' || (p.status === 'scheduled' && p.publishedAt.getTime() <= nowTime),
       ).length;
+      const filteredVisits = mockStore.siteVisits.filter((v) => {
+        const vip = normalizeIp(v.ipAddress);
+        return vip === 'unknown' || !adminIpSet.has(vip);
+      }).length;
       const recentMessages = isAdmin
         ? [...mockStore.contactMessages]
             .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
@@ -1325,7 +1507,7 @@ app.get('/api/admin/dashboard', requireAuth, async (req: AuthRequest, res) => {
           publishedPosts,
           totalMessages: isAdmin ? mockStore.contactMessages.length : 0,
           unreadMessages: isAdmin ? mockStore.contactMessages.filter((m) => !m.isRead).length : 0,
-          totalVisits: mockStore.siteVisits.length,
+          totalVisits: filteredVisits,
           totalApps: mockStore.apps.length,
           totalMedia: mockStore.mediaItems.length,
           totalBetaSubscribers: isAdmin ? mockStore.betaSubscribers.length : 0,
@@ -1343,7 +1525,7 @@ app.get('/api/admin/dashboard', requireAuth, async (req: AuthRequest, res) => {
       [{ value: publishedPosts }],
       [{ value: totalMessages }],
       [{ value: unreadMessages }],
-      [{ value: totalVisits }],
+      allVisitIps,
       [{ value: totalApps }],
       [{ value: totalMedia }],
       [{ value: totalBetaSubscribers }],
@@ -1357,7 +1539,7 @@ app.get('/api/admin/dashboard', requireAuth, async (req: AuthRequest, res) => {
       isAdmin
         ? db.select({ value: count() }).from(contactMessages).where(eq(contactMessages.isRead, false))
         : Promise.resolve([{ value: 0 }]),
-      db.select({ value: count() }).from(siteVisits),
+      db.select({ ipAddress: siteVisits.ipAddress }).from(siteVisits),
       db.select({ value: count() }).from(apps),
       db.select({ value: count() }).from(mediaItems),
       isAdmin ? db.select({ value: count() }).from(betaSubscribers) : Promise.resolve([{ value: 0 }]),
@@ -1367,6 +1549,11 @@ app.get('/api/admin/dashboard', requireAuth, async (req: AuthRequest, res) => {
         : Promise.resolve([]),
       db.select().from(blogPosts).orderBy(desc(blogPosts.updatedAt)).limit(5),
     ]);
+
+    const totalVisits = allVisitIps.filter((v) => {
+      const vip = normalizeIp(v.ipAddress);
+      return vip === 'unknown' || !adminIpSet.has(vip);
+    }).length;
 
     res.json({
       counts: {
@@ -1386,6 +1573,631 @@ app.get('/api/admin/dashboard', requireAuth, async (req: AuthRequest, res) => {
   } catch (error) {
     console.error('Dashboard fetch failed:', error);
     res.status(500).json({ error: 'Unable to load dashboard stats.' });
+  }
+});
+
+// ---------- PROFESSIONAL STATISTICS & ANALYTICS ----------
+app.get('/api/admin/statistics', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const rawRange = String(req.query['range'] || '30d').toLowerCase();
+    const range: '7d' | '30d' | '90d' | 'all' =
+      rawRange === '7d' || rawRange === '90d' || rawRange === 'all' ? rawRange : '30d';
+
+    const currentAdminIp = getClientIp(req);
+    const adminIps = await recordAdminIp(currentAdminIp).catch(() => getAdminIpsList());
+    const adminIpSet = new Set(adminIps.map((x) => normalizeIp(x)));
+
+    const nowMs = Date.now();
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const rangeDays = range === '7d' ? 7 : range === '30d' ? 30 : range === '90d' ? 90 : null;
+    const periodStartMs = rangeDays !== null ? nowMs - rangeDays * DAY_MS : 0;
+    const prevStartMs = rangeDays !== null ? periodStartMs - rangeDays * DAY_MS : 0;
+    const periodLabel =
+      range === '7d'
+        ? 'Last 7 days'
+        : range === '30d'
+          ? 'Last 30 days'
+          : range === '90d'
+            ? 'Last 90 days'
+            : 'Lifetime';
+
+    if (isDbConfigured) {
+      await ensureSeeded();
+    }
+
+    const [
+      allVisits,
+      allPosts,
+      allMessages,
+      allApps,
+      allPages,
+      allWaitlist,
+      allUpcoming,
+    ] = !isDbConfigured
+      ? [
+          mockStore.siteVisits,
+          mockStore.blogPosts,
+          mockStore.contactMessages,
+          mockStore.apps,
+          mockStore.customPages,
+          mockStore.betaSubscribers,
+          mockStore.upcomingApps,
+        ]
+      : await Promise.all([
+          db
+            .select({
+              id: siteVisits.id,
+              path: siteVisits.path,
+              referrer: siteVisits.referrer,
+              ipAddress: siteVisits.ipAddress,
+              visitedAt: siteVisits.visitedAt,
+            })
+            .from(siteVisits),
+          db
+            .select({
+              id: blogPosts.id,
+              pageId: blogPosts.pageId,
+              title: blogPosts.title,
+              slug: blogPosts.slug,
+              category: blogPosts.category,
+              status: blogPosts.status,
+              publishedAt: blogPosts.publishedAt,
+              createdAt: blogPosts.createdAt,
+            })
+            .from(blogPosts),
+          db
+            .select({
+              id: contactMessages.id,
+              name: contactMessages.name,
+              email: contactMessages.email,
+              subject: contactMessages.subject,
+              isRead: contactMessages.isRead,
+              createdAt: contactMessages.createdAt,
+            })
+            .from(contactMessages)
+            .orderBy(desc(contactMessages.createdAt)),
+          db
+            .select({
+              id: apps.id,
+              name: apps.name,
+              slug: apps.slug,
+              category: apps.category,
+              iconUrl: apps.iconUrl,
+              iconKey: apps.iconKey,
+              accentColor: apps.accentColor,
+              visible: apps.visible,
+              featuredInHero: apps.featuredInHero,
+              privacyEnabled: apps.privacyEnabled,
+              privacyPolicy: apps.privacyPolicy,
+              dataDeletionEnabled: apps.dataDeletionEnabled,
+              dataDeletionInfo: apps.dataDeletionInfo,
+            })
+            .from(apps)
+            .orderBy(asc(apps.sortOrder), asc(apps.id)),
+          db
+            .select({ id: customPages.id, slug: customPages.slug })
+            .from(customPages),
+          db
+            .select({
+              id: betaSubscribers.id,
+              createdAt: betaSubscribers.createdAt,
+            })
+            .from(betaSubscribers),
+          db.select({ id: upcomingApps.id }).from(upcomingApps),
+        ]);
+
+    const toMs = (d: Date | string | null | undefined): number => {
+      if (!d) return 0;
+      const t = d instanceof Date ? d.getTime() : new Date(d).getTime();
+      return Number.isFinite(t) ? t : 0;
+    };
+
+    const isExcludedVisit = (ipAddress: string | null | undefined): boolean => {
+      const normalized = normalizeIp(ipAddress);
+      return normalized !== 'unknown' && adminIpSet.has(normalized);
+    };
+
+    // Split visits in period vs excluded admin self-visits
+    const periodVisits: typeof allVisits = [];
+    const prevVisits: typeof allVisits = [];
+    let excludedAdminVisits = 0;
+
+    for (const v of allVisits) {
+      const ts = toMs(v.visitedAt);
+      const excluded = isExcludedVisit(v.ipAddress);
+      if (ts >= periodStartMs) {
+        if (excluded) {
+          excludedAdminVisits += 1;
+        } else {
+          periodVisits.push(v);
+        }
+      } else if (rangeDays !== null && ts >= prevStartMs && !excluded) {
+        prevVisits.push(v);
+      }
+    }
+
+    const uniqueIpSet = new Set<string>();
+    for (const v of periodVisits) {
+      const ip = normalizeIp(v.ipAddress);
+      if (ip !== 'unknown') uniqueIpSet.add(ip);
+    }
+
+    // Blog summary
+    let publishedPosts = 0;
+    let draftPosts = 0;
+    let scheduledPosts = 0;
+    let postsCreatedInPeriod = 0;
+    const categoryCountMap = new Map<string, number>();
+    const pageSlugMap = new Map<number, string>(allPages.map((pg) => [pg.id, pg.slug]));
+
+    for (const p of allPosts) {
+      if (p.status === 'published') publishedPosts += 1;
+      else if (p.status === 'draft') draftPosts += 1;
+      else if (p.status === 'scheduled') {
+        if (toMs(p.publishedAt) <= nowMs) publishedPosts += 1;
+        else scheduledPosts += 1;
+      }
+      if (toMs(p.createdAt) >= periodStartMs) postsCreatedInPeriod += 1;
+      const cat = (p.category || 'General').trim() || 'General';
+      categoryCountMap.set(cat, (categoryCountMap.get(cat) || 0) + 1);
+    }
+
+    // Messages summary
+    const periodMessages = allMessages.filter((m) => toMs(m.createdAt) >= periodStartMs);
+    const prevMessagesCount =
+      rangeDays !== null
+        ? allMessages.filter((m) => {
+            const ts = toMs(m.createdAt);
+            return ts >= prevStartMs && ts < periodStartMs;
+          }).length
+        : 0;
+    const unreadInPeriod = periodMessages.filter((m) => !m.isRead).length;
+    const lifetimeUnread = allMessages.filter((m) => !m.isRead).length;
+
+    // Waitlist summary
+    const periodWaitlist = allWaitlist.filter((w) => toMs(w.createdAt) >= periodStartMs);
+    const prevWaitlistCount =
+      rangeDays !== null
+        ? allWaitlist.filter((w) => {
+            const ts = toMs(w.createdAt);
+            return ts >= prevStartMs && ts < periodStartMs;
+          }).length
+        : 0;
+
+    // Today's live pulse
+    const nowDateObj = new Date(nowMs);
+    const todayStartMs = new Date(
+      nowDateObj.getFullYear(),
+      nowDateObj.getMonth(),
+      nowDateObj.getDate(),
+    ).getTime();
+    const visitsToday = periodVisits.filter((v) => toMs(v.visitedAt) >= todayStartMs).length;
+    const messagesToday = allMessages.filter((m) => toMs(m.createdAt) >= todayStartMs).length;
+    const waitlistToday = allWaitlist.filter((w) => toMs(w.createdAt) >= todayStartMs).length;
+
+    // Helper to classify app/blog paths
+    const classifyPath = (rawPath: string) => {
+      const cleanPath = (rawPath || '/').split('?')[0].split('#')[0] || '/';
+      const lowerPath = cleanPath.toLowerCase();
+      const appMatch = /^\/apps\/([^/]+)/.exec(lowerPath);
+      const blogMatch = /^\/blog\/([^/]+)$/.exec(lowerPath);
+      const nestedMatch = /^\/([^/]+)\/([^/]+)$/.exec(lowerPath);
+      return { cleanPath, appMatch, blogMatch, nestedMatch };
+    };
+
+    // Path, App, Blog & Referrer aggregations
+    const pathCounts = new Map<string, number>();
+    const refCounts = new Map<string, number>();
+    const appSlugSet = new Map<string, number>();
+    for (const a of allApps) {
+      appSlugSet.set(a.slug.toLowerCase(), 0);
+    }
+    const postSlugCounts = new Map<string, number>();
+    let totalAppViews = 0;
+    let totalBlogViews = 0;
+    let prevAppViews = 0;
+    let prevBlogViews = 0;
+
+    const knownPostSlugs = new Map<string, (typeof allPosts)[number]>();
+    for (const p of allPosts) {
+      knownPostSlugs.set(p.slug.toLowerCase(), p);
+    }
+
+    const requestHost = (req.hostname || '').replace(/^www\./, '').toLowerCase();
+
+    // Day-of-week & hourly patterns from real period visits
+    const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const dayCounts = [0, 0, 0, 0, 0, 0, 0];
+    const hourCounts = new Array<number>(24).fill(0);
+
+    for (const v of periodVisits) {
+      const dObj = new Date(toMs(v.visitedAt));
+      if (!Number.isNaN(dObj.getTime())) {
+        dayCounts[dObj.getDay()] += 1;
+        hourCounts[dObj.getHours()] += 1;
+      }
+
+      const { cleanPath, appMatch, blogMatch, nestedMatch } = classifyPath(v.path || '/');
+      pathCounts.set(cleanPath, (pathCounts.get(cleanPath) || 0) + 1);
+
+      if (appMatch) {
+        const slug = decodeURIComponent(appMatch[1]);
+        totalAppViews += 1;
+        if (appSlugSet.has(slug)) {
+          appSlugSet.set(slug, (appSlugSet.get(slug) || 0) + 1);
+        }
+      }
+
+      if (blogMatch) {
+        const slug = decodeURIComponent(blogMatch[1]);
+        totalBlogViews += 1;
+        if (knownPostSlugs.has(slug)) {
+          postSlugCounts.set(slug, (postSlugCounts.get(slug) || 0) + 1);
+        }
+      } else if (
+        nestedMatch &&
+        nestedMatch[1] !== 'apps' &&
+        nestedMatch[1] !== 'admin' &&
+        nestedMatch[1] !== 'api'
+      ) {
+        const slug = decodeURIComponent(nestedMatch[2]);
+        if (knownPostSlugs.has(slug)) {
+          totalBlogViews += 1;
+          postSlugCounts.set(slug, (postSlugCounts.get(slug) || 0) + 1);
+        }
+      }
+
+      // Referrer source grouping (classify self-domain cleanly as Internal)
+      let source = 'Direct';
+      if (v.referrer && v.referrer.trim()) {
+        try {
+          const u = new URL(v.referrer.trim());
+          const host = u.hostname.replace(/^www\./, '').toLowerCase();
+          if (!host) {
+            source = 'Direct';
+          } else if (requestHost && host === requestHost) {
+            source = 'Internal';
+          } else {
+            source = host;
+          }
+        } catch {
+          source = 'Direct';
+        }
+      }
+      refCounts.set(source, (refCounts.get(source) || 0) + 1);
+    }
+
+    // Previous-period app & blog view counts for accurate trend deltas
+    for (const v of prevVisits) {
+      const { appMatch, blogMatch, nestedMatch } = classifyPath(v.path || '/');
+      if (appMatch) prevAppViews += 1;
+      if (blogMatch) {
+        prevBlogViews += 1;
+      } else if (
+        nestedMatch &&
+        nestedMatch[1] !== 'apps' &&
+        nestedMatch[1] !== 'admin' &&
+        nestedMatch[1] !== 'api'
+      ) {
+        const slug = decodeURIComponent(nestedMatch[2]);
+        if (knownPostSlugs.has(slug)) prevBlogViews += 1;
+      }
+    }
+
+    let peakHourIdx = 0;
+    for (let h = 1; h < 24; h += 1) {
+      if (hourCounts[h] > hourCounts[peakHourIdx]) peakHourIdx = h;
+    }
+    const peakHourLabel =
+      hourCounts[peakHourIdx] > 0
+        ? new Date(2020, 0, 1, peakHourIdx).toLocaleTimeString('en-US', {
+            hour: 'numeric',
+            hour12: true,
+          })
+        : '—';
+
+    const dayOfWeek = DAY_LABELS.map((label, idx) => ({
+      day: label,
+      count: dayCounts[idx],
+    }));
+
+    const totalPeriodVisits = periodVisits.length;
+    const topPages = Array.from(pathCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10)
+      .map(([pathName, views]) => ({
+        path: pathName,
+        views,
+        sharePct: totalPeriodVisits > 0 ? Math.round((views / totalPeriodVisits) * 100) : 0,
+      }));
+
+    const topApps = allApps
+      .map((a) => {
+        const views = appSlugSet.get(a.slug.toLowerCase()) || 0;
+        return {
+          id: a.id,
+          name: a.name || a.slug,
+          slug: a.slug,
+          category: a.category,
+          iconUrl: a.iconUrl,
+          iconKey: a.iconKey,
+          accentColor: a.accentColor,
+          visible: a.visible !== false,
+          views,
+          sharePct: totalAppViews > 0 ? Math.round((views / totalAppViews) * 100) : 0,
+        };
+      })
+      .sort((a, b) => b.views - a.views || a.name.localeCompare(b.name));
+
+    const topPosts = allPosts
+      .map((p) => {
+        const views = postSlugCounts.get(p.slug.toLowerCase()) || 0;
+        return {
+          id: p.id,
+          title: p.title,
+          slug: p.slug,
+          category: p.category,
+          status: p.status,
+          parentSlug: p.pageId ? pageSlugMap.get(p.pageId) || null : null,
+          views,
+          sharePct: totalBlogViews > 0 ? Math.round((views / totalBlogViews) * 100) : 0,
+        };
+      })
+      .sort((a, b) => b.views - a.views || a.title.localeCompare(b.title))
+      .slice(0, 10);
+
+    const topReferrers = Array.from(refCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([source, countVal]) => ({
+        source,
+        count: countVal,
+        sharePct: totalPeriodVisits > 0 ? Math.round((countVal / totalPeriodVisits) * 100) : 0,
+      }));
+
+    const blogCategories = Array.from(categoryCountMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([category, countVal]) => ({ category, count: countVal }));
+
+    // Timeline buckets
+    type TimelineBucket = {
+      key: string;
+      label: string;
+      startMs: number;
+      endMs: number;
+      visits: number;
+      messages: number;
+      posts: number;
+      waitlist: number;
+    };
+    const buckets: TimelineBucket[] = [];
+    const nowDate = new Date(nowMs);
+    const startOfToday = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime();
+
+    if (range === '7d' || range === '30d') {
+      const days = range === '7d' ? 7 : 30;
+      for (let i = days - 1; i >= 0; i -= 1) {
+        const s = startOfToday - i * DAY_MS;
+        const e = s + DAY_MS;
+        const dObj = new Date(s);
+        const label = dObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        buckets.push({
+          key: dObj.toISOString().slice(0, 10),
+          label,
+          startMs: s,
+          endMs: e,
+          visits: 0,
+          messages: 0,
+          posts: 0,
+          waitlist: 0,
+        });
+      }
+    } else if (range === '90d') {
+      const chunkDays = 5;
+      const numBuckets = 18;
+      for (let i = numBuckets - 1; i >= 0; i -= 1) {
+        const e = startOfToday + DAY_MS - i * chunkDays * DAY_MS;
+        const s = e - chunkDays * DAY_MS;
+        const dObj = new Date(s);
+        const label = dObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        buckets.push({
+          key: dObj.toISOString().slice(0, 10),
+          label,
+          startMs: s,
+          endMs: e,
+          visits: 0,
+          messages: 0,
+          posts: 0,
+          waitlist: 0,
+        });
+      }
+    } else {
+      // Lifetime monthly buckets (min 6 months)
+      let earliestMs = startOfToday;
+      for (const v of allVisits) earliestMs = Math.min(earliestMs, toMs(v.visitedAt) || earliestMs);
+      for (const m of allMessages) earliestMs = Math.min(earliestMs, toMs(m.createdAt) || earliestMs);
+      for (const p of allPosts) earliestMs = Math.min(earliestMs, toMs(p.createdAt) || earliestMs);
+
+      const earliestDate = new Date(earliestMs);
+      const minStart = new Date(nowDate.getFullYear(), nowDate.getMonth() - 5, 1);
+      const startMonth =
+        earliestDate < minStart
+          ? new Date(earliestDate.getFullYear(), earliestDate.getMonth(), 1)
+          : minStart;
+
+      const cursor = new Date(startMonth.getFullYear(), startMonth.getMonth(), 1);
+      while (cursor.getTime() <= nowMs && buckets.length < 36) {
+        const s = cursor.getTime();
+        const nextMonth = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1);
+        const e = nextMonth.getTime();
+        buckets.push({
+          key: `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}`,
+          label: cursor.toLocaleDateString('en-US', { month: 'short', year: '2-digit' }),
+          startMs: s,
+          endMs: e,
+          visits: 0,
+          messages: 0,
+          posts: 0,
+          waitlist: 0,
+        });
+        cursor.setMonth(cursor.getMonth() + 1);
+      }
+    }
+
+    const addToBucket = (ts: number, field: 'visits' | 'messages' | 'posts' | 'waitlist') => {
+      for (let i = buckets.length - 1; i >= 0; i -= 1) {
+        if (ts >= buckets[i].startMs && ts < buckets[i].endMs) {
+          buckets[i][field] += 1;
+          return;
+        }
+      }
+    };
+
+    for (const v of periodVisits) addToBucket(toMs(v.visitedAt), 'visits');
+    for (const m of periodMessages) addToBucket(toMs(m.createdAt), 'messages');
+    for (const p of allPosts) {
+      const ts = toMs(p.createdAt);
+      if (ts >= periodStartMs) addToBucket(ts, 'posts');
+    }
+    for (const w of periodWaitlist) addToBucket(toMs(w.createdAt), 'waitlist');
+
+    res.json({
+      range,
+      periodLabel,
+      generatedAt: new Date(nowMs).toISOString(),
+      currentAdminIp,
+      adminIps,
+      excludedAdminVisits,
+      today: {
+        visits: visitsToday,
+        messages: messagesToday,
+        waitlist: waitlistToday,
+        unreadInbox: lifetimeUnread,
+      },
+      summary: {
+        visits: {
+          total: totalPeriodVisits,
+          previous: prevVisits.length,
+          uniqueVisitors: uniqueIpSet.size,
+          excludedAdminVisits,
+        },
+        blog: {
+          total: allPosts.length,
+          published: publishedPosts,
+          draft: draftPosts,
+          scheduled: scheduledPosts,
+          createdInPeriod: postsCreatedInPeriod,
+          viewsInPeriod: totalBlogViews,
+          previousViewsInPeriod: prevBlogViews,
+        },
+        messages: {
+          totalInPeriod: periodMessages.length,
+          unreadInPeriod,
+          readInPeriod: periodMessages.length - unreadInPeriod,
+          previousInPeriod: prevMessagesCount,
+          lifetimeTotal: allMessages.length,
+          lifetimeUnread,
+        },
+        apps: {
+          total: allApps.length,
+          visible: allApps.filter((a) => a.visible !== false).length,
+          hidden: allApps.filter((a) => a.visible === false).length,
+          featuredInHero: allApps.filter((a) => a.featuredInHero).length,
+          viewsInPeriod: totalAppViews,
+          previousViewsInPeriod: prevAppViews,
+          privacyPublished: allApps.filter((a) => a.privacyEnabled && a.privacyPolicy?.trim()).length,
+          deletionPublished: allApps.filter((a) => a.dataDeletionEnabled && a.dataDeletionInfo?.trim()).length,
+          upcomingTotal: allUpcoming.length,
+          waitlistInPeriod: periodWaitlist.length,
+          previousWaitlistInPeriod: prevWaitlistCount,
+          waitlistLifetime: allWaitlist.length,
+        },
+      },
+      dayOfWeek,
+      peakHour: {
+        hour: peakHourIdx,
+        label: peakHourLabel,
+        count: hourCounts[peakHourIdx],
+      },
+      timeline: buckets.map(({ key, label, visits, messages, posts, waitlist }) => ({
+        key,
+        label,
+        visits,
+        messages,
+        posts,
+        waitlist,
+      })),
+      topPages,
+      topApps,
+      topPosts,
+      topReferrers,
+      blogCategories,
+      recentMessages: allMessages.slice(0, 5),
+    });
+  } catch (error) {
+    console.error('Statistics fetch failed:', error);
+    res.status(500).json({ error: 'Unable to load statistics.' });
+  }
+});
+
+app.post('/api/admin/statistics/admin-ips', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const rawIp = typeof req.body?.ip === 'string' ? req.body.ip.trim() : '';
+    const ip = rawIp ? normalizeIp(rawIp) : getClientIp(req);
+    if (!ip || ip === 'unknown' || net.isIP(ip) === 0) {
+      res.status(400).json({ error: 'Enter a valid IPv4 or IPv6 address.' });
+      return;
+    }
+    const updated = await recordAdminIp(ip);
+    res.json({ adminIps: updated });
+  } catch {
+    res.status(500).json({ error: 'Failed to add excluded IP.' });
+  }
+});
+
+app.delete('/api/admin/statistics/admin-ips', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const rawIp = typeof req.query['ip'] === 'string' ? req.query['ip'].trim() : '';
+    if (!rawIp) {
+      res.status(400).json({ error: 'IP parameter is required.' });
+      return;
+    }
+    const updated = await removeAdminIp(rawIp);
+    res.json({ adminIps: updated });
+  } catch {
+    res.status(500).json({ error: 'Failed to remove excluded IP.' });
+  }
+});
+
+app.delete('/api/admin/statistics/purge-admin-visits', requireAuth, requireAdmin, async (_req: AuthRequest, res) => {
+  try {
+    const adminIps = await getAdminIpsList();
+    if (adminIps.length === 0) {
+      res.json({ deletedCount: 0 });
+      return;
+    }
+    const adminIpSet = new Set(adminIps.map((x) => normalizeIp(x)));
+
+    if (!isDbConfigured) {
+      const before = mockStore.siteVisits.length;
+      mockStore.siteVisits = mockStore.siteVisits.filter((v) => {
+        const norm = normalizeIp(v.ipAddress);
+        return !(norm !== 'unknown' && adminIpSet.has(norm));
+      });
+      res.json({ deletedCount: before - mockStore.siteVisits.length });
+      return;
+    }
+
+    await ensureSeeded();
+    const ipValues = Array.from(adminIpSet);
+    const deleted = await db
+      .delete(siteVisits)
+      .where(inArray(siteVisits.ipAddress, ipValues))
+      .returning({ id: siteVisits.id });
+    res.json({ deletedCount: deleted.length });
+  } catch (error) {
+    console.error('Purge admin visits failed:', error);
+    res.status(500).json({ error: 'Failed to purge matching admin visits.' });
   }
 });
 
@@ -1875,12 +2687,38 @@ const appItemSchema = z
     iconUrl: safeUrlSchema.nullable().optional(),
     iconOnly: z.boolean().default(false),
     accentColor: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, 'Use hex color like #7c3aed'),
+    videoUrl: safeUrlSchema.default(''),
+    featureImageUrl: safeUrlSchema.default(''),
     screenshotsJson: z.array(safeUrlSchema).default([]),
     changelogsJson: z.array(appChangelogItemSchema).default([]),
     appStoreUrl: safeUrlSchema.default(''),
     playStoreUrl: safeUrlSchema.default(''),
     downloadLinksJson: z.array(appDownloadLinkSchema).default([]),
+    privacyEnabled: z.boolean().default(false),
+    privacySlug: z
+      .string()
+      .trim()
+      .max(80)
+      .transform((v) =>
+        v
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, '-')
+          .replace(/^-+|-+$/g, '') || 'privacy',
+      )
+      .default('privacy'),
     privacyPolicy: z.string().trim().max(30000).default(''),
+    dataDeletionEnabled: z.boolean().default(false),
+    dataDeletionSlug: z
+      .string()
+      .trim()
+      .max(80)
+      .transform((v) =>
+        v
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, '-')
+          .replace(/^-+|-+$/g, '') || 'delete-account',
+      )
+      .default('delete-account'),
     dataDeletionInfo: z.string().trim().max(20000).default(''),
     supportEmail: z.string().trim().max(160).default(''),
     linkedPageSlug: z.string().trim().max(100).default(''),
@@ -1894,6 +2732,17 @@ const appItemSchema = z
         code: z.ZodIssueCode.custom,
         path: ['name'],
         message: 'App name is required unless icon-only mode is enabled',
+      });
+    }
+    if (
+      data.privacyEnabled &&
+      data.dataDeletionEnabled &&
+      data.privacySlug === data.dataDeletionSlug
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['dataDeletionSlug'],
+        message: 'Privacy Policy slug and Data Deletion slug must be different',
       });
     }
   });
@@ -3760,24 +4609,29 @@ async function resolveSeoPayload(req: express.Request): Promise<SsrSeoMeta> {
           siteName,
         };
       }
-      const appSubMatch = /^\/apps\/([^/]+)(?:\/(privacy|delete-account))?$/.exec(reqPath);
+      const appSubMatch = /^\/apps\/([^/]+)(?:\/([^/]+))?$/.exec(reqPath);
       if (appSubMatch) {
         const appSlug = decodeURIComponent(appSubMatch[1]).toLowerCase();
-        const subRoute = appSubMatch[2];
+        const subRoute = appSubMatch[2] ? decodeURIComponent(appSubMatch[2]).toLowerCase() : undefined;
         const foundApp = mockStore.apps.find((a) => a.slug.toLowerCase() === appSlug);
         if (foundApp) {
-          const appImg = toAbsoluteSeoUrl(origin, foundApp.screenshotsJson?.[0] || foundApp.iconUrl);
-          if (subRoute === 'privacy') {
+          const appImg = toAbsoluteSeoUrl(
+            origin,
+            foundApp.featureImageUrl || foundApp.screenshotsJson?.[0] || foundApp.iconUrl,
+          );
+          const pSlug = (foundApp.privacySlug || 'privacy').trim().toLowerCase();
+          const dSlug = (foundApp.dataDeletionSlug || 'delete-account').trim().toLowerCase();
+          if (subRoute && subRoute === pSlug && foundApp.privacyEnabled && foundApp.privacyPolicy?.trim()) {
             return {
               title: `${foundApp.name || foundApp.slug} Privacy Policy — ${siteName}`,
-              description: `Privacy Policy and data handling practices for ${foundApp.name || foundApp.slug}.`,
+              description: `Privacy Policy for ${foundApp.name || foundApp.slug}.`,
               image: appImg || defaultImage,
               url: fullUrl,
               type: 'website',
               siteName,
             };
           }
-          if (subRoute === 'delete-account') {
+          if (subRoute && subRoute === dSlug && foundApp.dataDeletionEnabled && foundApp.dataDeletionInfo?.trim()) {
             return {
               title: `${foundApp.name || foundApp.slug} Data & Account Deletion — ${siteName}`,
               description: `How to request account or personal data deletion for ${foundApp.name || foundApp.slug}.`,
@@ -3890,24 +4744,29 @@ async function resolveSeoPayload(req: express.Request): Promise<SsrSeoMeta> {
         };
       }
 
-      const appSubMatch = /^\/apps\/([^/]+)(?:\/(privacy|delete-account))?$/.exec(reqPath);
+      const appSubMatch = /^\/apps\/([^/]+)(?:\/([^/]+))?$/.exec(reqPath);
       if (appSubMatch) {
         const appSlug = decodeURIComponent(appSubMatch[1]).toLowerCase();
-        const subRoute = appSubMatch[2];
+        const subRoute = appSubMatch[2] ? decodeURIComponent(appSubMatch[2]).toLowerCase() : undefined;
         const [foundApp] = await db.select().from(apps).where(eq(apps.slug, appSlug)).limit(1);
         if (foundApp) {
-          const appImg = toAbsoluteSeoUrl(origin, foundApp.screenshotsJson?.[0] || foundApp.iconUrl);
-          if (subRoute === 'privacy') {
+          const appImg = toAbsoluteSeoUrl(
+            origin,
+            foundApp.featureImageUrl || foundApp.screenshotsJson?.[0] || foundApp.iconUrl,
+          );
+          const pSlug = (foundApp.privacySlug || 'privacy').trim().toLowerCase();
+          const dSlug = (foundApp.dataDeletionSlug || 'delete-account').trim().toLowerCase();
+          if (subRoute && subRoute === pSlug && foundApp.privacyEnabled && foundApp.privacyPolicy?.trim()) {
             return {
               title: `${foundApp.name || foundApp.slug} Privacy Policy — ${siteName}`,
-              description: `Privacy Policy and data handling practices for ${foundApp.name || foundApp.slug}.`,
+              description: `Privacy Policy for ${foundApp.name || foundApp.slug}.`,
               image: appImg || defaultImage,
               url: fullUrl,
               type: 'website',
               siteName,
             };
           }
-          if (subRoute === 'delete-account') {
+          if (subRoute && subRoute === dSlug && foundApp.dataDeletionEnabled && foundApp.dataDeletionInfo?.trim()) {
             return {
               title: `${foundApp.name || foundApp.slug} Data & Account Deletion — ${siteName}`,
               description: `How to request account or personal data deletion for ${foundApp.name || foundApp.slug}.`,

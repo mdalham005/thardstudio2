@@ -155,12 +155,18 @@ export interface AppItem {
   iconUrl: string | null;
   iconOnly?: boolean;
   accentColor: string;
+  videoUrl?: string;
+  featureImageUrl?: string;
   screenshotsJson: string[];
   changelogsJson?: AppChangelogItem[];
   appStoreUrl: string;
   playStoreUrl: string;
   downloadLinksJson?: AppDownloadLink[];
+  privacyEnabled?: boolean;
+  privacySlug?: string;
   privacyPolicy?: string;
+  dataDeletionEnabled?: boolean;
+  dataDeletionSlug?: string;
   dataDeletionInfo?: string;
   supportEmail?: string;
   linkedPageSlug?: string;

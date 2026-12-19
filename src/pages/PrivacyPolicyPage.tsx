@@ -4,6 +4,7 @@ import { AlertCircle, ArrowLeft, ArrowRight, ShieldCheck } from 'lucide-react';
 import { RichContent } from '../components/RichContent.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import { normalizePrivacyPolicy } from '../lib/siteDefaults.ts';
+import { trackPublicVisit } from '../lib/trackVisit.ts';
 import type { AppItem, CustomPage, PublicSiteData, SiteSettings } from '../types/cms.ts';
 
 export function PrivacyPolicyPage() {
@@ -41,11 +42,7 @@ export function PrivacyPolicyPage() {
         if (active) setLoading(false);
       });
 
-    fetch('/api/public/visit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: '/privacy-policy', referrer: document.referrer || null }),
-    }).catch(() => {});
+    trackPublicVisit('/privacy-policy');
 
     return () => {
       active = false;

@@ -11,6 +11,12 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+let activeSessionToken: string | null = null;
+
+export function getActiveSessionToken(): string | null {
+  return activeSessionToken;
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [memoryToken, setMemoryToken] = useState<string | null>(null);
@@ -26,6 +32,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!res.ok) {
         throw new Error(data.error || 'Sign in failed');
       }
+      activeSessionToken = data.token;
       setMemoryToken(data.token);
       setUser(data.user);
     },
@@ -33,6 +40,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(async () => {
+    activeSessionToken = null;
     setMemoryToken(null);
     setUser(null);
   }, []);
@@ -49,6 +57,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       const res = await fetch(input, { ...init, headers });
       if (res.status === 401) {
+        activeSessionToken = null;
         setMemoryToken(null);
         setUser(null);
       }

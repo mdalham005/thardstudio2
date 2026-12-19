@@ -7,6 +7,7 @@ import { DynamicIcon } from '../components/Icons.tsx';
 import { RichMarkdown } from '../components/RichContent.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import { applySeoHead } from '../lib/seoHead.ts';
+import { trackPublicVisit } from '../lib/trackVisit.ts';
 import type {
   AppChangelogItem,
   AppItem,
@@ -49,11 +50,7 @@ export function ChangelogPage() {
         if (active) setLoading(false);
       });
 
-    fetch('/api/public/visit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: '/changelog', referrer: document.referrer || null }),
-    }).catch(() => {});
+    trackPublicVisit('/changelog');
 
     return () => {
       active = false;

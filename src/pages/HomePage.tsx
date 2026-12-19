@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { trackPublicVisit } from '../lib/trackVisit.ts';
 import {
   ArrowRight,
   Check,
@@ -72,11 +73,7 @@ export function HomePage() {
         if (active) setLoading(false);
       });
 
-    fetch('/api/public/visit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: '/', referrer: document.referrer || null }),
-    }).catch(() => {});
+    trackPublicVisit('/');
 
     return () => {
       active = false;
@@ -204,21 +201,23 @@ export function HomePage() {
 
       {/* 3. App / Partner Logo Strip */}
       {siteSettings.logoStripVisible !== false && apps.length > 0 && (
-        <section aria-label="Our application suite" className="w-full bg-white py-5 border-b border-neutral-100">
+        <section aria-label="Our application suite" className="w-full bg-white py-3 border-b border-neutral-100">
           <Reveal>
           <div className="max-w-[1400px] mx-auto">
             <HorizontalScrollStrip
               centerWhenFits
               fadeColor="#ffffff"
-              innerClassName="gap-x-8 px-4 sm:px-6 lg:px-8"
+              innerClassName="gap-x-5 sm:gap-x-7 px-4 sm:px-6 lg:px-8"
               ariaLabel="Our application suite"
             >
             {apps.map((app) => (
               <Link
                 key={app.id}
                 to={resolveAppDetailHref(app, customPages)}
+                title={app.name || app.slug}
+                aria-label={app.name || app.slug}
                 draggable={false}
-                className="inline-flex items-center gap-2.5 shrink-0 whitespace-nowrap grayscale opacity-65 hover:grayscale-0 hover:opacity-100 hover:-translate-y-0.5 transition-all duration-200"
+                className="inline-flex items-center justify-center shrink-0 hover:-translate-y-0.5 transition-transform duration-200"
               >
                 {app.iconUrl ? (
                   <img
@@ -228,16 +227,14 @@ export function HomePage() {
                     loading="lazy"
                     decoding="async"
                     draggable={false}
-                    className="w-8 h-8 rounded-lg object-cover ring-1 ring-black/[0.05] shadow-[0_4px_12px_-3px_rgba(17,24,39,0.2)] shrink-0"
+                    className="w-10 h-10 rounded-xl object-cover ring-1 ring-black/[0.06] shadow-[0_6px_14px_-3px_rgba(17,24,39,0.2)] shrink-0"
                   />
                 ) : (
-                  <span className="w-8 h-8 rounded-lg bg-neutral-900 text-white inline-flex items-center justify-center ring-1 ring-black/[0.05] shadow-[0_4px_12px_-3px_rgba(17,24,39,0.2)] shrink-0">
-                    <DynamicIcon name={app.iconKey} className="w-4 h-4" />
-                  </span>
-                )}
-                {app.name && !app.iconOnly && (
-                  <span className="font-display text-sm font-bold tracking-tight text-neutral-900">
-                    {app.name}
+                  <span
+                    className="w-10 h-10 rounded-xl text-white inline-flex items-center justify-center ring-1 ring-black/[0.06] shadow-[0_6px_14px_-3px_rgba(17,24,39,0.2)] shrink-0"
+                    style={{ backgroundColor: app.accentColor }}
+                  >
+                    <DynamicIcon name={app.iconKey} className="w-5 h-5" />
                   </span>
                 )}
               </Link>

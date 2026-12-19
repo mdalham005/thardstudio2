@@ -109,9 +109,9 @@ export function AdminOverview({
     {
       label: 'Page Visits',
       value: data.counts.totalVisits,
-      sub: 'Recorded public views',
+      sub: user?.role === 'admin' ? 'View full statistics' : 'Recorded public views',
       icon: Eye,
-      tab: 'overview',
+      tab: 'statistics',
     },
     {
       label: 'Studio Apps',
@@ -127,7 +127,8 @@ export function AdminOverview({
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {metrics.map((m) => {
           const Icon = m.icon;
-          const clickable = user?.role === 'admin' || m.tab === 'blog' || m.tab === 'overview';
+          const clickable =
+            user?.role === 'admin' || m.tab === 'blog' || m.tab === 'overview';
           return (
             <button
               key={m.label}

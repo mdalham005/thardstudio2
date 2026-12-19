@@ -4,17 +4,20 @@ import { ArrowLeft, Mail, ShieldCheck, Trash2 } from 'lucide-react';
 import { RichContent } from '../components/RichContent.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import { applySeoHead } from '../lib/seoHead.ts';
+import { trackPublicVisit } from '../lib/trackVisit.ts';
 import type { AppItem, CustomPage, PublicSiteData, SiteSettings } from '../types/cms.ts';
 import { NotFoundContent } from './NotFoundPage.tsx';
 
-export function AppLegalPage({ mode }: { mode: 'privacy' | 'delete-account' }) {
-  const { slug } = useParams<{ slug: string }>();
+export function AppLegalPage() {
+  const { slug, legalSlug } = useParams<{ slug: string; legalSlug: string }>();
   const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(null);
   const [customPages, setCustomPages] = useState<CustomPage[]>([]);
   const [apps, setApps] = useState<AppItem[]>([]);
   const [app, setApp] = useState<AppItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+
+  const requestedSlug = (legalSlug || '').trim().toLowerCase();
 
   useEffect(() => {
     let active = true;
@@ -37,6 +40,7 @@ export function AppLegalPage({ mode }: { mode: 'privacy' | 'delete-account' }) {
     let active = true;
     setLoading(true);
     setNotFound(false);
+    setApp(null);
 
     fetch(`/api/public/apps/${encodeURIComponent(slug)}`)
       .then(async (res) => {
@@ -58,41 +62,47 @@ export function AppLegalPage({ mode }: { mode: 'privacy' | 'delete-account' }) {
         if (active) setLoading(false);
       });
 
-    fetch('/api/public/visit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        path: `/apps/${slug}/${mode}`,
-        referrer: document.referrer || null,
-      }),
-    }).catch(() => {});
+    trackPublicVisit(`/apps/${slug}/${requestedSlug}`);
 
     return () => {
       active = false;
     };
-  }, [slug, mode]);
+  }, [slug, requestedSlug]);
+
+  const privacySlug = (app?.privacySlug || 'privacy').trim().toLowerCase();
+  const dataDeletionSlug = (app?.dataDeletionSlug || 'delete-account').trim().toLowerCase();
+  const privacyPublished = Boolean(app?.privacyEnabled && app?.privacyPolicy?.trim());
+  const deletionPublished = Boolean(app?.dataDeletionEnabled && app?.dataDeletionInfo?.trim());
+
+  const matchedMode: 'privacy' | 'delete-account' | null = !app
+    ? null
+    : requestedSlug === privacySlug && privacyPublished
+      ? 'privacy'
+      : requestedSlug === dataDeletionSlug && deletionPublished
+        ? 'delete-account'
+        : null;
 
   useEffect(() => {
-    if (!app) return;
+    if (!app || !matchedMode) return;
     const brandName = siteSettings?.brandName || 'Thard Studio';
     const appName = app.name?.trim() || app.slug;
     const title =
-      mode === 'privacy'
+      matchedMode === 'privacy'
         ? `${appName} Privacy Policy — ${brandName}`
         : `${appName} Account & Data Deletion — ${brandName}`;
     const description =
-      mode === 'privacy'
-        ? `Privacy policy and data handling practices for ${appName} by ${brandName}.`
-        : `Step-by-step instructions to delete your ${appName} account or app data.`;
+      matchedMode === 'privacy'
+        ? `Privacy policy for ${appName} by ${brandName}.`
+        : `Account and data deletion information for ${appName}.`;
 
     applySeoHead({
       title,
       description,
-      url: `/apps/${app.slug}/${mode}`,
+      url: `/apps/${app.slug}/${matchedMode === 'privacy' ? privacySlug : dataDeletionSlug}`,
       type: 'website',
       siteName: brandName,
     });
-  }, [app, mode, siteSettings]);
+  }, [app, matchedMode, privacySlug, dataDeletionSlug, siteSettings]);
 
   if (!siteSettings) {
     return (
@@ -105,46 +115,14 @@ export function AppLegalPage({ mode }: { mode: 'privacy' | 'delete-account' }) {
     );
   }
 
-  const isMissing = !loading && (notFound || !app);
+  const isMissing = !loading && (notFound || !app || !matchedMode);
   const appName = app?.name?.trim() || app?.slug || 'App';
   const brandName = siteSettings.brandName;
   const supportEmail = app?.supportEmail?.trim();
-
-  const defaultPrivacyContent = `## Privacy Policy for ${appName}
-
-This Privacy Policy describes how **${brandName}** collects, stores, and protects information when you use **${appName}**.
-
-### 1. Local-First Data Storage
-${appName} stores your core entries directly on your device unless you explicitly choose an optional cloud sync or backup feature.
-
-### 2. Data We Do Not Sell
-We **never sell, rent, or trade** your personal data to advertisers or third-party data brokers.
-
-### 3. Permissions & Diagnostics
-Any device permissions requested by ${appName} are used strictly to power core in-app features. Aggregated crash diagnostics may be collected by your mobile OS provider according to your device privacy settings.
-
-### 4. Contact & Inquiries
-If you have questions about how ${appName} handles privacy, email **${supportEmail || 'our support team via our contact page'}** or review our studio-wide [Privacy Policy](/privacy-policy).`;
-
-  const defaultDeletionContent = `## Requesting Account or Data Deletion for ${appName}
-
-You are always in control of your data in **${appName}**.
-
-### Deleting On-Device Data
-1. Open **${appName}** on your device and go to **Settings → Data & Privacy** (if available), or uninstall the application to erase local sandboxed data stored on your device.
-2. Clear any optional device backups (iCloud / Google Drive) from your OS backup settings if you previously enabled them.
-
-### Deleting Server or Support Records
-If you shared an email address, feedback note, or optional account data with **${brandName}**, you can request permanent deletion at any time:
-
-- Email **${supportEmail || 'us via the contact form'}** with the subject line **Data Deletion Request — ${appName}**${supportEmail ? ` at [${supportEmail}](mailto:${supportEmail}?subject=${encodeURIComponent(`Data Deletion Request — ${appName}`)})` : ' at our [Contact section](/#contact)'}.
-- Please include the email address used when reaching out so we can locate and remove matching records.
-- Verified deletion requests are processed within **7 business days**.`;
-
   const content =
-    mode === 'privacy'
-      ? app?.privacyPolicy?.trim() || defaultPrivacyContent
-      : app?.dataDeletionInfo?.trim() || defaultDeletionContent;
+    matchedMode === 'privacy'
+      ? (app?.privacyPolicy || '').trim()
+      : (app?.dataDeletionInfo || '').trim();
 
   return (
     <SiteShell siteSettings={siteSettings} customPages={customPages} apps={apps} heroBgHeader={isMissing}>
@@ -153,14 +131,14 @@ If you shared an email address, feedback note, or optional account data with **$
           <div className="h-8 bg-neutral-100 rounded-xl w-48" />
           <div className="h-56 bg-neutral-100 rounded-2xl" />
         </div>
-      ) : isMissing || !app ? (
+      ) : isMissing || !app || !matchedMode ? (
         <NotFoundContent
           brandName={brandName}
-          title="App record"
-          accentTitle="not found"
-          description="We could not find an app matching this legal page."
-          backTo="/apps"
-          backLabel="View all apps"
+          title="Page not"
+          accentTitle="published"
+          description="This app legal page is not published or its address has changed."
+          backTo={app ? `/apps/${app.slug}` : '/apps'}
+          backLabel={app ? `Back to ${appName}` : 'View all apps'}
           appsVisible={siteSettings.appsVisible !== false}
           blogVisible={siteSettings.blogVisible !== false}
         />
@@ -177,36 +155,38 @@ If you shared an email address, feedback note, or optional account data with **$
               </Link>
 
               <div className="flex items-center gap-2 text-xs font-semibold text-[#7c3aed] mb-2">
-                {mode === 'privacy' ? <ShieldCheck className="w-4 h-4" /> : <Trash2 className="w-4 h-4" />}
-                <span>{mode === 'privacy' ? 'App Privacy Policy' : 'Data Safety & Deletion'}</span>
+                {matchedMode === 'privacy' ? <ShieldCheck className="w-4 h-4" /> : <Trash2 className="w-4 h-4" />}
+                <span>{matchedMode === 'privacy' ? 'App Privacy Policy' : 'Account & Data Deletion'}</span>
               </div>
 
               <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950">
-                {appName} — {mode === 'privacy' ? 'Privacy Policy' : 'Account & Data Deletion'}
+                {appName} — {matchedMode === 'privacy' ? 'Privacy Policy' : 'Account & Data Deletion'}
               </h1>
 
-              <div className="mt-5 flex flex-wrap items-center gap-2">
-                <Link
-                  to={`/apps/${app.slug}/privacy`}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                    mode === 'privacy'
-                      ? 'bg-neutral-950 text-white'
-                      : 'bg-white border border-neutral-200 text-neutral-700 hover:text-neutral-950'
-                  }`}
-                >
-                  Privacy Policy
-                </Link>
-                <Link
-                  to={`/apps/${app.slug}/delete-account`}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                    mode === 'delete-account'
-                      ? 'bg-neutral-950 text-white'
-                      : 'bg-white border border-neutral-200 text-neutral-700 hover:text-neutral-950'
-                  }`}
-                >
-                  Account &amp; Data Deletion
-                </Link>
-              </div>
+              {privacyPublished && deletionPublished && (
+                <div className="mt-5 flex flex-wrap items-center gap-2">
+                  <Link
+                    to={`/apps/${app.slug}/${privacySlug}`}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                      matchedMode === 'privacy'
+                        ? 'bg-neutral-950 text-white'
+                        : 'bg-white border border-neutral-200 text-neutral-700 hover:text-neutral-950'
+                    }`}
+                  >
+                    Privacy Policy
+                  </Link>
+                  <Link
+                    to={`/apps/${app.slug}/${dataDeletionSlug}`}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                      matchedMode === 'delete-account'
+                        ? 'bg-neutral-950 text-white'
+                        : 'bg-white border border-neutral-200 text-neutral-700 hover:text-neutral-950'
+                    }`}
+                  >
+                    Account &amp; Data Deletion
+                  </Link>
+                </div>
+              )}
             </div>
           </section>
 
@@ -220,7 +200,7 @@ If you shared an email address, feedback note, or optional account data with **$
                 </div>
                 {supportEmail ? (
                   <a
-                    href={`mailto:${supportEmail}?subject=${encodeURIComponent(`${appName} ${mode === 'privacy' ? 'Privacy' : 'Data Deletion'} Request`)}`}
+                    href={`mailto:${supportEmail}?subject=${encodeURIComponent(`${appName} ${matchedMode === 'privacy' ? 'Privacy' : 'Data Deletion'} Request`)}`}
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 transition-colors"
                   >
                     <Mail className="w-3.5 h-3.5" />

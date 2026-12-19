@@ -66,6 +66,24 @@ async function runSeed(): Promise<void> {
     sql`ALTER TABLE apps ADD COLUMN IF NOT EXISTS linked_page_slug text NOT NULL DEFAULT ''`,
   );
   await db.execute(
+    sql`ALTER TABLE apps ADD COLUMN IF NOT EXISTS video_url text NOT NULL DEFAULT ''`,
+  );
+  await db.execute(
+    sql`ALTER TABLE apps ADD COLUMN IF NOT EXISTS feature_image_url text NOT NULL DEFAULT ''`,
+  );
+  await db.execute(
+    sql`ALTER TABLE apps ADD COLUMN IF NOT EXISTS privacy_enabled boolean NOT NULL DEFAULT false`,
+  );
+  await db.execute(
+    sql`ALTER TABLE apps ADD COLUMN IF NOT EXISTS privacy_slug text NOT NULL DEFAULT 'privacy'`,
+  );
+  await db.execute(
+    sql`ALTER TABLE apps ADD COLUMN IF NOT EXISTS data_deletion_enabled boolean NOT NULL DEFAULT false`,
+  );
+  await db.execute(
+    sql`ALTER TABLE apps ADD COLUMN IF NOT EXISTS data_deletion_slug text NOT NULL DEFAULT 'delete-account'`,
+  );
+  await db.execute(
     sql`ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS app_ads_txt text NOT NULL DEFAULT ''`,
   );
   await db.execute(
@@ -76,6 +94,12 @@ async function runSeed(): Promise<void> {
   );
   await db.execute(
     sql`ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS waitlist_visible boolean NOT NULL DEFAULT true`,
+  );
+  await db.execute(
+    sql`ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS admin_ips_json jsonb NOT NULL DEFAULT '[]'::jsonb`,
+  );
+  await db.execute(
+    sql`ALTER TABLE site_visits ADD COLUMN IF NOT EXISTS ip_address text`,
   );
   await db.execute(
     sql`CREATE TABLE IF NOT EXISTS beta_subscribers (

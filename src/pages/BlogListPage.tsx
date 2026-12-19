@@ -5,6 +5,7 @@ import { BlogPostCard } from '../components/BlogPostCard.tsx';
 import { HorizontalScrollStrip } from '../components/HorizontalScrollStrip.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import { applySeoHead } from '../lib/seoHead.ts';
+import { trackPublicVisit } from '../lib/trackVisit.ts';
 import type { AppItem, BlogPost, CustomPage, PublicSiteData, SiteSettings } from '../types/cms.ts';
 
 export function BlogListPage() {
@@ -48,11 +49,7 @@ export function BlogListPage() {
       })
       .catch(() => {});
 
-    fetch('/api/public/visit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: '/blog', referrer: document.referrer || null }),
-    }).catch(() => {});
+    trackPublicVisit('/blog');
 
     return () => {
       active = false;

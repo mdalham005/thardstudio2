@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { trackPublicVisit } from '../lib/trackVisit.ts';
 import {
   ArrowLeft,
   ArrowRight,
@@ -7,6 +8,7 @@ import {
   ChevronRight,
   History,
   Mail,
+  Play,
   ShieldCheck,
   Trash2,
   X,
@@ -19,6 +21,7 @@ import { RichContent, RichMarkdown } from '../components/RichContent.tsx';
 import { ShareControl } from '../components/ShareControl.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import { applySeoHead } from '../lib/seoHead.ts';
+import { parseVideoEmbed, type ParsedVideoEmbed } from '../lib/videoEmbed.ts';
 import type {
   AppItem,
   BlogPost,
@@ -89,11 +92,7 @@ export function AppDetailPage() {
         if (active) setLoading(false);
       });
 
-    fetch('/api/public/visit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: `/apps/${slug}`, referrer: document.referrer || null }),
-    }).catch(() => {});
+    trackPublicVisit(`/apps/${slug}`);
 
     return () => {
       active = false;
@@ -108,7 +107,7 @@ export function AppDetailPage() {
     const description =
       app.shortDescription?.trim() || `Download ${appName} from ${brandName}.`;
     const image =
-      app.screenshotsJson?.[0] || app.iconUrl || undefined;
+      app.featureImageUrl?.trim() || app.screenshotsJson?.[0] || app.iconUrl || undefined;
 
     applySeoHead({
       title: `${appName} — ${brandName}`,
@@ -124,7 +123,7 @@ export function AppDetailPage() {
         applicationCategory: app.category || 'MobileApplication',
         operatingSystem: 'iOS, Android',
         description,
-        image: app.iconUrl || undefined,
+        image: app.featureImageUrl?.trim() || app.iconUrl || undefined,
         offers: {
           '@type': 'Offer',
           price: '0',
@@ -138,24 +137,70 @@ export function AppDetailPage() {
     });
   }, [detail, siteSettings]);
 
-  const screenshots = detail?.app?.screenshotsJson?.filter(Boolean) || [];
+  const mediaItems = useMemo(() => {
+    type GalleryItem =
+      | { kind: 'video'; embed: ParsedVideoEmbed; poster?: string; label: string }
+      | { kind: 'feature'; src: string; label: string }
+      | { kind: 'screenshot'; src: string; label: string; screenshotNumber: number };
+
+    const items: GalleryItem[] = [];
+    const currentApp = detail?.app;
+    if (!currentApp) return items;
+
+    const featureUrl = (currentApp.featureImageUrl || '').trim();
+    const parsedVideo = parseVideoEmbed(currentApp.videoUrl);
+    if (parsedVideo) {
+      items.push({
+        kind: 'video',
+        embed: parsedVideo,
+        poster: featureUrl || parsedVideo.thumbnailUrl || currentApp.screenshotsJson?.[0] || undefined,
+        label: 'Promo video',
+      });
+    }
+
+    if (featureUrl) {
+      items.push({
+        kind: 'feature',
+        src: featureUrl,
+        label: 'Feature graphic',
+      });
+    }
+
+    const shots = currentApp.screenshotsJson?.filter(Boolean) || [];
+    shots.forEach((src, i) => {
+      items.push({
+        kind: 'screenshot',
+        src,
+        label: `Screenshot ${i + 1}`,
+        screenshotNumber: i + 1,
+      });
+    });
+
+    return items;
+  }, [detail]);
 
   useEffect(() => {
     if (lightboxIdx === null) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setLightboxIdx(null);
-      if (e.key === 'ArrowRight' && screenshots.length > 1) {
-        setLightboxIdx((prev) => (prev === null ? 0 : (prev + 1) % screenshots.length));
+      if (e.key === 'ArrowRight' && mediaItems.length > 1) {
+        setLightboxIdx((prev) => (prev === null ? 0 : (prev + 1) % mediaItems.length));
       }
-      if (e.key === 'ArrowLeft' && screenshots.length > 1) {
+      if (e.key === 'ArrowLeft' && mediaItems.length > 1) {
         setLightboxIdx((prev) =>
-          prev === null ? 0 : (prev - 1 + screenshots.length) % screenshots.length,
+          prev === null ? 0 : (prev - 1 + mediaItems.length) % mediaItems.length,
         );
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [lightboxIdx, screenshots.length]);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [lightboxIdx, mediaItems.length]);
 
   if (!siteSettings) {
     return (
@@ -244,11 +289,6 @@ export function AppDetailPage() {
                   )}
 
                   <div className="min-w-0 space-y-2">
-                    {app.category?.trim() && (
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-white border border-neutral-200/80 text-xs font-semibold text-[#7c3aed]">
-                        {app.category}
-                      </span>
-                    )}
                     <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-neutral-950 leading-[1.08]">
                       {appTitle}
                     </h1>
@@ -271,7 +311,14 @@ export function AppDetailPage() {
                 )}
               </div>
 
-              <div className="mt-6 pt-5 border-t border-black/[0.06]">
+              <div className="mt-6 pt-5 border-t border-black/[0.06] space-y-3">
+                {app.category?.trim() && (
+                  <div>
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-white border border-neutral-200/80 text-xs font-semibold text-[#7c3aed]">
+                      {app.category}
+                    </span>
+                  </div>
+                )}
                 <AppDownloadButtons app={app} align="left" />
               </div>
             </div>
@@ -280,35 +327,96 @@ export function AppDetailPage() {
           {/* Main Content */}
           <section className="w-full py-8 sm:py-11 bg-white">
             <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
-              {/* Screenshots Gallery */}
-              {screenshots.length > 0 && (
+              {/* Play Store Style Media Strip: 1. Video -> 2. Feature Graphic (1024x500) -> 3. Screenshots */}
+              {mediaItems.length > 0 && (
                 <div className="space-y-4">
                   <div className="flex items-center justify-between gap-4">
                     <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-neutral-950">
-                      Screenshots &amp; Preview
+                      Preview &amp; Screenshots
                     </h2>
                     <span className="font-mono text-xs text-neutral-500 tabular-nums">
-                      {screenshots.length} {screenshots.length === 1 ? 'screen' : 'screens'}
+                      {mediaItems.length} {mediaItems.length === 1 ? 'item' : 'items'}
                     </span>
                   </div>
 
-                  <div className="flex items-start gap-4 overflow-x-auto pb-2 snap-x snap-mandatory [scrollbar-width:thin]">
-                    {screenshots.map((src, idx) => (
-                      <button
-                        key={`${src}-${idx}`}
-                        type="button"
-                        onClick={() => setLightboxIdx(idx)}
-                        aria-label={`View screenshot ${idx + 1}`}
-                        className="group relative shrink-0 snap-start rounded-[20px] overflow-hidden border border-neutral-200/90 bg-white hover:border-[#7c3aed]/50 hover:shadow-lg transition-all cursor-zoom-in p-0 leading-none"
-                      >
-                        <ResilientImage
-                          src={src}
-                          alt={`${appTitle} screenshot ${idx + 1}`}
-                          className="h-auto w-auto max-h-72 sm:max-h-80 max-w-[min(85vw,520px)] block group-hover:scale-[1.02] transition-transform duration-300"
-                          fallbackClassName="w-72 h-48"
-                        />
-                      </button>
-                    ))}
+                  <div className="flex items-stretch gap-4 overflow-x-auto pb-2 snap-x snap-mandatory [scrollbar-width:thin]">
+                    {mediaItems.map((item, idx) => {
+                      if (item.kind === 'video') {
+                        return (
+                          <button
+                            key={`video-${idx}`}
+                            type="button"
+                            onClick={() => setLightboxIdx(idx)}
+                            aria-label={`Play ${appTitle} promo video`}
+                            className="group relative shrink-0 snap-start h-56 sm:h-64 aspect-video rounded-[20px] overflow-hidden border border-neutral-200/90 bg-neutral-950 hover:border-[#7c3aed]/60 hover:shadow-lg transition-all cursor-pointer p-0 text-left"
+                          >
+                            {item.poster ? (
+                              <img
+                                src={item.poster}
+                                alt={`${appTitle} video preview`}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover object-center opacity-85 group-hover:scale-[1.03] group-hover:opacity-95 transition-all duration-300"
+                              />
+                            ) : (
+                              <div
+                                className="w-full h-full opacity-90"
+                                style={{
+                                  background: `linear-gradient(135deg, ${app.accentColor} 0%, #171717 100%)`,
+                                }}
+                              />
+                            )}
+                            <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/15 to-transparent flex items-center justify-center">
+                              <span className="w-14 h-14 rounded-full bg-white/95 text-neutral-950 shadow-xl inline-flex items-center justify-center group-hover:scale-105 transition-transform">
+                                <Play className="w-6 h-6 fill-current ml-0.5" />
+                              </span>
+                            </div>
+                            <span className="absolute bottom-3 left-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/70 backdrop-blur-xs text-white text-[11px] font-semibold">
+                              <Play className="w-3 h-3 fill-current" />
+                              <span>Video</span>
+                            </span>
+                          </button>
+                        );
+                      }
+
+                      if (item.kind === 'feature') {
+                        return (
+                          <button
+                            key={`feature-${item.src}`}
+                            type="button"
+                            onClick={() => setLightboxIdx(idx)}
+                            aria-label={`View ${appTitle} feature graphic`}
+                            className="group relative shrink-0 snap-start h-56 sm:h-64 aspect-[1024/500] max-w-[85vw] rounded-[20px] overflow-hidden border border-neutral-200/90 bg-neutral-100 hover:border-[#7c3aed]/60 hover:shadow-lg transition-all cursor-zoom-in p-0 leading-none"
+                          >
+                            <ResilientImage
+                              src={item.src}
+                              alt={`${appTitle} feature graphic`}
+                              className="w-full h-full object-cover object-center group-hover:scale-[1.02] transition-transform duration-300"
+                              fallbackClassName="w-full h-full"
+                            />
+                            <span className="absolute bottom-3 left-3 inline-flex items-center px-2.5 py-1 rounded-lg bg-black/65 backdrop-blur-xs text-white text-[11px] font-semibold opacity-95 group-hover:opacity-100">
+                              Feature
+                            </span>
+                          </button>
+                        );
+                      }
+
+                      return (
+                        <button
+                          key={`${item.src}-${idx}`}
+                          type="button"
+                          onClick={() => setLightboxIdx(idx)}
+                          aria-label={`View screenshot ${item.screenshotNumber}`}
+                          className="group relative shrink-0 snap-start h-56 sm:h-64 rounded-[20px] overflow-hidden border border-neutral-200/90 bg-white hover:border-[#7c3aed]/50 hover:shadow-lg transition-all cursor-zoom-in p-0 leading-none"
+                        >
+                          <ResilientImage
+                            src={item.src}
+                            alt={`${appTitle} screenshot ${item.screenshotNumber}`}
+                            className="h-full w-auto max-w-[min(85vw,520px)] object-contain block group-hover:scale-[1.02] transition-transform duration-300"
+                            fallbackClassName="w-40 h-full"
+                          />
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -379,31 +487,35 @@ export function AppDetailPage() {
                       Support &amp; App Safety
                     </h2>
                     <p className="text-xs text-neutral-600 leading-relaxed">
-                      Official privacy disclosures, account &amp; data deletion instructions, and support links for {appTitle}.
+                      Official support and published policy pages for {appTitle}.
                     </p>
 
                     <div className="space-y-2.5">
-                      <Link
-                        to={`/apps/${app.slug}/privacy`}
-                        className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-neutral-200 bg-white text-xs font-semibold text-neutral-800 hover:border-neutral-300 hover:bg-neutral-50 transition-colors"
-                      >
-                        <span className="inline-flex items-center gap-2">
-                          <ShieldCheck className="w-4 h-4 text-[#7c3aed]" />
-                          <span>Privacy Policy</span>
-                        </span>
-                        <ArrowRight className="w-3.5 h-3.5 text-neutral-400" />
-                      </Link>
+                      {app.privacyEnabled && app.privacyPolicy?.trim() && (
+                        <Link
+                          to={`/apps/${app.slug}/${(app.privacySlug || 'privacy').trim().toLowerCase()}`}
+                          className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-neutral-200 bg-white text-xs font-semibold text-neutral-800 hover:border-neutral-300 hover:bg-neutral-50 transition-colors"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <ShieldCheck className="w-4 h-4 text-[#7c3aed]" />
+                            <span>Privacy Policy</span>
+                          </span>
+                          <ArrowRight className="w-3.5 h-3.5 text-neutral-400" />
+                        </Link>
+                      )}
 
-                      <Link
-                        to={`/apps/${app.slug}/delete-account`}
-                        className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-neutral-200 bg-white text-xs font-semibold text-neutral-800 hover:border-neutral-300 hover:bg-neutral-50 transition-colors"
-                      >
-                        <span className="inline-flex items-center gap-2">
-                          <Trash2 className="w-4 h-4 text-[#f58a4f]" />
-                          <span>Account &amp; Data Deletion</span>
-                        </span>
-                        <ArrowRight className="w-3.5 h-3.5 text-neutral-400" />
-                      </Link>
+                      {app.dataDeletionEnabled && app.dataDeletionInfo?.trim() && (
+                        <Link
+                          to={`/apps/${app.slug}/${(app.dataDeletionSlug || 'delete-account').trim().toLowerCase()}`}
+                          className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-neutral-200 bg-white text-xs font-semibold text-neutral-800 hover:border-neutral-300 hover:bg-neutral-50 transition-colors"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <Trash2 className="w-4 h-4 text-[#f58a4f]" />
+                            <span>Account &amp; Data Deletion</span>
+                          </span>
+                          <ArrowRight className="w-3.5 h-3.5 text-neutral-400" />
+                        </Link>
+                      )}
 
                       {app.supportEmail?.trim() ? (
                         <a
@@ -518,68 +630,100 @@ export function AppDetailPage() {
             </div>
           </section>
 
-          {/* Screenshot Lightbox */}
-          {lightboxIdx !== null && screenshots[lightboxIdx] && (
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label={`${appTitle} screenshot viewer`}
-              onClick={() => setLightboxIdx(null)}
-              className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-4"
-            >
-              <button
-                type="button"
-                onClick={() => setLightboxIdx(null)}
-                aria-label="Close screenshot viewer"
-                className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 text-white hover:bg-white/25 inline-flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-
-              {screenshots.length > 1 && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setLightboxIdx((lightboxIdx - 1 + screenshots.length) % screenshots.length);
-                  }}
-                  aria-label="Previous screenshot"
-                  className="absolute left-3 sm:left-6 w-10 h-10 rounded-full bg-white/15 text-white hover:bg-white/25 inline-flex items-center justify-center cursor-pointer"
-                >
-                  <ChevronLeft className="w-5 h-5" />
-                </button>
-              )}
-
+          {/* Full-Size Play Store Style Media Lightbox */}
+          {lightboxIdx !== null && mediaItems[lightboxIdx] && (() => {
+            const activeItem = mediaItems[lightboxIdx];
+            return (
               <div
-                onClick={(e) => e.stopPropagation()}
-                className="max-w-4xl max-h-[85vh] flex flex-col items-center gap-3"
+                role="dialog"
+                aria-modal="true"
+                aria-label={`${appTitle} ${activeItem.label}`}
+                onClick={() => setLightboxIdx(null)}
+                className="fixed inset-0 z-[80] bg-black/92 backdrop-blur-sm flex items-center justify-center p-2 sm:p-6"
               >
-                <img
-                  src={screenshots[lightboxIdx]}
-                  alt={`${appTitle} screenshot ${lightboxIdx + 1}`}
-                  referrerPolicy="no-referrer"
-                  className="max-h-[78vh] w-auto max-w-full rounded-2xl object-contain shadow-2xl"
-                />
-                <span className="font-mono text-xs text-white/80 tabular-nums">
-                  {lightboxIdx + 1} / {screenshots.length}
-                </span>
-              </div>
-
-              {screenshots.length > 1 && (
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setLightboxIdx((lightboxIdx + 1) % screenshots.length);
-                  }}
-                  aria-label="Next screenshot"
-                  className="absolute right-3 sm:right-6 w-10 h-10 rounded-full bg-white/15 text-white hover:bg-white/25 inline-flex items-center justify-center cursor-pointer"
+                  onClick={() => setLightboxIdx(null)}
+                  aria-label="Close media viewer"
+                  className="absolute top-3 right-3 sm:top-5 sm:right-5 z-20 w-10 h-10 rounded-full bg-white/15 text-white hover:bg-white/25 inline-flex items-center justify-center cursor-pointer transition-colors"
                 >
-                  <ChevronRight className="w-5 h-5" />
+                  <X className="w-5 h-5" />
                 </button>
-              )}
-            </div>
-          )}
+
+                {mediaItems.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setLightboxIdx((lightboxIdx - 1 + mediaItems.length) % mediaItems.length);
+                    }}
+                    aria-label="Previous item"
+                    className="absolute left-2 sm:left-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/15 text-white hover:bg-white/25 inline-flex items-center justify-center cursor-pointer transition-colors"
+                  >
+                    <ChevronLeft className="w-5 h-5" />
+                  </button>
+                )}
+
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="relative flex flex-col items-center justify-center gap-3 w-full max-w-[calc(100vw-4.5rem)] sm:max-w-[calc(100vw-8.5rem)] max-h-[calc(100dvh-2rem)]"
+                >
+                  {activeItem.kind === 'video' ? (
+                    <div className="w-full max-w-5xl aspect-video rounded-2xl overflow-hidden bg-black shadow-2xl ring-1 ring-white/10">
+                      {activeItem.embed.kind === 'direct' ? (
+                        <video
+                          key={activeItem.embed.embedUrl}
+                          src={activeItem.embed.embedUrl}
+                          controls
+                          autoPlay
+                          playsInline
+                          className="w-full h-full object-contain bg-black"
+                        />
+                      ) : (
+                        <iframe
+                          key={activeItem.embed.embedUrl}
+                          src={activeItem.embed.embedUrl}
+                          title={`${appTitle} promo video`}
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                          allowFullScreen
+                          className="w-full h-full border-0"
+                        />
+                      )}
+                    </div>
+                  ) : (
+                    <img
+                      src={activeItem.src}
+                      alt={`${appTitle} ${activeItem.label}`}
+                      referrerPolicy="no-referrer"
+                      className="block max-h-[calc(100dvh-5.5rem)] max-w-full w-auto h-auto rounded-xl sm:rounded-2xl object-contain shadow-2xl select-none"
+                    />
+                  )}
+
+                  <div className="inline-flex items-center gap-2.5 px-3 py-1 rounded-full bg-white/10 text-white/90 text-xs font-medium backdrop-blur-xs">
+                    <span>{activeItem.label}</span>
+                    <span className="text-white/40" aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">
+                      {lightboxIdx + 1} / {mediaItems.length}
+                    </span>
+                  </div>
+                </div>
+
+                {mediaItems.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setLightboxIdx((lightboxIdx + 1) % mediaItems.length);
+                    }}
+                    aria-label="Next item"
+                    className="absolute right-2 sm:right-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/15 text-white hover:bg-white/25 inline-flex items-center justify-center cursor-pointer transition-colors"
+                  >
+                    <ChevronRight className="w-5 h-5" />
+                  </button>
+                )}
+              </div>
+            );
+          })()}
         </>
       )}
     </SiteShell>

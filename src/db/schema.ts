@@ -138,6 +138,7 @@ export const siteSettings = pgTable('site_settings', {
   appAdsTxt: text('app_ads_txt').default('').notNull(),
   adsTxt: text('ads_txt').default('').notNull(),
   robotsTxt: text('robots_txt').default('').notNull(),
+  adminIpsJson: jsonb('admin_ips_json').$type<string[]>().default([]).notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
@@ -185,12 +186,18 @@ export const apps = pgTable('apps', {
   iconUrl: text('icon_url'),
   iconOnly: boolean('icon_only').default(false).notNull(),
   accentColor: text('accent_color').notNull(),
+  videoUrl: text('video_url').default('').notNull(),
+  featureImageUrl: text('feature_image_url').default('').notNull(),
   screenshotsJson: jsonb('screenshots_json').$type<string[]>().notNull(),
   changelogsJson: jsonb('changelogs_json').$type<AppChangelogItem[]>().default([]).notNull(),
   appStoreUrl: text('app_store_url').default('').notNull(),
   playStoreUrl: text('play_store_url').default('').notNull(),
   downloadLinksJson: jsonb('download_links_json').$type<AppDownloadLink[]>().default([]).notNull(),
+  privacyEnabled: boolean('privacy_enabled').default(false).notNull(),
+  privacySlug: text('privacy_slug').default('privacy').notNull(),
   privacyPolicy: text('privacy_policy').default('').notNull(),
+  dataDeletionEnabled: boolean('data_deletion_enabled').default(false).notNull(),
+  dataDeletionSlug: text('data_deletion_slug').default('delete-account').notNull(),
   dataDeletionInfo: text('data_deletion_info').default('').notNull(),
   supportEmail: text('support_email').default('').notNull(),
   linkedPageSlug: text('linked_page_slug').default('').notNull(),
@@ -310,6 +317,7 @@ export const siteVisits = pgTable('site_visits', {
   id: serial('id').primaryKey(),
   path: text('path').notNull(),
   referrer: text('referrer'),
+  ipAddress: text('ip_address'),
   visitedAt: timestamp('visited_at').defaultNow().notNull(),
 });
 

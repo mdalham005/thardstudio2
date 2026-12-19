@@ -5,6 +5,7 @@ import { AppCard } from '../components/AppsShowcaseSection.tsx';
 import { HorizontalScrollStrip } from '../components/HorizontalScrollStrip.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import { UpcomingAppsSection } from '../components/UpcomingAppsSection.tsx';
+import { trackPublicVisit } from '../lib/trackVisit.ts';
 import type {
   AppItem,
   CustomPage,
@@ -46,11 +47,7 @@ export function AppsPage() {
         if (active) setLoading(false);
       });
 
-    fetch('/api/public/visit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: '/apps', referrer: document.referrer || null }),
-    }).catch(() => {});
+    trackPublicVisit('/apps');
 
     return () => {
       active = false;

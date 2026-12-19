@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { trackPublicVisit } from '../lib/trackVisit.ts';
 import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { AppDownloadButtons } from '../components/AppsShowcaseSection.tsx';
 import { BlogPostCard } from '../components/BlogPostCard.tsx';
@@ -96,11 +97,7 @@ export function CustomPageView() {
         if (active) setLoading(false);
       });
 
-    fetch('/api/public/visit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: `/${slug}`, referrer: document.referrer || null }),
-    }).catch(() => {});
+    trackPublicVisit(`/${slug}`);
 
     return () => {
       active = false;

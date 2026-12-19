@@ -32,8 +32,7 @@ export default function App() {
           <Route path="/" element={<HomePage />} />
           <Route path="/apps" element={<AppsPage />} />
           <Route path="/apps/:slug" element={<AppDetailPage />} />
-          <Route path="/apps/:slug/privacy" element={<AppLegalPage mode="privacy" />} />
-          <Route path="/apps/:slug/delete-account" element={<AppLegalPage mode="delete-account" />} />
+          <Route path="/apps/:slug/:legalSlug" element={<AppLegalPage />} />
           <Route path="/changelog" element={<ChangelogPage />} />
           <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
           <Route path="/privacy" element={<Navigate to="/privacy-policy" replace />} />

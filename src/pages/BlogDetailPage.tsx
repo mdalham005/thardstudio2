@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { trackPublicVisit } from '../lib/trackVisit.ts';
 import { ArrowLeft, ArrowRight, Clock, ListOrdered } from 'lucide-react';
 import { AppDownloadButtons, resolveAppDetailHref } from '../components/AppsShowcaseSection.tsx';
 import { DynamicIcon } from '../components/Icons.tsx';
@@ -13,7 +14,7 @@ import {
   extractContentHeadings,
   extractPlainSummary,
   extractPostMeta,
-  getCoverMaxHeightClass,
+  getCoverAspectClass,
   getCoverSizeClass,
   parsePostDocument,
 } from '../lib/postBlocks.ts';
@@ -135,14 +136,7 @@ export function BlogDetailPage() {
         if (active) setLoading(false);
       });
 
-    fetch('/api/public/visit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        path: pageSlug ? `/${pageSlug}/${slug}` : `/blog/${slug}`,
-        referrer: document.referrer || null,
-      }),
-    }).catch(() => {});
+    trackPublicVisit(pageSlug ? `/${pageSlug}/${slug}` : `/blog/${slug}`);
 
     return () => {
       active = false;
@@ -233,7 +227,7 @@ export function BlogDetailPage() {
         : 'bg-white';
 
   const coverSizeClass = getCoverSizeClass(pageStyle.coverSize);
-  const coverMaxHeightClass = getCoverMaxHeightClass(pageStyle.coverSize);
+  const coverAspectClass = getCoverAspectClass(pageStyle.coverAspect);
 
   const coverRoundedClass =
     pageStyle.coverRounded === 'none'
@@ -364,20 +358,25 @@ export function BlogDetailPage() {
                 />
               </div>
             </div>
+          </div>
 
-            {pageStyle.showCover && post.coverImage && (
+          {pageStyle.showCover && post.coverImage && (
+            <div className="max-w-6xl mx-auto">
               <div
-                className={`animate-hero-card relative z-0 w-fit max-w-full ${coverSizeClass} mx-auto ${coverRoundedClass} overflow-hidden border border-neutral-200/80 mb-10 bg-white shadow-sm`}
+                className={`animate-hero-card relative z-0 w-full ${coverSizeClass} mx-auto ${coverRoundedClass} overflow-hidden border border-neutral-200/80 mb-10 bg-neutral-100 shadow-sm`}
                 style={{ animationDelay: '190ms' }}
               >
                 <ResilientImage
                   src={post.coverImage}
                   alt={postMeta?.coverAlt || post.title}
-                  className={`block w-auto max-w-full h-auto ${coverMaxHeightClass}`}
-                  fallbackClassName="w-80 sm:w-[440px] aspect-[16/9]"
+                  className={`block w-full ${coverAspectClass} object-cover object-center`}
+                  fallbackClassName={`w-full ${coverAspectClass}`}
                 />
               </div>
-            )}
+            </div>
+          )}
+
+          <div className={`${containerClass} mx-auto`}>
 
             {tocHeadings.length >= 2 && (
               <nav

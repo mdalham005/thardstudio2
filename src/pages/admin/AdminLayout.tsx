@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  BarChart3,
   CreditCard,
   ExternalLink,
   FileStack,
@@ -38,6 +39,7 @@ import { PagesModule } from './PagesModule.tsx';
 import { PrivacyPolicyModule } from './PrivacyPolicyModule.tsx';
 import { SectionsAndPricingModule } from './SectionsAndPricingModule.tsx';
 import { SiteSettingsModule } from './SiteSettingsModule.tsx';
+import { StatisticsModule } from './StatisticsModule.tsx';
 import { UpcomingAppsModule } from './UpcomingAppsModule.tsx';
 import { UsersModule } from './UsersModule.tsx';
 import { VisibilityModule } from './VisibilityModule.tsx';
@@ -95,6 +97,7 @@ export function AdminLayout() {
 
   const allNavItems = [
     { id: 'overview', label: 'Dashboard', icon: LayoutDashboard, adminOnly: false },
+    { id: 'statistics', label: 'Statistics', icon: BarChart3, adminOnly: true },
     { id: 'visibility', label: 'Feature Toggles', icon: SlidersHorizontal, adminOnly: true },
     { id: 'header-footer', label: 'Header & Footer', icon: PanelTop, adminOnly: true },
     { id: 'privacy', label: 'Privacy Policy', icon: ShieldCheck, adminOnly: true },
@@ -122,6 +125,8 @@ export function AdminLayout() {
     switch (currentItem.id) {
       case 'overview':
         return <AdminOverview onNavigate={setActiveTab} />;
+      case 'statistics':
+        return <StatisticsModule onNavigate={setActiveTab} />;
       case 'visibility':
         return <VisibilityModule />;
       case 'header-footer':

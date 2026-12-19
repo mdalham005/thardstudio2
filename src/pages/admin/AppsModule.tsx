@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, ExternalLink, Eye, EyeOff, ImagePlus, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { DownloadButtonIcon, DynamicIcon } from '../../components/Icons.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
+import { parseVideoEmbed } from '../../lib/videoEmbed.ts';
 import type { AppChangelogItem, AppDownloadLink, AppItem, CustomPage } from '../../types/cms.ts';
 import { MediaPickerModal } from './MediaModule.tsx';
 
@@ -21,12 +22,18 @@ const EMPTY_APP: Omit<AppItem, 'id'> = {
   iconUrl: null,
   iconOnly: false,
   accentColor: '#7c3aed',
+  videoUrl: '',
+  featureImageUrl: '',
   screenshotsJson: [],
   changelogsJson: [],
   appStoreUrl: '',
   playStoreUrl: '',
   downloadLinksJson: DEFAULT_DOWNLOAD_LINKS.map((btn) => ({ ...btn })),
+  privacyEnabled: false,
+  privacySlug: 'privacy',
   privacyPolicy: '',
+  dataDeletionEnabled: false,
+  dataDeletionSlug: 'delete-account',
   dataDeletionInfo: '',
   supportEmail: '',
   linkedPageSlug: '',
@@ -109,7 +116,7 @@ export function AppsModule() {
   const [pages, setPages] = useState<CustomPage[]>([]);
   const [editing, setEditing] = useState<Omit<AppItem, 'id'> & { id?: number }>(EMPTY_APP);
   const [showForm, setShowForm] = useState(false);
-  const [mediaTarget, setMediaTarget] = useState<'icon' | 'screenshot' | null>(null);
+  const [mediaTarget, setMediaTarget] = useState<'icon' | 'featureImage' | 'screenshot' | null>(null);
   const [screenshotUrlInput, setScreenshotUrlInput] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -235,10 +242,22 @@ export function AppsModule() {
           ...editing,
           heroTitle: editing.heroTitle?.trim() || '',
           fullDescription: editing.fullDescription || '',
+          privacyEnabled: Boolean(editing.privacyEnabled),
+          privacySlug: (editing.privacySlug || 'privacy')
+            .toLowerCase()
+            .replace(/[^a-z0-9-]+/g, '-')
+            .replace(/^-+|-+$/g, '') || 'privacy',
           privacyPolicy: editing.privacyPolicy || '',
+          dataDeletionEnabled: Boolean(editing.dataDeletionEnabled),
+          dataDeletionSlug: (editing.dataDeletionSlug || 'delete-account')
+            .toLowerCase()
+            .replace(/[^a-z0-9-]+/g, '-')
+            .replace(/^-+|-+$/g, '') || 'delete-account',
           dataDeletionInfo: editing.dataDeletionInfo || '',
           supportEmail: editing.supportEmail?.trim() || '',
           linkedPageSlug: editing.linkedPageSlug?.trim() || '',
+          videoUrl: editing.videoUrl?.trim() || '',
+          featureImageUrl: editing.featureImageUrl?.trim() || '',
           screenshotsJson: (editing.screenshotsJson || []).map((s) => s.trim()).filter(Boolean),
           changelogsJson: (editing.changelogsJson || []).filter(
             (c) => c.version.trim() && c.notes.trim(),
@@ -662,24 +681,28 @@ export function AppsModule() {
                     <span>/apps/{editing.slug}</span>
                     <ExternalLink className="w-3 h-3" />
                   </a>
-                  <a
-                    href={`/apps/${editing.slug}/privacy`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-neutral-600 hover:underline"
-                  >
-                    <span>Privacy URL</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                  <a
-                    href={`/apps/${editing.slug}/delete-account`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-neutral-600 hover:underline"
-                  >
-                    <span>Data Deletion URL</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
+                  {editing.privacyEnabled && editing.privacyPolicy?.trim() && (
+                    <a
+                      href={`/apps/${editing.slug}/${(editing.privacySlug || 'privacy').trim().toLowerCase()}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-neutral-600 hover:underline"
+                    >
+                      <span>Privacy URL</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                  {editing.dataDeletionEnabled && editing.dataDeletionInfo?.trim() && (
+                    <a
+                      href={`/apps/${editing.slug}/${(editing.dataDeletionSlug || 'delete-account').trim().toLowerCase()}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-neutral-600 hover:underline"
+                    >
+                      <span>Data Deletion URL</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
                 </div>
               )}
             </div>
@@ -729,11 +752,92 @@ export function AppsModule() {
               />
             </div>
 
+            {/* Optional Promo Video & 1024x500 Feature Graphic */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-neutral-200/70">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold text-neutral-800">
+                    1. Promo Video Link (optional)
+                  </label>
+                  {editing.videoUrl?.trim() && (() => {
+                    const parsedVid = parseVideoEmbed(editing.videoUrl);
+                    return parsedVid ? (
+                      <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
+                        {parsedVid.label} ready
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-medium text-amber-700 bg-amber-50 px-2 py-0.5 rounded">
+                        Use YouTube, Vimeo, or MP4 URL
+                      </span>
+                    );
+                  })()}
+                </div>
+                <input
+                  type="text"
+                  value={editing.videoUrl || ''}
+                  onChange={(e) => setEditing({ ...editing, videoUrl: e.target.value })}
+                  placeholder="https://youtube.com/watch?v=... or .mp4"
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-mono"
+                />
+                <p className="text-[11px] text-neutral-500">
+                  Shown first in the Play Store-style preview strip. Supports YouTube, Vimeo, or direct MP4/WebM links.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold text-neutral-800">
+                    2. Feature Graphic — 1024 × 500 px (optional)
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setMediaTarget('featureImage')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-neutral-200 bg-white text-[11px] font-semibold hover:bg-neutral-50 cursor-pointer"
+                    >
+                      <ImagePlus className="w-3 h-3" />
+                      <span>Library</span>
+                    </button>
+                    {editing.featureImageUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setEditing({ ...editing, featureImageUrl: '' })}
+                        className="px-2 py-1 rounded-lg border border-neutral-200 bg-white text-[11px] text-neutral-500 hover:text-red-600 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  value={editing.featureImageUrl || ''}
+                  onChange={(e) => setEditing({ ...editing, featureImageUrl: e.target.value })}
+                  placeholder="Paste 1024×500 feature graphic URL"
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-mono"
+                />
+                {editing.featureImageUrl?.trim() ? (
+                  <div className="w-full max-w-[260px] aspect-[1024/500] rounded-lg overflow-hidden border border-neutral-200 bg-neutral-100">
+                    <img
+                      src={editing.featureImageUrl}
+                      alt="Feature graphic preview"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover object-center"
+                    />
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-neutral-500">
+                    Displayed as a compact 1024×500 card beside the video &amp; screenshots, and used for link share previews.
+                  </p>
+                )}
+              </div>
+            </div>
+
             {/* Screenshots Gallery */}
             <div className="space-y-2.5 pt-2 border-t border-neutral-200/70">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-neutral-800">
-                  Screenshots Gallery ({screenshots.length})
+                  3. Screenshots Gallery ({screenshots.length})
                 </label>
                 <button
                   type="button"
@@ -853,31 +957,132 @@ export function AppsModule() {
               ))}
             </div>
 
-            {/* Per-app Privacy Policy & Data Deletion Overrides */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-neutral-200/70">
-              <div>
-                <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                  Per-App Privacy Policy Override (optional Markdown)
-                </label>
-                <textarea
-                  rows={3}
-                  placeholder="Leave blank to use automatic app-specific studio template"
-                  value={editing.privacyPolicy || ''}
-                  onChange={(e) => setEditing({ ...editing, privacyPolicy: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-mono"
-                />
+            {/* Per-App Custom Privacy Policy & Account Deletion Pages (No Templates) */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-3 border-t border-neutral-200/70">
+              {/* Privacy Policy */}
+              <div className="rounded-xl border border-neutral-200 bg-white p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 text-xs font-bold text-neutral-900 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(editing.privacyEnabled)}
+                      onChange={(e) => setEditing({ ...editing, privacyEnabled: e.target.checked })}
+                      className="w-4 h-4 accent-[#7c3aed]"
+                    />
+                    <span>Publish Privacy Policy Page</span>
+                  </label>
+                  {editing.slug && editing.privacyEnabled && editing.privacyPolicy?.trim() && (
+                    <a
+                      href={`/apps/${editing.slug}/${(editing.privacySlug || 'privacy').trim().toLowerCase()}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7c3aed] hover:underline"
+                    >
+                      <span>View live</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                    Page Slug (URL: /apps/{editing.slug || 'app-slug'}/{(editing.privacySlug || 'privacy').toLowerCase()})
+                  </label>
+                  <input
+                    type="text"
+                    value={editing.privacySlug ?? 'privacy'}
+                    onChange={(e) =>
+                      setEditing({
+                        ...editing,
+                        privacySlug: e.target.value
+                          .toLowerCase()
+                          .replace(/[^a-z0-9-]+/g, '-'),
+                      })
+                    }
+                    placeholder="privacy"
+                    className="w-full px-3 py-1.5 rounded-lg border border-neutral-200 text-xs font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                    Privacy Policy Content (Markdown — shown exactly as written)
+                  </label>
+                  <textarea
+                    rows={5}
+                    placeholder="Write your full app privacy policy here..."
+                    value={editing.privacyPolicy || ''}
+                    onChange={(e) => setEditing({ ...editing, privacyPolicy: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-neutral-200 text-xs font-mono"
+                  />
+                </div>
+                <p className="text-[11px] text-neutral-500">
+                  Leave unpublished to hide it from the app page and return 404 on the link.
+                </p>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                  Account &amp; Data Deletion Instructions (optional Markdown)
-                </label>
-                <textarea
-                  rows={3}
-                  placeholder="Leave blank to use automatic Play Store Data Safety deletion instructions"
-                  value={editing.dataDeletionInfo || ''}
-                  onChange={(e) => setEditing({ ...editing, dataDeletionInfo: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-mono"
-                />
+
+              {/* Account & Data Deletion */}
+              <div className="rounded-xl border border-neutral-200 bg-white p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 text-xs font-bold text-neutral-900 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(editing.dataDeletionEnabled)}
+                      onChange={(e) =>
+                        setEditing({ ...editing, dataDeletionEnabled: e.target.checked })
+                      }
+                      className="w-4 h-4 accent-[#7c3aed]"
+                    />
+                    <span>Publish Account &amp; Data Deletion Page</span>
+                  </label>
+                  {editing.slug && editing.dataDeletionEnabled && editing.dataDeletionInfo?.trim() && (
+                    <a
+                      href={`/apps/${editing.slug}/${(editing.dataDeletionSlug || 'delete-account').trim().toLowerCase()}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7c3aed] hover:underline"
+                    >
+                      <span>View live</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                    Page Slug (URL: /apps/{editing.slug || 'app-slug'}/{(editing.dataDeletionSlug || 'delete-account').toLowerCase()})
+                  </label>
+                  <input
+                    type="text"
+                    value={editing.dataDeletionSlug ?? 'delete-account'}
+                    onChange={(e) =>
+                      setEditing({
+                        ...editing,
+                        dataDeletionSlug: e.target.value
+                          .toLowerCase()
+                          .replace(/[^a-z0-9-]+/g, '-'),
+                      })
+                    }
+                    placeholder="delete-account"
+                    className="w-full px-3 py-1.5 rounded-lg border border-neutral-200 text-xs font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                    Deletion Instructions Content (Markdown — shown exactly as written)
+                  </label>
+                  <textarea
+                    rows={5}
+                    placeholder="Write your account/data deletion steps here..."
+                    value={editing.dataDeletionInfo || ''}
+                    onChange={(e) => setEditing({ ...editing, dataDeletionInfo: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-neutral-200 text-xs font-mono"
+                  />
+                </div>
+                <p className="text-[11px] text-neutral-500">
+                  Leave unchecked if your app does not require accounts — it won&apos;t show on the app page.
+                </p>
               </div>
             </div>
           </div>
@@ -1034,9 +1239,15 @@ export function AppsModule() {
                         ...app,
                         heroTitle: app.heroTitle || '',
                         fullDescription: app.fullDescription || '',
+                        videoUrl: app.videoUrl || '',
+                        featureImageUrl: app.featureImageUrl || '',
                         screenshotsJson: Array.isArray(app.screenshotsJson) ? app.screenshotsJson : [],
                         changelogsJson: Array.isArray(app.changelogsJson) ? app.changelogsJson : [],
+                        privacyEnabled: Boolean(app.privacyEnabled),
+                        privacySlug: app.privacySlug || 'privacy',
                         privacyPolicy: app.privacyPolicy || '',
+                        dataDeletionEnabled: Boolean(app.dataDeletionEnabled),
+                        dataDeletionSlug: app.dataDeletionSlug || 'delete-account',
                         dataDeletionInfo: app.dataDeletionInfo || '',
                         supportEmail: app.supportEmail || '',
                         linkedPageSlug: app.linkedPageSlug || '',
@@ -1071,6 +1282,8 @@ export function AppsModule() {
         onSelect={(url) => {
           if (mediaTarget === 'screenshot') {
             addScreenshotUrl(url);
+          } else if (mediaTarget === 'featureImage') {
+            setEditing((prev) => ({ ...prev, featureImageUrl: url }));
           } else {
             setEditing((prev) => ({ ...prev, iconUrl: url }));
           }

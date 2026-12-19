@@ -362,28 +362,46 @@ function normalizeStyle(raw: Partial<BlockSpacingStyle> | undefined): BlockSpaci
 export function getCoverSizeClass(size?: 'sm' | 'md' | 'lg' | 'full'): string {
   switch (size) {
     case 'sm':
-      return 'max-w-sm';
+      return 'max-w-xl';
     case 'lg':
-      return 'max-w-2xl';
+      return 'max-w-[1024px]';
     case 'full':
       return 'max-w-full';
     case 'md':
     default:
-      return 'max-w-lg';
+      return 'max-w-3xl';
   }
 }
 
 export function getCoverMaxHeightClass(size?: 'sm' | 'md' | 'lg' | 'full'): string {
   switch (size) {
     case 'sm':
-      return 'max-h-[320px]';
+      return 'max-h-[420px]';
     case 'lg':
-      return 'max-h-[580px]';
+      return 'max-h-[680px]';
     case 'full':
-      return 'max-h-[760px]';
+      return 'max-h-[820px]';
     case 'md':
     default:
-      return 'max-h-[440px]';
+      return 'max-h-[540px]';
+  }
+}
+
+export function getCoverAspectClass(
+  aspect?: '16/9' | '16/10' | '21/9' | '4/3' | 'auto',
+): string {
+  switch (aspect) {
+    case '16/9':
+      return 'aspect-[16/9]';
+    case '16/10':
+      return 'aspect-[16/10]';
+    case '21/9':
+      return 'aspect-[21/9]';
+    case '4/3':
+      return 'aspect-[4/3]';
+    case 'auto':
+    default:
+      return 'aspect-[1024/500]';
   }
 }
 

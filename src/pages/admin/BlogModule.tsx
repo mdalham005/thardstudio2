@@ -52,7 +52,7 @@ import {
   DEFAULT_PAGE_STYLE,
   DEFAULT_POST_META,
   extractPostMeta,
-  getCoverMaxHeightClass,
+  getCoverAspectClass,
   getCoverSizeClass,
   type GridColumnItem,
   makeDefaultBlock,
@@ -574,7 +574,7 @@ export function BlogModule({
           ? 'bg-neutral-50'
           : 'bg-white';
     const previewCoverSize = getCoverSizeClass(ps.coverSize);
-    const previewCoverMaxHeight = getCoverMaxHeightClass(ps.coverSize);
+    const previewCoverAspect = getCoverAspectClass(ps.coverAspect);
     const previewCoverRounded =
       ps.coverRounded === 'none'
         ? 'rounded-none'
@@ -867,9 +867,9 @@ export function BlogModule({
                     }
                     className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
                   >
-                    <option value="sm">Small (384px)</option>
-                    <option value="md">Medium (512px)</option>
-                    <option value="lg">Large (672px)</option>
+                    <option value="sm">Small (576 × 281 px)</option>
+                    <option value="md">Medium (768 × 375 px)</option>
+                    <option value="lg">Large (1024 × 500 px)</option>
                     <option value="full">Full Container</option>
                   </select>
                 </div>
@@ -3896,9 +3896,9 @@ export function BlogModule({
                   }
                   className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-sm disabled:opacity-45"
                 >
-                  <option value="sm">Small (384px)</option>
-                  <option value="md">Medium (512px)</option>
-                  <option value="lg">Large (672px)</option>
+                  <option value="sm">Small (576 × 281 px)</option>
+                  <option value="md">Medium (768 × 375 px)</option>
+                  <option value="lg">Large (1024 × 500 px)</option>
                   <option value="full">Full Container</option>
                 </select>
               </div>
@@ -3917,7 +3917,7 @@ export function BlogModule({
                   }
                   className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-sm disabled:opacity-45"
                 >
-                  <option value="auto">Natural Original Size (No Crop)</option>
+                  <option value="auto">1024×500 Feature Banner (Default)</option>
                   <option value="16/10">16:10 Editorial</option>
                   <option value="16/9">16:9 Widescreen</option>
                   <option value="21/9">21:9 Cinema Banner</option>
@@ -3986,13 +3986,13 @@ export function BlogModule({
 
                 {ps.showCover && editing.coverImage && (
                   <div
-                    className={`w-fit max-w-full ${previewCoverSize} mx-auto ${previewCoverRounded} overflow-hidden border border-neutral-200/80 mb-8 bg-white shadow-sm`}
+                    className={`w-full ${previewCoverSize} mx-auto ${previewCoverRounded} overflow-hidden border border-neutral-200/80 mb-8 bg-neutral-100 shadow-sm`}
                   >
                     <ResilientImage
                       src={editing.coverImage}
                       alt={normalizePostMeta(doc.meta).coverAlt || editing.title || 'Post cover'}
-                      className={`block w-auto max-w-full h-auto ${previewCoverMaxHeight}`}
-                      fallbackClassName="w-80 sm:w-[440px] aspect-[16/9]"
+                      className={`block w-full ${previewCoverAspect} object-cover object-center`}
+                      fallbackClassName={`w-full ${previewCoverAspect}`}
                     />
                   </div>
                 )}
