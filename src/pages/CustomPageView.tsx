@@ -5,7 +5,9 @@ import { BlogPostCard } from '../components/BlogPostCard.tsx';
 import { HorizontalScrollStrip } from '../components/HorizontalScrollStrip.tsx';
 import { ResilientImage } from '../components/ResilientImage.tsx';
 import { RichContent } from '../components/RichContent.tsx';
+import { ShareControl } from '../components/ShareControl.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
+import { getCoverMaxHeightClass, getCoverSizeClass } from '../lib/postBlocks.ts';
 import { applySeoHead } from '../lib/seoHead.ts';
 import { NotFoundContent } from './NotFoundPage.tsx';
 import type { AppItem, BlogPost, CustomPage, PublicSiteData, SiteSettings } from '../types/cms.ts';
@@ -150,77 +152,83 @@ export function CustomPageView() {
         />
       ) : (
         <>
-          <section className="w-full py-8 sm:py-10 bg-[#fff0ea]/70 border-b border-neutral-100">
-            <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
-            <Link
-              to="/"
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-600 hover:text-neutral-950 mb-4"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back to home</span>
-            </Link>
+          <section className="relative z-30 w-full py-8 sm:py-10 bg-[#fff0ea]/70 border-b border-neutral-100">
+            <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8">
+              <div className="flex items-center justify-between gap-4 mb-5">
+                <Link
+                  to="/"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-600 hover:text-neutral-950"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back to home</span>
+                </Link>
 
-            <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-neutral-950 text-balance">
-              {pageData.title}
-            </h1>
-            <p className="mt-3 text-base text-neutral-600 max-w-2xl leading-relaxed">
-              {pageData.subtitle}
-            </p>
+                <ShareControl
+                  title={pageData.title}
+                  text={pageData.seoDescription || pageData.subtitle}
+                  align="right"
+                />
+              </div>
 
-            {categories.length > 0 && (
-              <HorizontalScrollStrip
-                pill
-                fadeColor="#ffffff"
-                className="mt-8"
-                innerClassName="gap-1.5"
-                ariaLabel="Page categories"
-              >
-                {['All', ...categories].map((cat) => {
-                  const active = activeCategory === cat;
-                  return (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => {
-                        setActiveCategory(cat);
-                        setPageNum(1);
-                      }}
-                      className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        active
-                          ? 'bg-neutral-950 text-white shadow-xs'
-                          : 'text-neutral-600 hover:text-neutral-950'
-                      }`}
-                    >
-                      {cat}
-                    </button>
-                  );
-                })}
-              </HorizontalScrollStrip>
-            )}
+              <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-neutral-950 text-left leading-[1.1]">
+                {pageData.title}
+              </h1>
+
+              {categories.length > 0 && (
+                <div className="mt-8 flex justify-start">
+                  <HorizontalScrollStrip
+                    pill
+                    fadeColor="#ffffff"
+                    innerClassName="gap-1.5"
+                    ariaLabel="Page categories"
+                  >
+                    {['All', ...categories].map((cat) => {
+                      const active = activeCategory === cat;
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => {
+                            setActiveCategory(cat);
+                            setPageNum(1);
+                          }}
+                          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            active
+                              ? 'bg-neutral-950 text-white shadow-xs'
+                              : 'text-neutral-600 hover:text-neutral-950'
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      );
+                    })}
+                  </HorizontalScrollStrip>
+                </div>
+              )}
             </div>
           </section>
 
           {(pageData.coverImage || pageData.body?.trim()) && (
-            <section className="w-full pt-8 pb-2 bg-white">
-              <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
-              <div className="max-w-3xl space-y-8">
+            <section className="relative z-0 w-full pt-8 pb-2 bg-white">
+              <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
                 {pageData.coverImage && (
-                  <div className="aspect-[16/9] w-full rounded-[22px] overflow-hidden border border-neutral-200/80 bg-neutral-100">
+                  <div
+                    className={`w-fit max-w-full ${getCoverSizeClass(pageData.coverSize)} mx-auto rounded-[22px] overflow-hidden border border-neutral-200/80 bg-white shadow-sm`}
+                  >
                     <ResilientImage
                       src={pageData.coverImage}
                       alt={pageData.title}
-                      className="w-full h-full object-cover"
-                      fallbackClassName="w-full h-full"
+                      className={`block w-auto max-w-full h-auto ${getCoverMaxHeightClass(pageData.coverSize)}`}
+                      fallbackClassName="w-80 sm:w-[440px] aspect-[16/9]"
                     />
                   </div>
                 )}
                 {pageData.body?.trim() && <RichContent content={pageData.body} />}
               </div>
-              </div>
             </section>
           )}
 
-          <section className="w-full py-8 sm:py-10 bg-white">
+          <section className="relative z-0 w-full py-8 sm:py-10 bg-white">
             <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
             {loading ? (
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">

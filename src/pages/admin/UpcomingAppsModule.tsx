@@ -330,11 +330,11 @@ export function UpcomingAppsModule() {
                     src={editing.iconUrl}
                     alt="Upcoming app icon"
                     referrerPolicy="no-referrer"
-                    className="w-11 h-11 rounded-xl object-cover border border-neutral-200 shrink-0"
+                    className="w-11 h-11 rounded-xl object-cover ring-1 ring-black/[0.06] shadow-[0_6px_14px_-3px_rgba(17,24,39,0.2)] shrink-0"
                   />
                 ) : (
                   <span
-                    className="w-11 h-11 rounded-xl text-white inline-flex items-center justify-center shrink-0"
+                    className="w-11 h-11 rounded-xl text-white inline-flex items-center justify-center ring-1 ring-black/[0.06] shadow-[0_6px_14px_-3px_rgba(17,24,39,0.2)] shrink-0"
                     style={{ backgroundColor: editing.accentColor }}
                   >
                     <DynamicIcon name={editing.iconKey} className="w-5 h-5" />
@@ -559,13 +559,13 @@ export function UpcomingAppsModule() {
                       src={item.iconUrl}
                       alt={item.name}
                       referrerPolicy="no-referrer"
-                      className={`w-10 h-10 rounded-xl object-cover shrink-0 ${
+                      className={`w-10 h-10 rounded-xl object-cover ring-1 ring-black/[0.06] shadow-[0_6px_14px_-3px_rgba(17,24,39,0.2)] shrink-0 ${
                         !item.visible ? 'opacity-45 grayscale' : ''
                       }`}
                     />
                   ) : (
                     <span
-                      className={`w-10 h-10 rounded-xl text-white inline-flex items-center justify-center shrink-0 ${
+                      className={`w-10 h-10 rounded-xl text-white inline-flex items-center justify-center ring-1 ring-black/[0.06] shadow-[0_6px_14px_-3px_rgba(17,24,39,0.2)] shrink-0 ${
                         !item.visible ? 'opacity-45 grayscale' : ''
                       }`}
                       style={{ backgroundColor: item.accentColor }}

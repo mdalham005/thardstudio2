@@ -145,6 +145,7 @@ export interface PostPageStyle {
   blockGap: number;
   showCover: boolean;
   coverAspect: '16/9' | '16/10' | '21/9' | '4/3' | 'auto';
+  coverSize?: 'sm' | 'md' | 'lg' | 'full';
   coverRounded: 'none' | 'md' | 'xl' | '2xl';
 }
 
@@ -179,13 +180,14 @@ export const DEFAULT_BLOCK_STYLE: BlockSpacingStyle = {
 
 export const DEFAULT_PAGE_STYLE: PostPageStyle = {
   containerWidth: 'medium',
-  headerAlign: 'left',
+  headerAlign: 'center',
   pageBg: 'white',
   topPadding: 36,
   bottomPadding: 56,
   blockGap: 20,
   showCover: true,
-  coverAspect: '16/10',
+  coverAspect: 'auto',
+  coverSize: 'md',
   coverRounded: 'xl',
 };
 
@@ -357,6 +359,34 @@ function normalizeStyle(raw: Partial<BlockSpacingStyle> | undefined): BlockSpaci
   };
 }
 
+export function getCoverSizeClass(size?: 'sm' | 'md' | 'lg' | 'full'): string {
+  switch (size) {
+    case 'sm':
+      return 'max-w-sm';
+    case 'lg':
+      return 'max-w-2xl';
+    case 'full':
+      return 'max-w-full';
+    case 'md':
+    default:
+      return 'max-w-lg';
+  }
+}
+
+export function getCoverMaxHeightClass(size?: 'sm' | 'md' | 'lg' | 'full'): string {
+  switch (size) {
+    case 'sm':
+      return 'max-h-[320px]';
+    case 'lg':
+      return 'max-h-[580px]';
+    case 'full':
+      return 'max-h-[760px]';
+    case 'md':
+    default:
+      return 'max-h-[440px]';
+  }
+}
+
 export function normalizePageStyle(raw: Partial<PostPageStyle> | undefined): PostPageStyle {
   return {
     containerWidth:
@@ -366,7 +396,7 @@ export function normalizePageStyle(raw: Partial<PostPageStyle> | undefined): Pos
         ? raw.containerWidth
         : 'medium',
     headerAlign:
-      raw?.headerAlign === 'center' || raw?.headerAlign === 'right' ? raw.headerAlign : 'left',
+      raw?.headerAlign === 'left' || raw?.headerAlign === 'right' ? raw.headerAlign : 'center',
     pageBg: raw?.pageBg === 'warm' || raw?.pageBg === 'soft' ? raw.pageBg : 'white',
     topPadding: clampNum(raw?.topPadding, 0, 120, 36),
     bottomPadding: clampNum(raw?.bottomPadding, 0, 120, 56),
@@ -374,11 +404,19 @@ export function normalizePageStyle(raw: Partial<PostPageStyle> | undefined): Pos
     showCover: raw?.showCover !== false,
     coverAspect:
       raw?.coverAspect === '16/9' ||
+      raw?.coverAspect === '16/10' ||
       raw?.coverAspect === '21/9' ||
       raw?.coverAspect === '4/3' ||
       raw?.coverAspect === 'auto'
         ? raw.coverAspect
-        : '16/10',
+        : 'auto',
+    coverSize:
+      raw?.coverSize === 'sm' ||
+      raw?.coverSize === 'md' ||
+      raw?.coverSize === 'lg' ||
+      raw?.coverSize === 'full'
+        ? raw.coverSize
+        : 'md',
     coverRounded:
       raw?.coverRounded === 'none' || raw?.coverRounded === 'md' || raw?.coverRounded === '2xl'
         ? raw.coverRounded

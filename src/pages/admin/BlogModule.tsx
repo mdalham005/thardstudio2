@@ -52,6 +52,8 @@ import {
   DEFAULT_PAGE_STYLE,
   DEFAULT_POST_META,
   extractPostMeta,
+  getCoverMaxHeightClass,
+  getCoverSizeClass,
   type GridColumnItem,
   makeDefaultBlock,
   makeDefaultGridCell,
@@ -560,22 +562,8 @@ export function BlogModule({
         : ps.pageBg === 'soft'
           ? 'bg-neutral-50'
           : 'bg-white';
-    const previewHeaderAlign =
-      ps.headerAlign === 'center'
-        ? 'text-center items-center'
-        : ps.headerAlign === 'right'
-          ? 'text-right items-end'
-          : 'text-left items-start';
-    const previewCoverAspect =
-      ps.coverAspect === '16/9'
-        ? 'aspect-[16/9]'
-        : ps.coverAspect === '21/9'
-          ? 'aspect-[21/9]'
-          : ps.coverAspect === '4/3'
-            ? 'aspect-[4/3]'
-            : ps.coverAspect === 'auto'
-              ? ''
-              : 'aspect-[16/10]';
+    const previewCoverSize = getCoverSizeClass(ps.coverSize);
+    const previewCoverMaxHeight = getCoverMaxHeightClass(ps.coverSize);
     const previewCoverRounded =
       ps.coverRounded === 'none'
         ? 'rounded-none'
@@ -810,10 +798,10 @@ export function BlogModule({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                    Cover Image URL
+                    Cover / Feature Image URL
                   </label>
                   <div className="flex gap-2">
                     <input
@@ -832,6 +820,25 @@ export function BlogModule({
                       <span>Library</span>
                     </button>
                   </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                    Feature Image Size
+                  </label>
+                  <select
+                    value={ps.coverSize || 'md'}
+                    onChange={(e) =>
+                      updatePageStyle({
+                        coverSize: e.target.value as PostPageStyle['coverSize'],
+                      })
+                    }
+                    className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                  >
+                    <option value="sm">Small (384px)</option>
+                    <option value="md">Medium (512px)</option>
+                    <option value="lg">Large (672px)</option>
+                    <option value="full">Full Container</option>
+                  </select>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-neutral-700 mb-1">
@@ -875,17 +882,17 @@ export function BlogModule({
                         ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
                         : 'bg-neutral-100 border-neutral-200 text-neutral-600 hover:bg-neutral-200'
                     }`}
-                    title="Toggle whether the excerpt shows publicly on blog cards and posts"
+                    title="Toggle whether the excerpt shows on blog grid cards (always preserved for SEO)"
                   >
                     {normalizePostMeta(doc.meta).showExcerptPublic !== false ? (
                       <>
                         <Eye className="w-3.5 h-3.5" />
-                        <span>Shown publicly</span>
+                        <span>Shown on cards</span>
                       </>
                     ) : (
                       <>
                         <EyeOff className="w-3.5 h-3.5" />
-                        <span>Hidden publicly</span>
+                        <span>SEO only</span>
                       </>
                     )}
                   </button>
@@ -896,7 +903,7 @@ export function BlogModule({
                   minLength={10}
                   value={editing.excerpt || ''}
                   onChange={(e) => setEditing({ ...editing, excerpt: e.target.value })}
-                  placeholder="Write a 1–2 sentence summary (used for SEO & optional card preview)..."
+                  placeholder="Write a 1–2 sentence summary (hidden under post title, used for SEO & grid cards)..."
                   className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
                 />
               </div>
@@ -3831,7 +3838,7 @@ export function BlogModule({
               </div>
             </div>
 
-            <div className="pt-4 border-t border-neutral-100 grid grid-cols-1 sm:grid-cols-3 gap-4 items-center">
+            <div className="pt-4 border-t border-neutral-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-center">
               <label className="inline-flex items-center gap-2.5 text-sm font-semibold text-neutral-800 cursor-pointer">
                 <input
                   type="checkbox"
@@ -3841,6 +3848,27 @@ export function BlogModule({
                 />
                 <span>Show Cover Image on Post Page</span>
               </label>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Feature Image Size
+                </label>
+                <select
+                  value={ps.coverSize || 'md'}
+                  disabled={!ps.showCover}
+                  onChange={(e) =>
+                    updatePageStyle({
+                      coverSize: e.target.value as PostPageStyle['coverSize'],
+                    })
+                  }
+                  className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-sm disabled:opacity-45"
+                >
+                  <option value="sm">Small (384px)</option>
+                  <option value="md">Medium (512px)</option>
+                  <option value="lg">Large (672px)</option>
+                  <option value="full">Full Container</option>
+                </select>
+              </div>
 
               <div>
                 <label className="block text-xs font-semibold text-neutral-700 mb-1">
@@ -3856,11 +3884,11 @@ export function BlogModule({
                   }
                   className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-sm disabled:opacity-45"
                 >
+                  <option value="auto">Natural Original Size (No Crop)</option>
                   <option value="16/10">16:10 Editorial</option>
                   <option value="16/9">16:9 Widescreen</option>
                   <option value="21/9">21:9 Cinema Banner</option>
                   <option value="4/3">4:3 Classic</option>
-                  <option value="auto">Natural Original Size</option>
                 </select>
               </div>
 
@@ -3892,7 +3920,7 @@ export function BlogModule({
         {editorTab === 'preview' && (
           <div className="rounded-2xl border border-neutral-200 overflow-hidden shadow-xs">
             <div className="bg-neutral-100 border-b border-neutral-200 px-4 py-2.5 flex items-center justify-between text-xs text-neutral-600">
-              <span>Live Post Page Preview · Width: {ps.containerWidth} · Align: {ps.headerAlign}</span>
+              <span>Live Post Page Preview · Width: {ps.containerWidth} · Cover: {ps.coverSize || 'md'}</span>
               <span className="font-mono text-[11px]">{getPublicPostUrl(editing)}</span>
             </div>
             <div
@@ -3903,16 +3931,11 @@ export function BlogModule({
               className={`px-4 sm:px-8 ${previewBgClass}`}
             >
               <div className={`${previewContainerClass} mx-auto`}>
-                <div className={`flex flex-col ${previewHeaderAlign} mb-8`}>
-                  <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950 mb-3 w-full">
+                <div className="flex flex-col text-left items-start mb-8">
+                  <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950 text-left mb-3 w-full">
                     {editing.title || 'Untitled Custom Post'}
                   </h1>
-                  {normalizePostMeta(doc.meta).showExcerptPublic !== false && editing.excerpt?.trim() && (
-                    <p className="text-sm sm:text-base text-neutral-600 leading-relaxed max-w-2xl mb-3">
-                      {editing.excerpt}
-                    </p>
-                  )}
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-500">
+                  <div className="flex flex-wrap items-center justify-start gap-2 text-xs text-neutral-500">
                     <span className="font-semibold text-[#7c3aed]">{editing.category || 'Category'}</span>
                     <span aria-hidden="true">·</span>
                     <span>By {editing.authorName || 'Thard Studio'}</span>
@@ -3930,13 +3953,13 @@ export function BlogModule({
 
                 {ps.showCover && editing.coverImage && (
                   <div
-                    className={`${previewCoverAspect} w-full ${previewCoverRounded} overflow-hidden border border-neutral-200/80 mb-8 bg-neutral-100`}
+                    className={`w-fit max-w-full ${previewCoverSize} mx-auto ${previewCoverRounded} overflow-hidden border border-neutral-200/80 mb-8 bg-white shadow-sm`}
                   >
                     <ResilientImage
                       src={editing.coverImage}
                       alt={normalizePostMeta(doc.meta).coverAlt || editing.title || 'Post cover'}
-                      className={`w-full ${previewCoverAspect ? 'h-full' : 'h-auto'} object-cover`}
-                      fallbackClassName="w-full h-full"
+                      className={`block w-auto max-w-full h-auto ${previewCoverMaxHeight}`}
+                      fallbackClassName="w-80 sm:w-[440px] aspect-[16/9]"
                     />
                   </div>
                 )}

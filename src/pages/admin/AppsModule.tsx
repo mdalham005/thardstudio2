@@ -12,6 +12,7 @@ const DEFAULT_DOWNLOAD_LINKS: AppDownloadLink[] = [
 
 const EMPTY_APP: Omit<AppItem, 'id'> = {
   name: '',
+  heroTitle: '',
   slug: '',
   category: 'Productivity',
   shortDescription: '',
@@ -45,6 +46,10 @@ const ICON_OPTIONS = [
 const BUTTON_ICON_OPTIONS = [
   { value: 'apple', label: 'Apple / App Store' },
   { value: 'playstore', label: 'Google Play' },
+  { value: 'softonic', label: 'Softonic' },
+  { value: 'apkpure', label: 'APKPure' },
+  { value: 'aptoide', label: 'Aptoide' },
+  { value: 'uptodown', label: 'Uptodown' },
   { value: 'download', label: 'Download Arrow' },
   { value: 'globe', label: 'Website / Globe' },
   { value: 'laptop', label: 'Desktop / Laptop' },
@@ -52,6 +57,16 @@ const BUTTON_ICON_OPTIONS = [
   { value: 'github', label: 'GitHub' },
   { value: 'external', label: 'External Link' },
 ];
+
+const DEFAULT_STORE_LABELS: Record<string, string> = {
+  apple: 'App Store',
+  playstore: 'Google Play',
+  softonic: 'Softonic',
+  apkpure: 'APKPure',
+  aptoide: 'Aptoide',
+  uptodown: 'Uptodown',
+  download: 'Download',
+};
 
 function deriveEditableLinks(app: AppItem): AppDownloadLink[] {
   if (Array.isArray(app.downloadLinksJson) && app.downloadLinksJson.length > 0) {
@@ -164,6 +179,7 @@ export function AppsModule() {
         method,
         body: JSON.stringify({
           ...editing,
+          heroTitle: editing.heroTitle?.trim() || '',
           iconUrl: editing.iconUrl?.trim() || null,
           iconOnly: Boolean(editing.iconOnly),
           visible: editing.visible !== false,
@@ -355,11 +371,11 @@ export function AppsModule() {
                     src={editing.iconUrl}
                     alt="App icon preview"
                     referrerPolicy="no-referrer"
-                    className="w-11 h-11 rounded-xl object-cover border border-neutral-200 shrink-0"
+                    className="w-11 h-11 rounded-xl object-cover ring-1 ring-black/[0.06] shadow-[0_6px_14px_-3px_rgba(17,24,39,0.2)] shrink-0"
                   />
                 ) : (
                   <span
-                    className="w-11 h-11 rounded-xl text-white inline-flex items-center justify-center shrink-0"
+                    className="w-11 h-11 rounded-xl text-white inline-flex items-center justify-center ring-1 ring-black/[0.06] shadow-[0_6px_14px_-3px_rgba(17,24,39,0.2)] shrink-0"
                     style={{ backgroundColor: editing.accentColor }}
                   >
                     <DynamicIcon name={editing.iconKey} className="w-5 h-5" />
@@ -473,7 +489,18 @@ export function AppsModule() {
                       </span>
                       <select
                         value={btn.iconKey}
-                        onChange={(e) => updateLink(idx, { iconKey: e.target.value })}
+                        onChange={(e) => {
+                          const nextIcon = e.target.value;
+                          const trimmedLabel = (btn.label || '').trim();
+                          const isAutoReplaceable =
+                            !trimmedLabel || Object.values(DEFAULT_STORE_LABELS).includes(trimmedLabel);
+                          updateLink(idx, {
+                            iconKey: nextIcon,
+                            ...(isAutoReplaceable && DEFAULT_STORE_LABELS[nextIcon]
+                              ? { label: DEFAULT_STORE_LABELS[nextIcon] }
+                              : {}),
+                          });
+                        }}
                         aria-label="Button icon"
                         className="w-full px-2.5 py-2 rounded-lg border border-neutral-200 text-xs bg-white"
                       >
@@ -550,46 +577,67 @@ export function AppsModule() {
             )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
-            <div className="flex flex-wrap items-center gap-5">
-              <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={editing.visible !== false}
-                  onChange={(e) => setEditing({ ...editing, visible: e.target.checked })}
-                  className="w-4 h-4 accent-[#7c3aed]"
-                />
-                <span>Show on public page</span>
-              </label>
+          <div className="space-y-4 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-5">
+                <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editing.visible !== false}
+                    onChange={(e) => setEditing({ ...editing, visible: e.target.checked })}
+                    className="w-4 h-4 accent-[#7c3aed]"
+                  />
+                  <span>Show on public page</span>
+                </label>
 
-              <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={editing.featuredInHero}
-                  onChange={(e) => setEditing({ ...editing, featuredInHero: e.target.checked })}
-                  className="w-4 h-4 accent-[#7c3aed]"
-                />
-                <span>Feature in Hero tiles</span>
-              </label>
+                <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editing.featuredInHero}
+                    onChange={(e) => setEditing({ ...editing, featuredInHero: e.target.checked })}
+                    className="w-4 h-4 accent-[#7c3aed]"
+                  />
+                  <span>Feature in Hero tiles</span>
+                </label>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-neutral-950 text-white text-xs font-semibold cursor-pointer"
+                >
+                  {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{editing.id ? 'Update App' : 'Create App'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowForm(false)}
+                  className="px-4 py-2.5 rounded-xl border border-neutral-200 text-xs font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
             </div>
 
-            <div className="flex items-center gap-3">
-              <button
-                type="submit"
-                disabled={saving}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-neutral-950 text-white text-xs font-semibold cursor-pointer"
-              >
-                {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>{editing.id ? 'Update App' : 'Create App'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowForm(false)}
-                className="px-4 py-2.5 rounded-xl border border-neutral-200 text-xs font-semibold cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
+            {editing.featuredInHero && (
+              <div className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-3.5">
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Hero Tile Title (optional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  placeholder={editing.name || 'Short title for Hero floating tile (uses App Name if blank)'}
+                  value={editing.heroTitle || ''}
+                  onChange={(e) => setEditing({ ...editing, heroTitle: e.target.value })}
+                  className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                />
+                <p className="text-[11px] text-neutral-500 mt-1">
+                  Leave blank to display the full App Name in the Hero floating card, or enter a shorter label.
+                </p>
+              </div>
+            )}
           </div>
         </form>
       )}
@@ -608,11 +656,11 @@ export function AppsModule() {
                       src={app.iconUrl}
                       alt={app.name || app.slug}
                       referrerPolicy="no-referrer"
-                      className="w-10 h-10 rounded-xl object-cover shrink-0"
+                      className="w-10 h-10 rounded-xl object-cover ring-1 ring-black/[0.06] shadow-[0_6px_14px_-3px_rgba(17,24,39,0.2)] shrink-0"
                     />
                   ) : (
                     <span
-                      className="w-10 h-10 rounded-xl text-white inline-flex items-center justify-center shrink-0"
+                      className="w-10 h-10 rounded-xl text-white inline-flex items-center justify-center ring-1 ring-black/[0.06] shadow-[0_6px_14px_-3px_rgba(17,24,39,0.2)] shrink-0"
                       style={{ backgroundColor: app.accentColor }}
                     >
                       <DynamicIcon name={app.iconKey} className="w-5 h-5" />
@@ -679,6 +727,7 @@ export function AppsModule() {
                     onClick={() => {
                       setEditing({
                         ...app,
+                        heroTitle: app.heroTitle || '',
                         iconOnly: Boolean(app.iconOnly),
                         downloadLinksJson: deriveEditableLinks(app),
                       });

@@ -123,11 +123,11 @@ export function UpcomingAppsSection({
                         src={app.iconUrl}
                         alt={`${app.name} icon`}
                         referrerPolicy="no-referrer"
-                        className="w-12 h-12 rounded-2xl object-cover shrink-0 shadow-sm"
+                        className="w-12 h-12 rounded-2xl object-cover shrink-0 ring-1 ring-black/[0.05] shadow-[0_6px_16px_-4px_rgba(17,24,39,0.22)]"
                       />
                     ) : (
                       <span
-                        className="w-12 h-12 rounded-2xl text-white inline-flex items-center justify-center shrink-0 shadow-sm"
+                        className="w-12 h-12 rounded-2xl text-white inline-flex items-center justify-center shrink-0 ring-1 ring-black/[0.05] shadow-[0_6px_16px_-4px_rgba(17,24,39,0.22)]"
                         style={{ backgroundColor: app.accentColor }}
                       >
                         <DynamicIcon name={app.iconKey} className="w-6 h-6" />
@@ -207,11 +207,11 @@ export function UpcomingAppsSection({
                     src={selectedApp.iconUrl}
                     alt={`${selectedApp.name} icon`}
                     referrerPolicy="no-referrer"
-                    className="w-12 h-12 rounded-2xl object-cover shrink-0 shadow-sm"
+                    className="w-12 h-12 rounded-2xl object-cover shrink-0 ring-1 ring-black/[0.05] shadow-[0_6px_16px_-4px_rgba(17,24,39,0.22)]"
                   />
                 ) : (
                   <span
-                    className="w-12 h-12 rounded-2xl text-white inline-flex items-center justify-center shrink-0 shadow-sm"
+                    className="w-12 h-12 rounded-2xl text-white inline-flex items-center justify-center shrink-0 ring-1 ring-black/[0.05] shadow-[0_6px_16px_-4px_rgba(17,24,39,0.22)]"
                     style={{ backgroundColor: selectedApp.accentColor }}
                   >
                     <DynamicIcon name={selectedApp.iconKey} className="w-6 h-6" />

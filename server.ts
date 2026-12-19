@@ -1296,6 +1296,7 @@ const appDownloadLinkSchema = z.object({
 const appItemSchema = z
   .object({
     name: z.string().trim().max(80).default(''),
+    heroTitle: z.string().trim().max(80).default(''),
     slug: z.string().trim().min(1).max(80),
     category: z.string().trim().max(60).default(''),
     shortDescription: z.string().trim().max(300).default(''),
@@ -1977,6 +1978,7 @@ const customPageSchema = z.object({
   subtitle: z.string().trim().min(2).max(300),
   body: z.string().trim().max(20000).default(''),
   coverImage: safeUrlSchema.nullable().optional(),
+  coverSize: z.enum(['sm', 'md', 'lg', 'full']).default('md'),
   showInNav: z.boolean().default(true),
   status: z.enum(['draft', 'published']).default('published'),
   seoTitle: z.string().trim().min(2).max(120),
@@ -2047,6 +2049,7 @@ app.post('/api/admin/pages', requireAuth, requireAdmin, async (req, res) => {
       res.status(201).json(created);
       return;
     }
+    await ensureSeeded();
     const [created] = await db
       .insert(customPages)
       .values({ ...parsed.data, coverImage: parsed.data.coverImage || null })
@@ -2090,6 +2093,7 @@ app.put('/api/admin/pages/:id', requireAuth, requireAdmin, async (req, res) => {
       res.json(updated);
       return;
     }
+    await ensureSeeded();
     const [updated] = await db
       .update(customPages)
       .set({

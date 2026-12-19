@@ -166,6 +166,7 @@ export const offerSettings = pgTable('offer_settings', {
 export const apps = pgTable('apps', {
   id: serial('id').primaryKey(),
   name: text('name').notNull(),
+  heroTitle: text('hero_title').default('').notNull(),
   slug: text('slug').notNull().unique(),
   category: text('category').notNull(),
   shortDescription: text('short_description').default('').notNull(),
@@ -238,6 +239,7 @@ export const customPages = pgTable('custom_pages', {
   subtitle: text('subtitle').notNull(),
   body: text('body').notNull().default(''),
   coverImage: text('cover_image'),
+  coverSize: text('cover_size').notNull().default('md'),
   showInNav: boolean('show_in_nav').default(true).notNull(),
   status: text('status').notNull().default('published'), // 'draft' | 'published'
   seoTitle: text('seo_title').notNull(),

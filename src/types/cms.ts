@@ -136,6 +136,7 @@ export interface AppDownloadLink {
 export interface AppItem {
   id: number;
   name: string;
+  heroTitle?: string;
   slug: string;
   category: string;
   shortDescription: string;
@@ -206,6 +207,7 @@ export interface CustomPage {
   subtitle: string;
   body: string;
   coverImage: string | null;
+  coverSize?: 'sm' | 'md' | 'lg' | 'full';
   showInNav: boolean;
   status: 'draft' | 'published';
   seoTitle: string;

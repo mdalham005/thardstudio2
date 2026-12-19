@@ -217,10 +217,10 @@ export function HomePage() {
                     alt={app.name || app.slug}
                     referrerPolicy="no-referrer"
                     draggable={false}
-                    className="w-8 h-8 rounded-lg object-cover shrink-0"
+                    className="w-8 h-8 rounded-lg object-cover ring-1 ring-black/[0.05] shadow-[0_4px_12px_-3px_rgba(17,24,39,0.2)] shrink-0"
                   />
                 ) : (
-                  <span className="w-8 h-8 rounded-lg bg-neutral-900 text-white inline-flex items-center justify-center shrink-0">
+                  <span className="w-8 h-8 rounded-lg bg-neutral-900 text-white inline-flex items-center justify-center ring-1 ring-black/[0.05] shadow-[0_4px_12px_-3px_rgba(17,24,39,0.2)] shrink-0">
                     <DynamicIcon name={app.iconKey} className="w-4 h-4" />
                   </span>
                 )}

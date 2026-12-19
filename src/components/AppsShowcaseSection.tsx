@@ -71,11 +71,11 @@ export function AppCard({
               src={app.iconUrl}
               alt={`${accessibleName} icon`}
               referrerPolicy="no-referrer"
-              className="w-20 h-20 rounded-2xl object-cover shadow-sm"
+              className="w-20 h-20 rounded-2xl object-cover ring-1 ring-black/[0.05] shadow-[0_10px_22px_-6px_rgba(17,24,39,0.24)]"
             />
           ) : (
             <span
-              className="w-20 h-20 rounded-2xl text-white inline-flex items-center justify-center shadow-sm"
+              className="w-20 h-20 rounded-2xl text-white inline-flex items-center justify-center ring-1 ring-black/[0.05] shadow-[0_10px_22px_-6px_rgba(17,24,39,0.24)]"
               style={{ backgroundColor: app.accentColor }}
               aria-label={`${accessibleName} icon`}
             >
@@ -91,11 +91,11 @@ export function AppCard({
                 src={app.iconUrl}
                 alt={`${accessibleName} icon`}
                 referrerPolicy="no-referrer"
-                className="w-12 h-12 rounded-2xl object-cover shrink-0 shadow-sm"
+                className="w-12 h-12 rounded-2xl object-cover shrink-0 ring-1 ring-black/[0.05] shadow-[0_6px_16px_-4px_rgba(17,24,39,0.22)]"
               />
             ) : (
               <span
-                className="w-12 h-12 rounded-2xl text-white inline-flex items-center justify-center shrink-0 shadow-sm"
+                className="w-12 h-12 rounded-2xl text-white inline-flex items-center justify-center shrink-0 ring-1 ring-black/[0.05] shadow-[0_6px_16px_-4px_rgba(17,24,39,0.22)]"
                 style={{ backgroundColor: app.accentColor }}
               >
                 <DynamicIcon name={app.iconKey} className="w-6 h-6" />

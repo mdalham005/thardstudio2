@@ -28,7 +28,7 @@ export function BlogPostCard({
       to={to}
       className="group w-full h-full rounded-[18px] bg-[#f7f5fc] border border-[#e7e2f4] p-2.5 sm:p-3 overflow-hidden hover:-translate-y-1 hover:bg-[#f2eefb] hover:border-[#d3c9ef] hover:shadow-[0_14px_32px_-16px_rgba(124,58,237,0.24)] transition-all duration-200 flex flex-col"
     >
-      <div className="aspect-[4/3] w-full rounded-[12px] overflow-hidden bg-neutral-200/60 shrink-0">
+      <div className="aspect-[16/10] w-full rounded-[12px] overflow-hidden bg-neutral-950/[0.04] shrink-0">
         <ResilientImage
           src={post.coverImage}
           alt={postMeta.coverAlt || post.title}

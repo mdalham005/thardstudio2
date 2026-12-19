@@ -217,117 +217,43 @@ export function HeroSection({
             </div>
 
             {/* 4 Surrounding App Tiles */}
-            {heroTiles[0] && (
-              <a
-                href="#apps"
-                className="hidden sm:flex animate-float-slow absolute -top-2 left-2 z-20 items-center gap-2.5 px-3 py-2.5 rounded-2xl bg-white border border-neutral-200/80 shadow-md hover:shadow-lg transition-shadow"
-              >
-                {heroTiles[0].iconUrl ? (
-                  <img
-                    src={heroTiles[0].iconUrl}
-                    alt={heroTiles[0].name || heroTiles[0].slug}
-                    referrerPolicy="no-referrer"
-                    className="w-9 h-9 rounded-xl object-cover shrink-0"
-                  />
-                ) : (
-                  <span
-                    className="w-9 h-9 rounded-xl text-white inline-flex items-center justify-center shrink-0"
-                    style={{ backgroundColor: heroTiles[0].accentColor }}
-                  >
-                    <DynamicIcon name={heroTiles[0].iconKey} className="w-4 h-4" />
-                  </span>
-                )}
-                {heroTiles[0].name && !heroTiles[0].iconOnly && (
-                  <span className="text-xs font-semibold text-neutral-900 pr-1">
-                    {heroTiles[0].name}
-                  </span>
-                )}
-              </a>
-            )}
-
-            {heroTiles[1] && (
-              <a
-                href="#apps"
-                className="hidden sm:flex animate-float-reverse absolute top-8 right-0 z-20 items-center gap-2.5 px-3 py-2.5 rounded-2xl bg-white border border-neutral-200/80 shadow-md hover:shadow-lg transition-shadow"
-              >
-                {heroTiles[1].iconUrl ? (
-                  <img
-                    src={heroTiles[1].iconUrl}
-                    alt={heroTiles[1].name || heroTiles[1].slug}
-                    referrerPolicy="no-referrer"
-                    className="w-9 h-9 rounded-xl object-cover shrink-0"
-                  />
-                ) : (
-                  <span
-                    className="w-9 h-9 rounded-xl text-white inline-flex items-center justify-center shrink-0"
-                    style={{ backgroundColor: heroTiles[1].accentColor }}
-                  >
-                    <DynamicIcon name={heroTiles[1].iconKey} className="w-4 h-4" />
-                  </span>
-                )}
-                {heroTiles[1].name && !heroTiles[1].iconOnly && (
-                  <span className="text-xs font-semibold text-neutral-900 pr-1">
-                    {heroTiles[1].name}
-                  </span>
-                )}
-              </a>
-            )}
-
-            {heroTiles[2] && (
-              <a
-                href="#apps"
-                className="hidden sm:flex animate-float-reverse absolute bottom-16 right-1 z-20 items-center gap-2.5 px-3 py-2.5 rounded-2xl bg-white border border-neutral-200/80 shadow-md hover:shadow-lg transition-shadow"
-              >
-                {heroTiles[2].iconUrl ? (
-                  <img
-                    src={heroTiles[2].iconUrl}
-                    alt={heroTiles[2].name || heroTiles[2].slug}
-                    referrerPolicy="no-referrer"
-                    className="w-9 h-9 rounded-xl object-cover shrink-0"
-                  />
-                ) : (
-                  <span
-                    className="w-9 h-9 rounded-xl text-white inline-flex items-center justify-center shrink-0"
-                    style={{ backgroundColor: heroTiles[2].accentColor }}
-                  >
-                    <DynamicIcon name={heroTiles[2].iconKey} className="w-4 h-4" />
-                  </span>
-                )}
-                {heroTiles[2].name && !heroTiles[2].iconOnly && (
-                  <span className="text-xs font-semibold text-neutral-900 pr-1">
-                    {heroTiles[2].name}
-                  </span>
-                )}
-              </a>
-            )}
-
-            {heroTiles[3] && (
-              <a
-                href="#apps"
-                className="hidden sm:flex animate-float-slow absolute bottom-24 left-0 z-20 items-center gap-2.5 px-3 py-2.5 rounded-2xl bg-white border border-neutral-200/80 shadow-md hover:shadow-lg transition-shadow"
-              >
-                {heroTiles[3].iconUrl ? (
-                  <img
-                    src={heroTiles[3].iconUrl}
-                    alt={heroTiles[3].name || heroTiles[3].slug}
-                    referrerPolicy="no-referrer"
-                    className="w-9 h-9 rounded-xl object-cover shrink-0"
-                  />
-                ) : (
-                  <span
-                    className="w-9 h-9 rounded-xl text-white inline-flex items-center justify-center shrink-0"
-                    style={{ backgroundColor: heroTiles[3].accentColor }}
-                  >
-                    <DynamicIcon name={heroTiles[3].iconKey} className="w-4 h-4" />
-                  </span>
-                )}
-                {heroTiles[3].name && !heroTiles[3].iconOnly && (
-                  <span className="text-xs font-semibold text-neutral-900 pr-1">
-                    {heroTiles[3].name}
-                  </span>
-                )}
-              </a>
-            )}
+            {[
+              { tile: heroTiles[0], pos: 'animate-float-slow -top-2 left-2' },
+              { tile: heroTiles[1], pos: 'animate-float-reverse top-8 right-0' },
+              { tile: heroTiles[2], pos: 'animate-float-reverse bottom-16 right-1' },
+              { tile: heroTiles[3], pos: 'animate-float-slow bottom-24 left-0' },
+            ].map(({ tile, pos }) => {
+              if (!tile) return null;
+              const tileLabel = tile.heroTitle?.trim() || (!tile.iconOnly ? tile.name : '');
+              return (
+                <a
+                  key={tile.id}
+                  href="#apps"
+                  className={`hidden sm:flex absolute z-20 items-center gap-2.5 px-3 py-2.5 rounded-2xl bg-white border border-neutral-200/80 shadow-md hover:shadow-lg transition-shadow ${pos}`}
+                >
+                  {tile.iconUrl ? (
+                    <img
+                      src={tile.iconUrl}
+                      alt={tileLabel || tile.name || tile.slug}
+                      referrerPolicy="no-referrer"
+                      className="w-9 h-9 rounded-xl object-cover ring-1 ring-black/[0.05] shadow-[0_6px_14px_-3px_rgba(17,24,39,0.22)] shrink-0"
+                    />
+                  ) : (
+                    <span
+                      className="w-9 h-9 rounded-xl text-white inline-flex items-center justify-center ring-1 ring-black/[0.05] shadow-[0_6px_14px_-3px_rgba(17,24,39,0.22)] shrink-0"
+                      style={{ backgroundColor: tile.accentColor }}
+                    >
+                      <DynamicIcon name={tile.iconKey} className="w-4 h-4" />
+                    </span>
+                  )}
+                  {tileLabel && (
+                    <span className="text-xs font-semibold text-neutral-900 pr-1">
+                      {tileLabel}
+                    </span>
+                  )}
+                </a>
+              );
+            })}
 
             {/* Central Black Phone-Style Card */}
             <div
@@ -418,7 +344,7 @@ export function HeroSection({
               style={{ animationDelay: '220ms' }}
             >
               <div className="flex items-center gap-2.5 mb-2">
-                <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#7c3aed] to-[#f58a4f] text-white inline-flex items-center justify-center shrink-0">
+                <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#7c3aed] to-[#f58a4f] text-white inline-flex items-center justify-center ring-1 ring-black/[0.05] shadow-[0_4px_10px_-2px_rgba(17,24,39,0.2)] shrink-0">
                   <DynamicIcon name="notebook" className="w-3.5 h-3.5" />
                 </span>
                 <span className="font-display text-xs font-bold text-neutral-950">

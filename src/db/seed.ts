@@ -1,4 +1,4 @@
-import { count } from 'drizzle-orm';
+import { count, sql } from 'drizzle-orm';
 import { db, isDbConfigured } from './index.ts';
 import {
   apps,
@@ -35,6 +35,12 @@ export async function ensureSeeded(): Promise<void> {
 }
 
 async function runSeed(): Promise<void> {
+  await db.execute(
+    sql`ALTER TABLE custom_pages ADD COLUMN IF NOT EXISTS cover_size text NOT NULL DEFAULT 'md'`,
+  );
+  await db.execute(
+    sql`ALTER TABLE apps ADD COLUMN IF NOT EXISTS hero_title text NOT NULL DEFAULT ''`,
+  );
   const [{ value: siteCount }] = await db.select({ value: count() }).from(siteSettings);
   if (siteCount === 0) {
     await db.insert(siteSettings).values({

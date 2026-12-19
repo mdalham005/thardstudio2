@@ -4,11 +4,14 @@ import { ArrowLeft, ArrowRight, Clock } from 'lucide-react';
 import { ResilientImage } from '../components/ResilientImage.tsx';
 import { Reveal } from '../components/Reveal.tsx';
 import { RichContent } from '../components/RichContent.tsx';
+import { ShareControl } from '../components/ShareControl.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import {
   DEFAULT_PAGE_STYLE,
   extractPlainSummary,
   extractPostMeta,
+  getCoverMaxHeightClass,
+  getCoverSizeClass,
   parsePostDocument,
 } from '../lib/postBlocks.ts';
 import { applySeoHead } from '../lib/seoHead.ts';
@@ -189,30 +192,8 @@ export function BlogDetailPage() {
         ? 'bg-neutral-50/70'
         : 'bg-white';
 
-  const headerAlignClass =
-    pageStyle.headerAlign === 'center'
-      ? 'text-center items-center'
-      : pageStyle.headerAlign === 'right'
-        ? 'text-right items-end'
-        : 'text-left items-start';
-
-  const headerRowJustifyClass =
-    pageStyle.headerAlign === 'center'
-      ? 'justify-center'
-      : pageStyle.headerAlign === 'right'
-        ? 'justify-end'
-        : 'justify-start';
-
-  const coverAspectClass =
-    pageStyle.coverAspect === '16/9'
-      ? 'aspect-[16/9]'
-      : pageStyle.coverAspect === '21/9'
-        ? 'aspect-[21/9]'
-        : pageStyle.coverAspect === '4/3'
-          ? 'aspect-[4/3]'
-          : pageStyle.coverAspect === 'auto'
-            ? ''
-            : 'aspect-[16/10]';
+  const coverSizeClass = getCoverSizeClass(pageStyle.coverSize);
+  const coverMaxHeightClass = getCoverMaxHeightClass(pageStyle.coverSize);
 
   const coverRoundedClass =
     pageStyle.coverRounded === 'none'
@@ -256,7 +237,7 @@ export function BlogDetailPage() {
           className={`w-full px-4 sm:px-6 lg:px-8 ${pageBgClass}`}
         >
           <div className={`${containerClass} mx-auto`}>
-            <div className={`flex flex-col ${headerAlignClass}`}>
+            <div className="flex flex-col text-left items-start">
               <Link
                 to={backHref}
                 className="animate-hero-up group inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-600 hover:text-neutral-950 mb-5"
@@ -266,23 +247,14 @@ export function BlogDetailPage() {
               </Link>
 
               <h1
-                className="animate-hero-up font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-neutral-950 leading-[1.1] text-balance mb-3.5 w-full"
+                className="animate-hero-up font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-neutral-950 leading-[1.1] text-left mb-4 w-full"
                 style={{ animationDelay: '60ms' }}
               >
                 {post.title}
               </h1>
 
-              {postMeta?.showExcerptPublic !== false && post.excerpt?.trim() && (
-                <p
-                  className="animate-hero-up text-base sm:text-lg text-neutral-600 leading-relaxed max-w-2xl mb-4"
-                  style={{ animationDelay: '90ms' }}
-                >
-                  {post.excerpt}
-                </p>
-              )}
-
               <div
-                className={`animate-hero-up flex flex-wrap items-center gap-2.5 text-xs text-neutral-500 mb-6 ${headerRowJustifyClass}`}
+                className="animate-hero-up flex flex-wrap items-center justify-start gap-2.5 text-xs text-neutral-500 mb-6"
                 style={{ animationDelay: '120ms' }}
               >
                 <span className="font-semibold text-[#7c3aed]">{post.category}</span>
@@ -306,49 +278,68 @@ export function BlogDetailPage() {
               </div>
 
               <div
-                className={`animate-hero-up w-full flex items-center gap-3 mb-8 pb-6 border-b border-neutral-200/70 ${headerRowJustifyClass}`}
+                className="animate-hero-up relative z-30 w-full flex flex-wrap items-center justify-between gap-4 mb-8 pb-6 border-b border-neutral-200/70"
                 style={{ animationDelay: '150ms' }}
               >
-                {post.authorAvatar ? (
-                  <img
-                    src={post.authorAvatar}
-                    alt={post.authorName}
-                    referrerPolicy="no-referrer"
-                    className="w-10 h-10 rounded-full object-cover shrink-0"
-                  />
-                ) : (
-                  <span className="w-10 h-10 rounded-full bg-neutral-950 text-white font-display text-sm font-bold inline-flex items-center justify-center shrink-0">
-                    {post.authorName.slice(0, 1)}
-                  </span>
-                )}
-                <div className={pageStyle.headerAlign === 'center' ? 'text-left' : ''}>
-                  <div className="text-sm font-semibold text-neutral-950">
-                    {post.authorName}
-                  </div>
-                  <div className="text-xs text-neutral-500">
-                    {parentPage
-                      ? `${parentPage.title} · ${siteSettings.brandName}`
-                      : siteSettings.brandName}
+                <div className="flex items-center gap-3 text-left">
+                  {post.authorAvatar ? (
+                    <img
+                      src={post.authorAvatar}
+                      alt={post.authorName}
+                      referrerPolicy="no-referrer"
+                      className="w-10 h-10 rounded-full object-cover shrink-0"
+                    />
+                  ) : (
+                    <span className="w-10 h-10 rounded-full bg-neutral-950 text-white font-display text-sm font-bold inline-flex items-center justify-center shrink-0">
+                      {post.authorName.slice(0, 1)}
+                    </span>
+                  )}
+                  <div>
+                    <div className="text-sm font-semibold text-neutral-950">
+                      {post.authorName}
+                    </div>
+                    <div className="text-xs text-neutral-500">
+                      {parentPage
+                        ? `${parentPage.title} · ${siteSettings.brandName}`
+                        : siteSettings.brandName}
+                    </div>
                   </div>
                 </div>
+
+                <ShareControl
+                  title={post.title}
+                  text={post.seoDescription || post.excerpt}
+                  align="right"
+                />
               </div>
             </div>
 
             {pageStyle.showCover && post.coverImage && (
               <div
-                className={`animate-hero-card ${coverAspectClass} w-full ${coverRoundedClass} overflow-hidden border border-neutral-200/80 mb-10 bg-neutral-100 shadow-sm`}
+                className={`animate-hero-card relative z-0 w-fit max-w-full ${coverSizeClass} mx-auto ${coverRoundedClass} overflow-hidden border border-neutral-200/80 mb-10 bg-white shadow-sm`}
                 style={{ animationDelay: '190ms' }}
               >
                 <ResilientImage
                   src={post.coverImage}
                   alt={postMeta?.coverAlt || post.title}
-                  className={`w-full ${coverAspectClass ? 'h-full' : 'h-auto'} object-cover`}
-                  fallbackClassName="w-full h-full"
+                  className={`block w-auto max-w-full h-auto ${coverMaxHeightClass}`}
+                  fallbackClassName="w-80 sm:w-[440px] aspect-[16/9]"
                 />
               </div>
             )}
 
             <RichContent content={post.content} />
+
+            <div className="mt-12 pt-6 border-t border-neutral-200/70 flex flex-wrap items-center justify-between gap-4">
+              <span className="text-sm font-semibold text-neutral-700">
+                Share this article
+              </span>
+              <ShareControl
+                title={post.title}
+                text={post.seoDescription || post.excerpt}
+                align="right"
+              />
+            </div>
           </div>
 
           {related.length > 0 && (
@@ -374,11 +365,11 @@ export function BlogDetailPage() {
                       to={parentPage ? `/${parentPage.slug}/${rel.slug}` : `/blog/${rel.slug}`}
                       className="group rounded-[20px] border border-neutral-200/90 bg-white overflow-hidden hover:-translate-y-1 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.16)] transition-all duration-200"
                     >
-                      <div className="aspect-[4/3] w-full overflow-hidden bg-neutral-100">
+                      <div className="aspect-[16/10] w-full overflow-hidden bg-neutral-950/[0.04]">
                         <ResilientImage
                           src={rel.coverImage}
                           alt={relMeta.coverAlt || rel.title}
-                          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                          className="w-full h-full object-cover object-center group-hover:scale-[1.03] transition-transform duration-300"
                           fallbackClassName="w-full h-full"
                         />
                       </div>

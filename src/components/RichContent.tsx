@@ -389,7 +389,7 @@ function renderBlock(block: PostBlock): React.ReactNode {
             <ResilientImage
               src={block.imageUrl}
               alt={block.alt || block.caption || 'Post image'}
-              className="w-full h-auto object-cover block"
+              className="w-full h-auto object-contain block"
               fallbackClassName="w-full aspect-[16/9]"
             />
           </div>
@@ -427,7 +427,7 @@ function renderBlock(block: PostBlock): React.ReactNode {
           <ResilientImage
             src={block.imageUrl}
             alt={block.alt || block.heading || 'Post visual'}
-            className="w-full h-auto object-cover block"
+            className="w-full h-auto object-contain block"
             fallbackClassName="w-full aspect-[4/3]"
           />
         </div>
@@ -721,7 +721,7 @@ function renderBlock(block: PostBlock): React.ReactNode {
                   <ResilientImage
                     src={item.imageUrl}
                     alt={item.alt || item.title || 'Grid item image'}
-                    className="w-full h-44 sm:h-48 object-cover block"
+                    className="w-full h-44 sm:h-48 object-contain block"
                     fallbackClassName="w-full h-44"
                   />
                 </div>

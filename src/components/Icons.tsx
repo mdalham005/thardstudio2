@@ -128,6 +128,66 @@ export function PlayStoreIcon({ className = 'w-4 h-4' }: { className?: string })
   );
 }
 
+export function SoftonicIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <rect x="1.5" y="1.5" width="21" height="21" rx="5.5" fill="#0077FF" />
+      <path
+        d="M15.8 8.3c-.9-.65-2.15-1-3.55-1-2.55 0-4.25 1.25-4.25 3.1 0 1.95 1.7 2.75 3.9 3.25 1.65.38 2.35.72 2.35 1.48 0 .78-.82 1.28-2.08 1.28-1.28 0-2.4-.42-3.32-1.08l-1.25 2.02c1.12.82 2.65 1.32 4.45 1.32 2.88 0 4.65-1.35 4.65-3.32 0-1.9-1.45-2.78-3.85-3.3-1.75-.38-2.42-.68-2.42-1.42 0-.65.68-1.1 1.75-1.1 1.05 0 2.02.32 2.82.82l1.1-2.05z"
+        fill="#FFFFFF"
+      />
+      <path
+        d="M16.9 6.6l-1.1 1.7c.72.42 1.25 1.05 1.42 1.78.42-.58.68-1.28.68-2.08 0-.52-.38-1.05-1-1.4z"
+        fill="#5CE1FF"
+      />
+    </svg>
+  );
+}
+
+export function ApkPureIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <rect x="1.5" y="1.5" width="21" height="21" rx="5.5" fill="#24CD7D" />
+      <path
+        d="M12 5.2L6.2 17.8h3.1l1.25-2.85h2.9l1.25 2.85h3.1L12 5.2zm0 5.15l1.02 2.45h-2.04L12 10.35z"
+        fill="#FFFFFF"
+      />
+      <path d="M12 13.75l-1.55 1.7h3.1L12 13.75z" fill="#A7F3D0" />
+    </svg>
+  );
+}
+
+export function AptoideIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <rect x="1.5" y="1.5" width="21" height="21" rx="5.5" fill="#FF6B00" />
+      <path
+        d="M12 5.4v6.7m0 0l-2.6-2.55M12 12.1l2.6-2.55"
+        stroke="#FFFFFF"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M6.8 13.6c1.05 2.65 3.05 4.2 5.2 4.2s4.15-1.55 5.2-4.2"
+        stroke="#FFFFFF"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function UptodownIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path d="M12 2.2L4.2 7.2 12 12.2l7.8-5L12 2.2z" fill="#FF4B3E" />
+      <path d="M4.2 11.4L12 16.4l7.8-5v4.1L12 20.5l-7.8-5v-4.1z" fill="#00A6E3" />
+      <path d="M12 16.4l7.8-5v4.1L12 20.5v-4.1z" fill="#0082B3" />
+    </svg>
+  );
+}
+
 export function DownloadButtonIcon({
   name,
   className = 'w-3.5 h-3.5',
@@ -140,6 +200,14 @@ export function DownloadButtonIcon({
       return <AppleIcon className={className} />;
     case 'playstore':
       return <PlayStoreIcon className={className} />;
+    case 'softonic':
+      return <SoftonicIcon className={className} />;
+    case 'apkpure':
+      return <ApkPureIcon className={className} />;
+    case 'aptoide':
+      return <AptoideIcon className={className} />;
+    case 'uptodown':
+      return <UptodownIcon className={className} />;
     case 'globe':
     case 'web':
       return <Globe className={className} />;

@@ -117,6 +117,7 @@ export const mockStore = {
     {
       id: 1,
       name: 'PulseDaily',
+      heroTitle: '',
       slug: 'pulsedaily',
       category: 'Habits & Focus',
       shortDescription:
@@ -137,6 +138,7 @@ export const mockStore = {
     {
       id: 2,
       name: 'SpendWise',
+      heroTitle: '',
       slug: 'spendwise',
       category: 'Personal Finance',
       shortDescription:
@@ -157,6 +159,7 @@ export const mockStore = {
     {
       id: 3,
       name: 'CalmNotes',
+      heroTitle: '',
       slug: 'calmnotes',
       category: 'Notes & Lists',
       shortDescription:
@@ -177,6 +180,7 @@ export const mockStore = {
     {
       id: 4,
       name: 'SleepTide',
+      heroTitle: '',
       slug: 'sleeptide',
       category: 'Wellness & Audio',
       shortDescription:
@@ -425,6 +429,7 @@ export const mockStore = {
     subtitle: string;
     body: string;
     coverImage: string | null;
+    coverSize: 'sm' | 'md' | 'lg' | 'full';
     showInNav: boolean;
     status: 'draft' | 'published';
     seoTitle: string;
