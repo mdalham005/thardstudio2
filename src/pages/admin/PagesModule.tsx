@@ -22,6 +22,8 @@ const RESERVED_SLUGS = new Set([
   'uploads',
   'sitemap.xml',
   'robots.txt',
+  '404',
+  'favicon.ico',
 ]);
 
 export function PagesModule({
@@ -39,8 +41,10 @@ export function PagesModule({
 
   const loadPages = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await authFetch('/api/admin/pages');
+      if (!res.ok) throw new Error('Failed to load custom pages');
       const data = await res.json();
       setPages(Array.isArray(data) ? data : []);
     } catch {
@@ -100,8 +104,17 @@ export function PagesModule({
   };
 
   const handleDelete = async (id: number) => {
-    await authFetch(`/api/admin/pages/${id}`, { method: 'DELETE' });
-    setPages((prev) => prev.filter((p) => p.id !== id));
+    setError(null);
+    try {
+      const res = await authFetch(`/api/admin/pages/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.error || 'Failed to delete page');
+      }
+      setPages((prev) => prev.filter((p) => p.id !== id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete page');
+    }
   };
 
   if (editing) {

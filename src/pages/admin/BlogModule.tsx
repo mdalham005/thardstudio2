@@ -149,17 +149,21 @@ export function BlogModule({
 
   const loadData = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const query = filterPage !== 'all' ? `?pageId=${encodeURIComponent(filterPage)}` : '';
       const [postsRes, pagesRes] = await Promise.all([
         authFetch(`/api/admin/blog${query}`),
         authFetch('/api/admin/pages'),
       ]);
+      if (!postsRes.ok || !pagesRes.ok) {
+        throw new Error('Failed to load posts and pages');
+      }
       const [postsData, pagesData] = await Promise.all([postsRes.json(), pagesRes.json()]);
       setPosts(Array.isArray(postsData) ? postsData : []);
       setPages(Array.isArray(pagesData) ? pagesData : []);
-    } catch {
-      setError('Failed to load posts and pages');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load posts and pages');
     } finally {
       setLoading(false);
     }
@@ -429,10 +433,21 @@ export function BlogModule({
     setDoc((prev) => {
       const source = prev.blocks[index];
       if (!source) return prev;
-      const copy: PostBlock = {
-        ...JSON.parse(JSON.stringify(source)),
-        id: createBlockId(),
-      };
+      const cloned = JSON.parse(JSON.stringify(source)) as PostBlock;
+      const copy: PostBlock =
+        cloned.type === 'columns'
+          ? {
+              ...cloned,
+              id: createBlockId(),
+              items: cloned.items.map((item) => ({
+                ...item,
+                id: createBlockId(),
+              })),
+            }
+          : {
+              ...cloned,
+              id: createBlockId(),
+            };
       const next = [...prev.blocks];
       next.splice(index + 1, 0, copy);
       setActiveBlockId(copy.id);
@@ -779,14 +794,17 @@ export function BlogModule({
                   <input
                     type="datetime-local"
                     value={toLocalDatetimeInput(editing.publishedAt)}
-                    onChange={(e) =>
-                      setEditing({
-                        ...editing,
-                        publishedAt: e.target.value
-                          ? new Date(e.target.value).toISOString()
-                          : new Date().toISOString(),
-                      })
-                    }
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      if (!raw) {
+                        setEditing({ ...editing, publishedAt: new Date().toISOString() });
+                        return;
+                      }
+                      const parsed = new Date(raw);
+                      if (!Number.isNaN(parsed.getTime())) {
+                        setEditing({ ...editing, publishedAt: parsed.toISOString() });
+                      }
+                    }}
                     className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-xs font-mono"
                   />
                 </div>

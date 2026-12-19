@@ -15,10 +15,17 @@ export function SiteSettingsModule() {
   const [pickerOpen, setPickerOpen] = useState(false);
 
   useEffect(() => {
+    setError(null);
     authFetch('/api/admin/site')
-      .then((r) => r.json())
+      .then(async (r) => {
+        if (!r.ok) {
+          const json = await r.json().catch(() => ({}));
+          throw new Error(json.error || 'Failed to load site settings');
+        }
+        return r.json();
+      })
       .then(setForm)
-      .catch(() => setError('Failed to load site settings'))
+      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load site settings'))
       .finally(() => setLoading(false));
   }, [authFetch]);
 
@@ -50,8 +57,16 @@ export function SiteSettingsModule() {
     }
   };
 
-  if (loading || !form) {
+  if (loading) {
     return <div className="h-64 rounded-2xl bg-neutral-100 animate-pulse" />;
+  }
+
+  if (!form) {
+    return (
+      <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-700">
+        {error || 'Failed to load site settings.'}
+      </div>
+    );
   }
 
   const moveNav = (idx: number, dir: -1 | 1) => {

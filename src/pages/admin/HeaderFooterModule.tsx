@@ -65,8 +65,15 @@ export function HeaderFooterModule() {
 
   useEffect(() => {
     setLoading(true);
+    setError(null);
     Promise.all([
-      authFetch('/api/admin/site').then((r) => r.json()),
+      authFetch('/api/admin/site').then(async (r) => {
+        if (!r.ok) {
+          const json = await r.json().catch(() => ({}));
+          throw new Error(json.error || 'Failed to load header & footer settings');
+        }
+        return r.json();
+      }),
       authFetch('/api/admin/pages')
         .then((r) => (r.ok ? r.json() : []))
         .catch(() => []),
@@ -77,7 +84,9 @@ export function HeaderFooterModule() {
         setFooterCfg(normalizeFooterConfig(data.footerConfigJson));
         setCustomPages(Array.isArray(pagesData) ? pagesData : []);
       })
-      .catch(() => setError('Failed to load header & footer settings'))
+      .catch((err) =>
+        setError(err instanceof Error ? err.message : 'Failed to load header & footer settings'),
+      )
       .finally(() => setLoading(false));
   }, [authFetch]);
 
@@ -148,11 +157,19 @@ export function HeaderFooterModule() {
     }
   };
 
-  if (loading || !site) {
+  if (loading) {
     return (
       <div className="space-y-4 animate-pulse">
         <div className="h-12 rounded-2xl bg-neutral-100 w-72" />
         <div className="h-80 rounded-2xl bg-neutral-100" />
+      </div>
+    );
+  }
+
+  if (!site) {
+    return (
+      <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-700">
+        {error || 'Failed to load header & footer settings.'}
       </div>
     );
   }

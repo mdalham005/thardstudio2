@@ -40,10 +40,15 @@ function upsertCanonical(href: string) {
 
 function toAbsoluteUrl(rawUrl: string): string {
   const val = rawUrl.trim();
-  if (!val) return '';
+  if (!val || val.startsWith('//')) return '';
   if (/^https?:\/\//i.test(val)) return val;
+  if (!val.startsWith('/') && /^[a-z][a-z0-9+.-]*:/i.test(val)) return '';
   if (typeof window === 'undefined') return val;
-  return new URL(val.startsWith('/') ? val : `/${val}`, window.location.origin).toString();
+  try {
+    return new URL(val.startsWith('/') ? val : `/${val}`, window.location.origin).toString();
+  } catch {
+    return '';
+  }
 }
 
 export const DEFAULT_FAVICON_DATA_URI =

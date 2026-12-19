@@ -41,25 +41,34 @@ export function BlogDetailPage() {
   const [notFound, setNotFound] = useState(false);
 
   useEffect(() => {
+    let active = true;
     fetch('/api/public/site')
-      .then((r) => r.json())
-      .then((d: PublicSiteData) => {
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: PublicSiteData | null) => {
+        if (!active || !d) return;
         setSiteSettings(d.siteSettings);
         setCustomPages(d.customPages || []);
         setApps(d.apps || []);
       })
       .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
     if (!slug) return;
+    let active = true;
     setLoading(true);
     setNotFound(false);
+    setPost(null);
+    setParentPage(null);
+    setRelated([]);
 
     fetch(`/api/public/blog/${encodeURIComponent(slug)}`)
       .then(async (res) => {
         if (res.status === 404) {
-          setNotFound(true);
+          if (active) setNotFound(true);
           return null;
         }
         if (!res.ok) throw new Error('Failed to load article');
@@ -70,7 +79,7 @@ export function BlogDetailPage() {
         };
       })
       .then((d) => {
-        if (!d) return;
+        if (!active || !d) return;
         if (pageSlug && (!d.page || d.page.slug !== pageSlug)) {
           setNotFound(true);
           return;
@@ -79,8 +88,12 @@ export function BlogDetailPage() {
         setParentPage(d.page || null);
         setRelated(d.relatedPosts || []);
       })
-      .catch(() => setNotFound(true))
-      .finally(() => setLoading(false));
+      .catch(() => {
+        if (active) setNotFound(true);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
 
     fetch('/api/public/visit', {
       method: 'POST',
@@ -90,6 +103,10 @@ export function BlogDetailPage() {
         referrer: document.referrer || null,
       }),
     }).catch(() => {});
+
+    return () => {
+      active = false;
+    };
   }, [pageSlug, slug]);
 
   useEffect(() => {

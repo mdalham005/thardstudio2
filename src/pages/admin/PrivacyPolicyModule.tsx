@@ -14,14 +14,27 @@ export function PrivacyPolicyModule() {
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [loadFailed, setLoadFailed] = useState(false);
+
   useEffect(() => {
     setLoading(true);
+    setError(null);
+    setLoadFailed(false);
     authFetch('/api/admin/site')
-      .then((r) => r.json())
+      .then(async (r) => {
+        if (!r.ok) {
+          const json = await r.json().catch(() => ({}));
+          throw new Error(json.error || 'Failed to load privacy policy');
+        }
+        return r.json();
+      })
       .then((data: SiteSettings) => {
         setPolicy(normalizePrivacyPolicy(data.privacyPolicyJson));
       })
-      .catch(() => setError('Failed to load privacy policy'))
+      .catch((err) => {
+        setLoadFailed(true);
+        setError(err instanceof Error ? err.message : 'Failed to load privacy policy');
+      })
       .finally(() => setLoading(false));
   }, [authFetch]);
 
@@ -49,6 +62,14 @@ export function PrivacyPolicyModule() {
 
   if (loading) {
     return <div className="h-72 rounded-2xl bg-neutral-100 animate-pulse" />;
+  }
+
+  if (loadFailed) {
+    return (
+      <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-700">
+        {error || 'Failed to load privacy policy.'}
+      </div>
+    );
   }
 
   return (

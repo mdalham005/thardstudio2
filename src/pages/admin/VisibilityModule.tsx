@@ -99,10 +99,19 @@ export function VisibilityModule() {
 
   useEffect(() => {
     setLoading(true);
+    setError(null);
     authFetch('/api/admin/site')
-      .then((r) => r.json())
+      .then(async (r) => {
+        if (!r.ok) {
+          const json = await r.json().catch(() => ({}));
+          throw new Error(json.error || 'Failed to load feature visibility settings');
+        }
+        return r.json();
+      })
       .then((data) => setSettings(data))
-      .catch(() => setError('Failed to load feature visibility settings'))
+      .catch((err) =>
+        setError(err instanceof Error ? err.message : 'Failed to load feature visibility settings'),
+      )
       .finally(() => setLoading(false));
   }, [authFetch]);
 
@@ -185,12 +194,20 @@ export function VisibilityModule() {
     }
   };
 
-  if (loading || !settings) {
+  if (loading) {
     return (
       <div className="space-y-3 animate-pulse">
         {[0, 1, 2, 3, 4].map((i) => (
           <div key={i} className="h-20 rounded-2xl bg-neutral-100" />
         ))}
+      </div>
+    );
+  }
+
+  if (!settings) {
+    return (
+      <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-700">
+        {error || 'Failed to load feature visibility settings.'}
       </div>
     );
   }

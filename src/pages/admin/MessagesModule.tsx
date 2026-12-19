@@ -11,8 +11,10 @@ export function MessagesModule() {
 
   const loadMessages = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await authFetch('/api/admin/messages');
+      if (!res.ok) throw new Error('Failed to load contact messages');
       const data = await res.json();
       setMessages(Array.isArray(data) ? data : []);
     } catch {
@@ -27,21 +29,35 @@ export function MessagesModule() {
   }, [loadMessages]);
 
   const toggleRead = async (msg: ContactMessage) => {
-    const res = await authFetch(`/api/admin/messages/${msg.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ isRead: !msg.isRead }),
-    });
-    if (res.ok) {
+    setError(null);
+    try {
+      const res = await authFetch(`/api/admin/messages/${msg.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isRead: !msg.isRead }),
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.error || 'Failed to update message status');
+      }
       setMessages((prev) =>
         prev.map((m) => (m.id === msg.id ? { ...m, isRead: !m.isRead } : m)),
       );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update message status');
     }
   };
 
   const handleDelete = async (id: number) => {
-    const res = await authFetch(`/api/admin/messages/${id}`, { method: 'DELETE' });
-    if (res.ok) {
+    setError(null);
+    try {
+      const res = await authFetch(`/api/admin/messages/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.error || 'Failed to delete message');
+      }
       setMessages((prev) => prev.filter((m) => m.id !== id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete message');
     }
   };
 

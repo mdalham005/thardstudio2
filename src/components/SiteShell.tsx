@@ -162,8 +162,14 @@ export function SiteShell({
     }
   };
 
-  // Header dynamic styles (no top gap before header)
-  const headerTopMarginClass = 'mt-0';
+  const headerTopMarginClass =
+    headerCfg.topMargin === 'sm'
+      ? 'mt-3'
+      : headerCfg.topMargin === 'md'
+        ? 'mt-6'
+        : headerCfg.topMargin === 'lg'
+          ? 'mt-10'
+          : 'mt-0';
 
   const headerPaddingClass =
     headerCfg.paddingY === 'compact'
@@ -332,33 +338,36 @@ export function SiteShell({
 
   const renderHeaderActions = () => (
     <div className="flex items-center gap-2.5 shrink-0">
-      {headerCfg.showCtaButton && headerCfg.ctaLabel?.trim() && (
-        headerCfg.ctaHref?.trim().startsWith('/') &&
-        !headerCfg.ctaHref.trim().startsWith('//') ? (
-          <Link
-            to={headerCfg.ctaHref.trim()}
-            className={`hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-display font-semibold transition-opacity whitespace-nowrap shrink-0 ${
-              isHeaderDark
-                ? 'bg-white text-neutral-950 hover:bg-neutral-100'
-                : 'bg-neutral-950 text-white hover:bg-neutral-800'
-            }`}
-          >
-            <span>{headerCfg.ctaLabel}</span>
-          </Link>
-        ) : (
+      {headerCfg.showCtaButton && headerCfg.ctaLabel?.trim() && (() => {
+        const ctaHref = headerCfg.ctaHref?.trim() || '#contact';
+        const isInternalCta = ctaHref.startsWith('/') && !ctaHref.startsWith('//');
+        const isExternalCta = /^https?:\/\//i.test(ctaHref);
+        const ctaClass = `hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-display font-semibold transition-opacity whitespace-nowrap shrink-0 ${
+          isHeaderDark
+            ? 'bg-white text-neutral-950 hover:bg-neutral-100'
+            : 'bg-neutral-950 text-white hover:bg-neutral-800'
+        }`;
+        if (isInternalCta) {
+          return (
+            <Link to={ctaHref} className={ctaClass}>
+              <span>{headerCfg.ctaLabel}</span>
+            </Link>
+          );
+        }
+        return (
           <a
-            href={headerCfg.ctaHref?.trim() || '#contact'}
-            onClick={(e) => handleNavClick(e, headerCfg.ctaHref?.trim() || '#contact')}
-            className={`hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-display font-semibold transition-opacity whitespace-nowrap shrink-0 ${
-              isHeaderDark
-                ? 'bg-white text-neutral-950 hover:bg-neutral-100'
-                : 'bg-neutral-950 text-white hover:bg-neutral-800'
-            }`}
+            href={ctaHref}
+            target={isExternalCta ? '_blank' : undefined}
+            rel={isExternalCta ? 'noopener noreferrer' : undefined}
+            onClick={(e) => {
+              if (!isExternalCta) handleNavClick(e, ctaHref);
+            }}
+            className={ctaClass}
           >
             <span>{headerCfg.ctaLabel}</span>
           </a>
-        )
-      )}
+        );
+      })()}
 
       {headerCfg.showContactButton && siteSettings.contactVisible !== false && (
         <a
@@ -566,15 +575,38 @@ export function SiteShell({
                 </div>
               )}
 
-              {headerCfg.showCtaButton && headerCfg.ctaLabel?.trim() && (
-                <a
-                  href={headerCfg.ctaHref?.trim() || '#contact'}
-                  onClick={(e) => handleNavClick(e, headerCfg.ctaHref?.trim() || '#contact')}
-                  className="mt-1 inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#7c3aed] text-white text-xs font-semibold"
-                >
-                  {headerCfg.ctaLabel}
-                </a>
-              )}
+              {headerCfg.showCtaButton && headerCfg.ctaLabel?.trim() && (() => {
+                const ctaHref = headerCfg.ctaHref?.trim() || '#contact';
+                const isInternalCta = ctaHref.startsWith('/') && !ctaHref.startsWith('//');
+                const isExternalCta = /^https?:\/\//i.test(ctaHref);
+                const mobileCtaClass =
+                  'mt-1 inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#7c3aed] text-white text-xs font-semibold';
+                if (isInternalCta) {
+                  return (
+                    <Link
+                      to={ctaHref}
+                      onClick={() => setMobileOpen(false)}
+                      className={mobileCtaClass}
+                    >
+                      {headerCfg.ctaLabel}
+                    </Link>
+                  );
+                }
+                return (
+                  <a
+                    href={ctaHref}
+                    target={isExternalCta ? '_blank' : undefined}
+                    rel={isExternalCta ? 'noopener noreferrer' : undefined}
+                    onClick={(e) => {
+                      if (!isExternalCta) handleNavClick(e, ctaHref);
+                      else setMobileOpen(false);
+                    }}
+                    className={mobileCtaClass}
+                  >
+                    {headerCfg.ctaLabel}
+                  </a>
+                );
+              })()}
             </nav>
           )}
         </div>
@@ -642,7 +674,7 @@ export function SiteShell({
                 footerCfg.showBrandColumn ? 'md:col-span-7' : 'md:col-span-12'
               } grid ${footerColsClass} gap-8`}
             >
-              {siteSettings.footerLinksJson.map((group) => {
+              {siteSettings.footerLinksJson.map((group, groupIdx) => {
                 const normalizedTitle = group.title.trim().toLowerCase();
                 const isAppsGroup = normalizedTitle === 'products' || normalizedTitle === 'apps';
                 const headingTitle = isAppsGroup ? 'Apps' : group.title;
@@ -663,31 +695,39 @@ export function SiteShell({
                 const hasMoreApps = isAppsGroup && sourceLinks.length > 4;
 
                 return (
-                  <div key={group.title}>
+                  <div key={`${group.title}-${groupIdx}`}>
                     <h3 className={`font-display text-sm font-semibold mb-3.5 ${footerHeadingClass}`}>
                       {headingTitle}
                     </h3>
                     <ul className={`space-y-2.5 text-sm ${footerMutedClass}`}>
-                      {displayedLinks.map((link, linkIdx) => (
-                        <li key={`${link.label}-${link.href}-${linkIdx}`}>
-                          {link.href.startsWith('/') ? (
-                            <Link
-                              to={link.href}
-                              className={`${footerLinkHoverClass} transition-colors`}
-                            >
-                              {link.label}
-                            </Link>
-                          ) : (
-                            <a
-                              href={link.href}
-                              onClick={(e) => handleNavClick(e, link.href)}
-                              className={`${footerLinkHoverClass} transition-colors`}
-                            >
-                              {link.label}
-                            </a>
-                          )}
-                        </li>
-                      ))}
+                      {displayedLinks.map((link, linkIdx) => {
+                        const isInternal = link.href.startsWith('/') && !link.href.startsWith('//');
+                        const isExternal = /^https?:\/\//i.test(link.href);
+                        return (
+                          <li key={`${link.label}-${link.href}-${linkIdx}`}>
+                            {isInternal ? (
+                              <Link
+                                to={link.href}
+                                className={`${footerLinkHoverClass} transition-colors`}
+                              >
+                                {link.label}
+                              </Link>
+                            ) : (
+                              <a
+                                href={link.href}
+                                target={isExternal ? '_blank' : undefined}
+                                rel={isExternal ? 'noopener noreferrer' : undefined}
+                                onClick={(e) => {
+                                  if (!isExternal) handleNavClick(e, link.href);
+                                }}
+                                className={`${footerLinkHoverClass} transition-colors`}
+                              >
+                                {link.label}
+                              </a>
+                            )}
+                          </li>
+                        );
+                      })}
                       {hasMoreApps && (
                         <li className="pt-0.5">
                           <Link

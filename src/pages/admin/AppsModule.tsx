@@ -94,8 +94,10 @@ export function AppsModule() {
 
   const loadApps = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await authFetch('/api/admin/apps');
+      if (!res.ok) throw new Error('Failed to load apps');
       const data = await res.json();
       setApps(Array.isArray(data) ? data : []);
     } catch {
@@ -205,18 +207,35 @@ export function AppsModule() {
   const moveApp = async (idx: number, dir: -1 | 1) => {
     const target = idx + dir;
     if (target < 0 || target >= apps.length) return;
+    const prev = [...apps];
     const next = [...apps];
     [next[idx], next[target]] = [next[target], next[idx]];
     setApps(next);
-    await authFetch('/api/admin/apps/reorder', {
-      method: 'POST',
-      body: JSON.stringify({ ids: next.map((a) => a.id) }),
-    });
+    setError(null);
+    try {
+      const res = await authFetch('/api/admin/apps/reorder', {
+        method: 'POST',
+        body: JSON.stringify({ ids: next.map((a) => a.id) }),
+      });
+      if (!res.ok) throw new Error('Failed to reorder apps');
+    } catch (err) {
+      setApps(prev);
+      setError(err instanceof Error ? err.message : 'Failed to reorder apps');
+    }
   };
 
   const handleDelete = async (id: number) => {
-    await authFetch(`/api/admin/apps/${id}`, { method: 'DELETE' });
-    setApps((prev) => prev.filter((a) => a.id !== id));
+    setError(null);
+    try {
+      const res = await authFetch(`/api/admin/apps/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.error || 'Failed to delete app');
+      }
+      setApps((prev) => prev.filter((a) => a.id !== id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete app');
+    }
   };
 
   return (

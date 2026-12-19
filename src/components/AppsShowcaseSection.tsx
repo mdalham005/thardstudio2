@@ -172,6 +172,8 @@ export function AppsShowcaseSection({
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const activeIndexRef = useRef(0);
+  activeIndexRef.current = activeIndex;
   const [isPaused, setIsPaused] = useState(false);
   const [visibleCount, setVisibleCount] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia('(min-width: 768px)').matches ? 2 : 1,
@@ -216,18 +218,16 @@ export function AppsShowcaseSection({
     if (prefersReduced) return;
 
     const timer = setInterval(() => {
-      setActiveIndex((prev) => {
-        const next = prev >= maxIndex ? 0 : prev + 1;
-        const container = containerRef.current;
-        const targetCard = container?.children[next] as HTMLElement | undefined;
-        if (container && targetCard) {
-          container.scrollTo({
-            left: targetCard.offsetLeft,
-            behavior: 'smooth',
-          });
-        }
-        return next;
-      });
+      const next = activeIndexRef.current >= maxIndex ? 0 : activeIndexRef.current + 1;
+      const container = containerRef.current;
+      const targetCard = container?.children[next] as HTMLElement | undefined;
+      if (container && targetCard) {
+        container.scrollTo({
+          left: targetCard.offsetLeft,
+          behavior: 'smooth',
+        });
+      }
+      setActiveIndex(next);
     }, 5000);
 
     return () => clearInterval(timer);

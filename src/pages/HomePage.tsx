@@ -408,8 +408,8 @@ export function HomePage() {
                   </p>
 
                   <ul className="space-y-2 mb-5 text-sm">
-                    {plan.featuresJson.map((feat) => (
-                      <li key={feat} className="flex items-start gap-2.5">
+                    {plan.featuresJson.map((feat, fIdx) => (
+                      <li key={`${feat}-${fIdx}`} className="flex items-start gap-2.5">
                         <Check
                           className={`w-4 h-4 mt-0.5 shrink-0 ${
                             plan.highlighted ? 'text-[#f58a4f]' : 'text-[#7c3aed]'

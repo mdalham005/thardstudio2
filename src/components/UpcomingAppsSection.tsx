@@ -80,7 +80,7 @@ export function UpcomingAppsSection({
     } else if (fallback.startsWith('/') && !fallback.startsWith('//')) {
       navigate(fallback);
     } else {
-      window.open(fallback, '_blank', 'noopener,noreferrer');
+      setSelectedApp(app);
     }
   };
 
@@ -291,21 +291,27 @@ export function UpcomingAppsSection({
               )}
 
               {!isSafeLinkHref(selectedApp.googleGroupUrl || '') &&
-                !isSafeLinkHref(selectedApp.playStoreUrl || '') && (
-                  <a
-                    href={isSafeLinkHref(selectedApp.ctaUrl || '') ? selectedApp.ctaUrl.trim() : '#contact'}
-                    onClick={(e) =>
-                      handleFallbackAction(
-                        e,
-                        isSafeLinkHref(selectedApp.ctaUrl || '') ? selectedApp.ctaUrl.trim() : '#contact',
-                      )
-                    }
-                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-neutral-950 text-white text-sm font-semibold"
-                  >
-                    <span>Request Access</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </a>
-                )}
+                !isSafeLinkHref(selectedApp.playStoreUrl || '') && (() => {
+                  const fallbackHref = isSafeLinkHref(selectedApp.ctaUrl || '')
+                    ? selectedApp.ctaUrl.trim()
+                    : '#contact';
+                  const isExternal = /^https?:\/\//i.test(fallbackHref);
+                  return (
+                    <a
+                      href={fallbackHref}
+                      target={isExternal ? '_blank' : undefined}
+                      rel={isExternal ? 'noopener noreferrer' : undefined}
+                      onClick={(e) => {
+                        if (!isExternal) handleFallbackAction(e, fallbackHref);
+                        else setSelectedApp(null);
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-neutral-950 text-white text-sm font-semibold"
+                    >
+                      <span>{selectedApp.ctaLabel?.trim() || 'Request Access'}</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </a>
+                  );
+                })()}
             </div>
           </div>
         </div>

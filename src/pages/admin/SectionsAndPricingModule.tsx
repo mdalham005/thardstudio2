@@ -21,13 +21,16 @@ export function SectionsAndPricingModule({ mode }: { mode: 'sections' | 'pricing
 
   const loadData = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       if (mode === 'sections') {
         const res = await authFetch('/api/admin/sections');
+        if (!res.ok) throw new Error('Failed to load sections');
         const data = await res.json();
         setSections(Array.isArray(data) ? data : []);
       } else {
         const res = await authFetch('/api/admin/pricing');
+        if (!res.ok) throw new Error('Failed to load pricing plans');
         const data = await res.json();
         setPlans(Array.isArray(data) ? data : []);
       }
@@ -77,16 +80,31 @@ export function SectionsAndPricingModule({ mode }: { mode: 'sections' | 'pricing
     if (target < 0 || target >= filtered.length) return;
     const next = [...filtered];
     [next[idx], next[target]] = [next[target], next[idx]];
-    await authFetch('/api/admin/sections/reorder', {
-      method: 'POST',
-      body: JSON.stringify({ ids: next.map((s) => s.id) }),
-    });
-    await loadData();
+    setError(null);
+    try {
+      const res = await authFetch('/api/admin/sections/reorder', {
+        method: 'POST',
+        body: JSON.stringify({ ids: next.map((s) => s.id) }),
+      });
+      if (!res.ok) throw new Error('Failed to reorder sections');
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to reorder sections');
+    }
   };
 
   const deleteSection = async (id: number) => {
-    await authFetch(`/api/admin/sections/${id}`, { method: 'DELETE' });
-    setSections((prev) => prev.filter((s) => s.id !== id));
+    setError(null);
+    try {
+      const res = await authFetch(`/api/admin/sections/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.error || 'Failed to delete section');
+      }
+      setSections((prev) => prev.filter((s) => s.id !== id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete section');
+    }
   };
 
   const savePlan = async (e: React.FormEvent) => {
@@ -128,8 +146,17 @@ export function SectionsAndPricingModule({ mode }: { mode: 'sections' | 'pricing
   };
 
   const deletePlan = async (id: number) => {
-    await authFetch(`/api/admin/pricing/${id}`, { method: 'DELETE' });
-    setPlans((prev) => prev.filter((p) => p.id !== id));
+    setError(null);
+    try {
+      const res = await authFetch(`/api/admin/pricing/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.error || 'Failed to delete pricing plan');
+      }
+      setPlans((prev) => prev.filter((p) => p.id !== id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete pricing plan');
+    }
   };
 
   if (mode === 'sections') {

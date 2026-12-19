@@ -74,8 +74,10 @@ export function UpcomingAppsModule() {
 
   const loadItems = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await authFetch('/api/admin/upcoming-apps');
+      if (!res.ok) throw new Error('Failed to load upcoming apps');
       const data = await res.json();
       setItems(Array.isArray(data) ? data : []);
     } catch {
@@ -142,18 +144,35 @@ export function UpcomingAppsModule() {
   const moveItem = async (idx: number, dir: -1 | 1) => {
     const target = idx + dir;
     if (target < 0 || target >= items.length) return;
+    const prev = [...items];
     const next = [...items];
     [next[idx], next[target]] = [next[target], next[idx]];
     setItems(next);
-    await authFetch('/api/admin/upcoming-apps/reorder', {
-      method: 'POST',
-      body: JSON.stringify({ ids: next.map((a) => a.id) }),
-    });
+    setError(null);
+    try {
+      const res = await authFetch('/api/admin/upcoming-apps/reorder', {
+        method: 'POST',
+        body: JSON.stringify({ ids: next.map((a) => a.id) }),
+      });
+      if (!res.ok) throw new Error('Failed to reorder upcoming apps');
+    } catch (err) {
+      setItems(prev);
+      setError(err instanceof Error ? err.message : 'Failed to reorder upcoming apps');
+    }
   };
 
   const handleDelete = async (id: number) => {
-    await authFetch(`/api/admin/upcoming-apps/${id}`, { method: 'DELETE' });
-    setItems((prev) => prev.filter((a) => a.id !== id));
+    setError(null);
+    try {
+      const res = await authFetch(`/api/admin/upcoming-apps/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.error || 'Failed to delete item');
+      }
+      setItems((prev) => prev.filter((a) => a.id !== id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete item');
+    }
   };
 
   return (

@@ -19,9 +19,11 @@ export function BlogListPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let active = true;
     fetch('/api/public/site')
-      .then((r) => r.json())
-      .then((d: PublicSiteData) => {
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: PublicSiteData | null) => {
+        if (!active || !d) return;
         setSiteSettings(d.siteSettings);
         setCustomPages(d.customPages || []);
         setApps(d.apps || []);
@@ -41,9 +43,14 @@ export function BlogListPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path: '/blog', referrer: document.referrer || null }),
     }).catch(() => {});
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
+    let active = true;
     setLoading(true);
     const params = new URLSearchParams({
       page: String(page),
@@ -52,14 +59,21 @@ export function BlogListPage() {
     if (activeCategory !== 'All') params.set('category', activeCategory);
 
     fetch(`/api/public/blog?${params.toString()}`)
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('Failed to load posts'))))
       .then((d) => {
+        if (!active) return;
         setPosts(d.posts || []);
         setCategories(d.categories || []);
         setTotalPages(d.totalPages || 1);
       })
       .catch(() => {})
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, [activeCategory, page]);
 
   if (!siteSettings) {

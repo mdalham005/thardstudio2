@@ -109,13 +109,14 @@ app.get('/favicon.ico', async (_req, res) => {
     if (!isDbConfigured) {
       logoUrl = (mockStore.siteSettings.logoUrl || '').trim();
     } else {
+      await ensureSeeded();
       const [site] = await db
         .select({ logoUrl: siteSettings.logoUrl })
         .from(siteSettings)
         .limit(1);
       logoUrl = (site?.logoUrl || '').trim();
     }
-    if (logoUrl && (logoUrl.startsWith('/') && !logoUrl.startsWith('//') || /^https?:\/\//i.test(logoUrl))) {
+    if (logoUrl && ((logoUrl.startsWith('/') && !logoUrl.startsWith('//')) || /^https?:\/\//i.test(logoUrl))) {
       res.redirect(302, logoUrl);
       return;
     }
@@ -906,7 +907,7 @@ const headerConfigSchema = z.object({
   backgroundColor: hexOrEmptySchema.default(''),
   textColor: hexOrEmptySchema.default(''),
   borderBottom: z.boolean().default(true),
-  topMargin: z.enum(['none', 'sm', 'md', 'lg']).default('md'),
+  topMargin: z.enum(['none', 'sm', 'md', 'lg']).default('none'),
   paddingY: z.enum(['compact', 'normal', 'spacious']).default('normal'),
   alignment: z.enum(['between', 'center', 'left']).default('between'),
   showContactButton: z.boolean().default(true),
@@ -1027,7 +1028,12 @@ app.put('/api/admin/site', requireAuth, requireAdmin, async (req, res) => {
       res.json(mockStore.siteSettings);
       return;
     }
+    await ensureSeeded();
     const [existing] = await db.select().from(siteSettings).limit(1);
+    if (!existing) {
+      res.status(404).json({ error: 'Site settings record not found' });
+      return;
+    }
     const [updated] = await db
       .update(siteSettings)
       .set({ ...parsed.data, updatedAt: new Date() })
@@ -1060,6 +1066,10 @@ app.patch('/api/admin/site/header-footer', requireAuth, requireAdmin, async (req
     }
     await ensureSeeded();
     const [existing] = await db.select().from(siteSettings).limit(1);
+    if (!existing) {
+      res.status(404).json({ error: 'Site settings record not found' });
+      return;
+    }
     const [updated] = await db
       .update(siteSettings)
       .set({ ...parsed.data, updatedAt: new Date() })
@@ -1092,6 +1102,10 @@ app.patch('/api/admin/site/privacy', requireAuth, requireAdmin, async (req, res)
     }
     await ensureSeeded();
     const [existing] = await db.select().from(siteSettings).limit(1);
+    if (!existing) {
+      res.status(404).json({ error: 'Site settings record not found' });
+      return;
+    }
     const [updated] = await db
       .update(siteSettings)
       .set({ privacyPolicyJson: parsed.data, updatedAt: new Date() })
@@ -1122,6 +1136,10 @@ app.patch('/api/admin/site/visibility', requireAuth, requireAdmin, async (req, r
     }
     await ensureSeeded();
     const [existing] = await db.select().from(siteSettings).limit(1);
+    if (!existing) {
+      res.status(404).json({ error: 'Site settings record not found' });
+      return;
+    }
     const [updated] = await db
       .update(siteSettings)
       .set({ ...parsed.data, updatedAt: new Date() })
@@ -1183,7 +1201,12 @@ app.put('/api/admin/hero', requireAuth, requireAdmin, async (req, res) => {
       res.json(mockStore.heroSettings);
       return;
     }
+    await ensureSeeded();
     const [existing] = await db.select().from(heroSettings).limit(1);
+    if (!existing) {
+      res.status(404).json({ error: 'Hero settings record not found' });
+      return;
+    }
     const [updated] = await db
       .update(heroSettings)
       .set({ ...parsed.data, updatedAt: new Date() })
@@ -1237,7 +1260,12 @@ app.put('/api/admin/offer', requireAuth, requireAdmin, async (req, res) => {
       res.json(mockStore.offerSettings);
       return;
     }
+    await ensureSeeded();
     const [existing] = await db.select().from(offerSettings).limit(1);
+    if (!existing) {
+      res.status(404).json({ error: 'Offer settings record not found' });
+      return;
+    }
     const [updated] = await db
       .update(offerSettings)
       .set({
@@ -1923,7 +1951,19 @@ app.delete('/api/admin/pricing/:id', requireAuth, requireAdmin, async (req, res)
 });
 
 // ---------- CUSTOM PAGES MANAGER ----------
-const RESERVED_SLUGS = new Set(['blog', 'admin', 'api', 'uploads', 'sitemap.xml', 'robots.txt']);
+const RESERVED_SLUGS = new Set([
+  'apps',
+  'privacy',
+  'privacy-policy',
+  'blog',
+  'admin',
+  'api',
+  'uploads',
+  '404',
+  'favicon.ico',
+  'sitemap.xml',
+  'robots.txt',
+]);
 
 const customPageSchema = z.object({
   title: z.string().trim().min(2).max(120),
@@ -2384,6 +2424,9 @@ app.delete('/api/admin/messages/:id', requireAuth, requireAdmin, async (req, res
 
 app.get('/api/admin/messages/export', requireAuth, requireAdmin, async (_req, res) => {
   try {
+    if (isDbConfigured) {
+      await ensureSeeded();
+    }
     const rows = !isDbConfigured
       ? [...mockStore.contactMessages].sort(
           (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),

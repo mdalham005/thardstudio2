@@ -150,7 +150,7 @@ export function HeroSection({
             style={{ animationDelay: '240ms' }}
           >
             {hero.perksJson.map((perk, index) => (
-              <div key={perk} className="inline-flex items-center gap-1 sm:gap-2 whitespace-nowrap shrink-0">
+              <div key={`${perk}-${index}`} className="inline-flex items-center gap-1 sm:gap-2 whitespace-nowrap shrink-0">
                 {index > 0 && (
                   <span
                     aria-hidden="true"

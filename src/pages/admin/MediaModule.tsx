@@ -19,8 +19,10 @@ export function MediaModule({
 
   const loadMedia = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await authFetch('/api/admin/media');
+      if (!res.ok) throw new Error('Failed to load media library');
       const data = await res.json();
       setItems(Array.isArray(data) ? data : []);
     } catch {
@@ -78,10 +80,18 @@ export function MediaModule({
     }
   };
 
-  const copyUrl = (id: number, url: string) => {
-    navigator.clipboard?.writeText(url);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 1500);
+  const copyUrl = async (id: number, url: string) => {
+    if (!navigator.clipboard?.writeText) {
+      setError('Clipboard access is unavailable in this browser.');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 1500);
+    } catch {
+      setError('Could not copy URL to clipboard.');
+    }
   };
 
   return (

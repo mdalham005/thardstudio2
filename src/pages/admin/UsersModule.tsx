@@ -16,8 +16,10 @@ export function UsersModule() {
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await authFetch('/api/admin/users');
+      if (!res.ok) throw new Error('Failed to load users');
       const data = await res.json();
       setUsers(Array.isArray(data) ? data : []);
     } catch {
@@ -60,12 +62,16 @@ export function UsersModule() {
   };
 
   const handleRoleChange = async (u: AdminUserItem, nextRole: 'admin' | 'editor') => {
+    setError(null);
     try {
       const res = await authFetch(`/api/admin/users/${u.id}`, {
         method: 'PUT',
         body: JSON.stringify({ name: u.name, email: u.email, role: nextRole }),
       });
-      if (!res.ok) throw new Error('Update failed');
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.error || 'Update failed');
+      }
       await loadUsers();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update role');
