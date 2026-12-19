@@ -8,6 +8,7 @@ import {
   normalizePrivacyPolicy,
 } from '../lib/siteDefaults.ts';
 import { applySiteFavicon } from '../lib/seoHead.ts';
+import { resolveAppDetailHref } from './AppsShowcaseSection.tsx';
 import { ThardLogoMark } from './Icons.tsx';
 
 function SocialIcon({ platform }: { platform: string }) {
@@ -688,7 +689,7 @@ export function SiteShell({
                   isAppsGroup && apps.length > 0
                     ? apps.map((app) => ({
                         label: app.name?.trim() || app.slug,
-                        href: `/apps#${encodeURIComponent(app.slug)}`,
+                        href: resolveAppDetailHref(app, customPages),
                       }))
                     : filteredStaticLinks;
                 const displayedLinks = isAppsGroup ? sourceLinks.slice(0, 4) : sourceLinks;

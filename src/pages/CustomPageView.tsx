@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
+import { AppDownloadButtons } from '../components/AppsShowcaseSection.tsx';
 import { BlogPostCard } from '../components/BlogPostCard.tsx';
 import { HorizontalScrollStrip } from '../components/HorizontalScrollStrip.tsx';
+import { DynamicIcon } from '../components/Icons.tsx';
 import { ResilientImage } from '../components/ResilientImage.tsx';
 import { RichContent } from '../components/RichContent.tsx';
 import { ShareControl } from '../components/ShareControl.tsx';
@@ -18,6 +20,7 @@ export function CustomPageView() {
   const [customPages, setCustomPages] = useState<CustomPage[]>([]);
   const [apps, setApps] = useState<AppItem[]>([]);
   const [pageData, setPageData] = useState<CustomPage | null>(null);
+  const [linkedApp, setLinkedApp] = useState<AppItem | null>(null);
   const [posts, setPosts] = useState<BlogPost[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
   const [activeCategory, setActiveCategory] = useState('All');
@@ -28,6 +31,7 @@ export function CustomPageView() {
 
   useEffect(() => {
     setPageData(null);
+    setLinkedApp(null);
     setPosts([]);
     setCategories([]);
     setActiveCategory('All');
@@ -71,6 +75,7 @@ export function CustomPageView() {
         if (!res.ok) throw new Error('Failed to load page');
         return (await res.json()) as {
           page: CustomPage;
+          linkedApp?: AppItem | null;
           posts: BlogPost[];
           categories: string[];
           totalPages: number;
@@ -79,6 +84,7 @@ export function CustomPageView() {
       .then((d) => {
         if (!active || !d) return;
         setPageData(d.page);
+        setLinkedApp(d.linkedApp || null);
         setPosts(d.posts || []);
         setCategories(d.categories || []);
         setTotalPages(d.totalPages || 1);
@@ -173,6 +179,50 @@ export function CustomPageView() {
               <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-neutral-950 text-left leading-[1.1]">
                 {pageData.title}
               </h1>
+
+              {linkedApp && (
+                <div className="mt-6 rounded-[20px] border border-neutral-200/90 bg-white p-4 sm:p-5 shadow-xs space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      {linkedApp.iconUrl ? (
+                        <img
+                          src={linkedApp.iconUrl}
+                          alt={`${linkedApp.name || linkedApp.slug} icon`}
+                          referrerPolicy="no-referrer"
+                          className="w-12 h-12 rounded-2xl object-cover shrink-0 ring-1 ring-black/[0.05] shadow-[0_6px_16px_-4px_rgba(17,24,39,0.22)]"
+                        />
+                      ) : (
+                        <span
+                          className="w-12 h-12 rounded-2xl text-white inline-flex items-center justify-center shrink-0 ring-1 ring-black/[0.05] shadow-[0_6px_16px_-4px_rgba(17,24,39,0.22)]"
+                          style={{ backgroundColor: linkedApp.accentColor }}
+                        >
+                          <DynamicIcon name={linkedApp.iconKey} className="w-6 h-6" />
+                        </span>
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-display text-lg font-bold text-neutral-950 truncate">
+                          {linkedApp.name || linkedApp.slug}
+                        </div>
+                        {linkedApp.category?.trim() && (
+                          <div className="text-xs font-medium text-neutral-500 truncate">
+                            {linkedApp.category}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <Link
+                      to={`/apps/${linkedApp.slug}`}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#7c3aed] hover:text-[#f58a4f] transition-colors shrink-0"
+                    >
+                      <span>App details &amp; screenshots</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </Link>
+                  </div>
+
+                  <AppDownloadButtons app={linkedApp} align="left" />
+                </div>
+              )}
 
               {categories.length > 0 && (
                 <div className="mt-8 flex justify-start">

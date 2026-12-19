@@ -3,7 +3,7 @@ import {
   DEFAULT_HEADER_CONFIG,
   DEFAULT_PRIVACY_POLICY,
 } from '../lib/siteDefaults.ts';
-import type { AppDownloadLink } from './schema.ts';
+import type { AppChangelogItem, AppDownloadLink } from './schema.ts';
 
 const now = Date.now();
 let seq = 100;
@@ -67,6 +67,7 @@ export const mockStore = {
     logoStripVisible: true,
     appsVisible: true,
     upcomingAppsVisible: true,
+    waitlistVisible: true,
     howWeWorkVisible: true,
     servicesVisible: true,
     pricingVisible: true,
@@ -76,6 +77,9 @@ export const mockStore = {
     headerConfigJson: DEFAULT_HEADER_CONFIG,
     footerConfigJson: DEFAULT_FOOTER_CONFIG,
     privacyPolicyJson: DEFAULT_PRIVACY_POLICY,
+    appAdsTxt: '',
+    adsTxt: '',
+    robotsTxt: '',
     updatedAt: new Date(now),
   },
   heroSettings: {
@@ -122,14 +126,28 @@ export const mockStore = {
       category: 'Habits & Focus',
       shortDescription:
         'Build lasting routines with gentle reminders, streak protection, and calm daily planning.',
+      fullDescription:
+        'PulseDaily helps you turn small daily intentions into effortless routines—without loud alarms or manipulative streaks.\n\n- **Zero forced account**: Start tracking habits in seconds directly on your device.\n- **Interactive lock-screen widgets**: Check off morning routines with one tap.\n- **Offline-first privacy**: All routines remain yours and sync only when you choose.',
       iconKey: 'flame',
       iconUrl: null as string | null,
       iconOnly: false,
       accentColor: '#7c3aed',
       screenshotsJson: ['/src/assets/images/app_showcase_screens_1797594593048.jpg'],
+      changelogsJson: [
+        {
+          version: 'v2.4.0',
+          releaseDate: '2026-05-01',
+          notes:
+            'Added interactive lock-screen widgets, faster offline sync, and smoother weekly habit insights.',
+        },
+      ] as AppChangelogItem[],
       appStoreUrl: 'https://apps.apple.com',
       playStoreUrl: 'https://play.google.com',
       downloadLinksJson: [] as AppDownloadLink[],
+      privacyPolicy: '',
+      dataDeletionInfo: '',
+      supportEmail: 'support@thardstudio.com',
+      linkedPageSlug: '',
       featuredInHero: true,
       visible: true,
       sortOrder: 1,
@@ -143,14 +161,20 @@ export const mockStore = {
       category: 'Personal Finance',
       shortDescription:
         'Track everyday expenses in two taps with instant category budgets and zero bank logins.',
+      fullDescription: '',
       iconKey: 'wallet',
       iconUrl: null as string | null,
       iconOnly: false,
       accentColor: '#f58a4f',
       screenshotsJson: ['/src/assets/images/app_showcase_screens_1797594593048.jpg'],
+      changelogsJson: [] as AppChangelogItem[],
       appStoreUrl: 'https://apps.apple.com',
       playStoreUrl: 'https://play.google.com',
       downloadLinksJson: [] as AppDownloadLink[],
+      privacyPolicy: '',
+      dataDeletionInfo: '',
+      supportEmail: '',
+      linkedPageSlug: '',
       featuredInHero: true,
       visible: true,
       sortOrder: 2,
@@ -164,14 +188,20 @@ export const mockStore = {
       category: 'Notes & Lists',
       shortDescription:
         'Capture quick thoughts, checklists, and voice memos in an uncluttered workspace.',
+      fullDescription: '',
       iconKey: 'notebook',
       iconUrl: null as string | null,
       iconOnly: false,
       accentColor: '#db2777',
       screenshotsJson: ['/src/assets/images/app_showcase_screens_1797594593048.jpg'],
+      changelogsJson: [] as AppChangelogItem[],
       appStoreUrl: 'https://apps.apple.com',
       playStoreUrl: 'https://play.google.com',
       downloadLinksJson: [] as AppDownloadLink[],
+      privacyPolicy: '',
+      dataDeletionInfo: '',
+      supportEmail: '',
+      linkedPageSlug: '',
       featuredInHero: true,
       visible: true,
       sortOrder: 3,
@@ -185,14 +215,20 @@ export const mockStore = {
       category: 'Wellness & Audio',
       shortDescription:
         'Blend spatial rain, warm ambient tones, and gentle wake-up chimes for deeper rest.',
+      fullDescription: '',
       iconKey: 'moon',
       iconUrl: null as string | null,
       iconOnly: false,
       accentColor: '#4f46e5',
       screenshotsJson: ['/src/assets/images/app_showcase_screens_1797594593048.jpg'],
+      changelogsJson: [] as AppChangelogItem[],
       appStoreUrl: 'https://apps.apple.com',
       playStoreUrl: 'https://play.google.com',
       downloadLinksJson: [] as AppDownloadLink[],
+      privacyPolicy: '',
+      dataDeletionInfo: '',
+      supportEmail: '',
+      linkedPageSlug: '',
       featuredInHero: true,
       visible: true,
       sortOrder: 4,
@@ -430,6 +466,7 @@ export const mockStore = {
     body: string;
     coverImage: string | null;
     coverSize: 'sm' | 'md' | 'lg' | 'full';
+    linkedAppId: number | null;
     showInNav: boolean;
     status: 'draft' | 'published';
     seoTitle: string;
@@ -442,6 +479,7 @@ export const mockStore = {
     {
       id: 1,
       pageId: null as number | null,
+      linkedAppId: 1 as number | null,
       title: 'Why Calm Interfaces Win Daily Habit Apps',
       slug: 'why-calm-interfaces-win-daily-habit-apps',
       category: 'Product Design',
@@ -571,6 +609,7 @@ export const mockStore = {
     {
       id: 2,
       pageId: null as number | null,
+      linkedAppId: null as number | null,
       title: 'Inside Our 4-Week Mobile Sketch-to-Store Workflow',
       slug: 'inside-our-4-week-mobile-sketch-to-store-workflow',
       category: 'Engineering',
@@ -683,6 +722,7 @@ export const mockStore = {
     {
       id: 3,
       pageId: null as number | null,
+      linkedAppId: 4 as number | null,
       title: 'Crafting Tactile Audio & Focus Timers in SleepTide',
       slug: 'crafting-tactile-audio-and-focus-timers-in-sleeptide',
       category: 'Studio News',
@@ -793,6 +833,7 @@ export const mockStore = {
     {
       id: 4,
       pageId: null as number | null,
+      linkedAppId: null as number | null,
       title: 'What We Learned Launching Four Consumer Apps in One Year',
       slug: 'what-we-learned-launching-four-consumer-apps',
       category: 'Studio News',
@@ -942,6 +983,7 @@ export const mockStore = {
     {
       id: 5,
       pageId: null as number | null,
+      linkedAppId: null as number | null,
       title: 'Why Offline-First Apps Feel Twice as Fast',
       slug: 'why-offline-first-apps-feel-twice-as-fast',
       category: 'Engineering',
@@ -1117,4 +1159,21 @@ export const mockStore = {
     },
   ],
   siteVisits: [] as Array<{ id: number; path: string; referrer: string | null; visitedAt: Date }>,
+  betaSubscribers: [] as Array<{
+    id: number;
+    email: string;
+    name: string;
+    upcomingAppId: number | null;
+    appName: string;
+    platform: string;
+    createdAt: Date;
+  }>,
+  urlRedirects: [] as Array<{
+    id: number;
+    fromPath: string;
+    toPath: string;
+    statusCode: number;
+    hits: number;
+    createdAt: Date;
+  }>,
 };

@@ -9,17 +9,21 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useAuth } from '../../lib/authContext.tsx';
-import type { CustomPage } from '../../types/cms.ts';
+import type { AppItem, CustomPage } from '../../types/cms.ts';
 import { MediaPickerModal } from './MediaModule.tsx';
 
 const RESERVED_SLUGS = new Set([
   'apps',
+  'changelog',
   'privacy',
   'privacy-policy',
   'blog',
   'admin',
   'api',
   'uploads',
+  'app-ads.txt',
+  'ads.txt',
+  'rss.xml',
   'sitemap.xml',
   'robots.txt',
   '404',
@@ -33,6 +37,7 @@ export function PagesModule({
 }) {
   const { authFetch } = useAuth();
   const [pages, setPages] = useState<CustomPage[]>([]);
+  const [apps, setApps] = useState<AppItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<Partial<CustomPage> | null>(null);
   const [saving, setSaving] = useState(false);
@@ -43,10 +48,17 @@ export function PagesModule({
     setLoading(true);
     setError(null);
     try {
-      const res = await authFetch('/api/admin/pages');
-      if (!res.ok) throw new Error('Failed to load custom pages');
-      const data = await res.json();
+      const [pagesRes, appsRes] = await Promise.all([
+        authFetch('/api/admin/pages'),
+        authFetch('/api/admin/apps'),
+      ]);
+      if (!pagesRes.ok) throw new Error('Failed to load custom pages');
+      const data = await pagesRes.json();
       setPages(Array.isArray(data) ? data : []);
+      if (appsRes.ok) {
+        const appsData = await appsRes.json();
+        setApps(Array.isArray(appsData) ? appsData : []);
+      }
     } catch {
       setError('Failed to load custom pages');
     } finally {
@@ -86,6 +98,7 @@ export function PagesModule({
           body: editing.body || '',
           coverImage: editing.coverImage || null,
           coverSize: editing.coverSize || 'md',
+          linkedAppId: editing.linkedAppId ?? null,
           showInNav: editing.showInNav ?? true,
           status: editing.status || 'published',
           seoTitle: editing.seoTitle || editing.title || '',
@@ -298,6 +311,29 @@ export function PagesModule({
 
           <div>
             <label className="block text-xs font-semibold text-neutral-700 mb-1">
+              Link App Download Buttons (Optional — reuses app download links on this page)
+            </label>
+            <select
+              value={editing.linkedAppId ?? ''}
+              onChange={(e) =>
+                setEditing({
+                  ...editing,
+                  linkedAppId: e.target.value ? Number(e.target.value) : null,
+                })
+              }
+              className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+            >
+              <option value="">None (Standard editorial page)</option>
+              {apps.map((app) => (
+                <option key={app.id} value={String(app.id)}>
+                  {app.name || app.slug} (/{app.slug})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-neutral-700 mb-1">
               Page Overview Content (Optional Markdown)
             </label>
             <textarea
@@ -372,6 +408,7 @@ export function PagesModule({
               body: '',
               coverImage: '',
               coverSize: 'md',
+              linkedAppId: null,
               showInNav: true,
               status: 'published',
               seoTitle: '',
@@ -403,14 +440,23 @@ export function PagesModule({
             </p>
           </div>
         ) : (
-          pages.map((page) => (
+          pages.map((page) => {
+            const linkedApp = page.linkedAppId
+              ? apps.find((a) => a.id === page.linkedAppId)
+              : null;
+            return (
             <div
               key={page.id}
               className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4"
             >
               <div className="min-w-0 space-y-0.5">
-                <div className="font-display text-sm font-bold text-neutral-950 truncate">
-                  {page.title}
+                <div className="font-display text-sm font-bold text-neutral-950 truncate flex items-center gap-2">
+                  <span>{page.title}</span>
+                  {linkedApp && (
+                    <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-[#7c3aed]/10 text-[#7c3aed]">
+                      App: {linkedApp.name || linkedApp.slug}
+                    </span>
+                  )}
                 </div>
                 <div className="text-xs text-neutral-500 flex flex-wrap items-center gap-2">
                   <span className="font-mono text-[#7c3aed]">/{page.slug}</span>
@@ -464,7 +510,8 @@ export function PagesModule({
                 </button>
               </div>
             </div>
-          ))
+            );
+          })
         )}
       </div>
     </div>

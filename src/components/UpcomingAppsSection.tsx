@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, ExternalLink, Users, X } from 'lucide-react';
+import { AlertCircle, ArrowRight, CheckCircle2, ExternalLink, Loader2, Sparkles, Users, X } from 'lucide-react';
 import type { UpcomingAppItem } from '../types/cms.ts';
 import { DynamicIcon, PlayStoreIcon } from './Icons.tsx';
 import { Reveal } from './Reveal.tsx';
@@ -26,12 +26,64 @@ function isSafeLinkHref(raw: string): boolean {
 export function UpcomingAppsSection({
   upcomingApps,
   brandName,
+  showUpcoming = true,
+  showWaitlist = true,
 }: {
   upcomingApps: UpcomingAppItem[];
   brandName: string;
+  showUpcoming?: boolean;
+  showWaitlist?: boolean;
 }) {
   const navigate = useNavigate();
   const [selectedApp, setSelectedApp] = useState<UpcomingAppItem | null>(null);
+  const [waitlistEmail, setWaitlistEmail] = useState('');
+  const [waitlistName, setWaitlistName] = useState('');
+  const [waitlistAppId, setWaitlistAppId] = useState<string>('');
+  const [waitlistPlatform, setWaitlistPlatform] = useState<'Android' | 'iOS' | 'Both'>('Android');
+  const [waitlistWebsite, setWaitlistWebsite] = useState('');
+  const [waitlistSubmitting, setWaitlistSubmitting] = useState(false);
+  const [waitlistStatus, setWaitlistStatus] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  const handleWaitlistSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setWaitlistStatus(null);
+    setWaitlistSubmitting(true);
+    try {
+      const targetId = waitlistAppId ? Number(waitlistAppId) : null;
+      const targetApp = targetId ? upcomingApps.find((u) => u.id === targetId) : null;
+      const res = await fetch('/api/public/waitlist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: waitlistEmail,
+          name: waitlistName,
+          upcomingAppId: targetId,
+          appName: targetApp?.name || 'All Upcoming Releases',
+          platform: waitlistPlatform,
+          website: waitlistWebsite,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Could not join waitlist');
+      setWaitlistStatus({
+        type: 'success',
+        text: json.message || "You're on the beta waitlist!",
+      });
+      setWaitlistEmail('');
+      setWaitlistName('');
+      setWaitlistWebsite('');
+    } catch (err) {
+      setWaitlistStatus({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to join waitlist',
+      });
+    } finally {
+      setWaitlistSubmitting(false);
+    }
+  };
 
   useEffect(() => {
     if (!selectedApp) return;
@@ -90,6 +142,8 @@ export function UpcomingAppsSection({
       className="w-full py-9 sm:py-11 bg-neutral-50/70 border-t border-neutral-100"
     >
       <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
+        {showUpcoming && upcomingApps.length > 0 && (
+        <>
         <Reveal>
         <div className="max-w-2xl mb-6">
         <p className="text-xs font-semibold tracking-wide text-[#7c3aed] mb-1.5">
@@ -185,6 +239,117 @@ export function UpcomingAppsSection({
           );
         })}
         </div>
+        </>
+        )}
+
+        {/* Beta Tester & Release Waitlist Signup */}
+        {showWaitlist && (
+        <Reveal delay={showUpcoming && upcomingApps.length > 0 ? 140 : 0}>
+          <form
+            onSubmit={handleWaitlistSubmit}
+            className={`${showUpcoming && upcomingApps.length > 0 ? 'mt-6' : ''} rounded-[22px] border border-neutral-200/90 bg-white p-5 sm:p-6 shadow-xs space-y-4`}
+          >
+            <input
+              type="text"
+              name="website"
+              tabIndex={-1}
+              autoComplete="off"
+              aria-hidden="true"
+              className="hidden"
+              value={waitlistWebsite}
+              onChange={(e) => setWaitlistWebsite(e.target.value)}
+            />
+            <div className="space-y-1 max-w-2xl">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#7c3aed]">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Early Access &amp; Closed Testing Waitlist</span>
+              </div>
+              <h3 className="font-display text-lg sm:text-xl font-bold tracking-tight text-neutral-950">
+                Get notified when new beta slots open
+              </h3>
+              <p className="text-xs sm:text-sm text-neutral-600 leading-relaxed">
+                Join our tester list to receive closed-track TestFlight or Google Play opt-in invites first.
+              </p>
+            </div>
+
+            <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
+              <input
+                type="text"
+                value={waitlistName}
+                onChange={(e) => setWaitlistName(e.target.value)}
+                placeholder="Your name (optional)"
+                aria-label="Tester name"
+                className="w-full lg:flex-[1.1] min-w-0 px-3.5 py-2.5 rounded-xl border border-neutral-200 bg-neutral-50/70 text-sm text-neutral-950 focus:bg-white focus:border-[#7c3aed] outline-none"
+              />
+              <input
+                type="email"
+                required
+                value={waitlistEmail}
+                onChange={(e) => setWaitlistEmail(e.target.value)}
+                placeholder="Tester email (Google Play / Apple ID)"
+                aria-label="Tester email"
+                className="w-full lg:flex-[1.6] min-w-0 px-3.5 py-2.5 rounded-xl border border-neutral-200 bg-neutral-50/70 text-sm text-neutral-950 focus:bg-white focus:border-[#7c3aed] outline-none"
+              />
+              <div className="grid grid-cols-2 sm:flex sm:items-center gap-2.5 lg:shrink-0">
+                <select
+                  value={waitlistAppId}
+                  onChange={(e) => setWaitlistAppId(e.target.value)}
+                  aria-label="Select upcoming app"
+                  className="w-full sm:w-48 px-3 py-2.5 rounded-xl border border-neutral-200 bg-neutral-50/70 text-sm font-medium text-neutral-800 focus:bg-white focus:border-[#7c3aed] outline-none"
+                >
+                  <option value="">All Upcoming</option>
+                  {upcomingApps.map((u) => (
+                    <option key={u.id} value={String(u.id)}>
+                      {u.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={waitlistPlatform}
+                  onChange={(e) =>
+                    setWaitlistPlatform(e.target.value as 'Android' | 'iOS' | 'Both')
+                  }
+                  aria-label="Preferred platform"
+                  className="w-full sm:w-32 px-3 py-2.5 rounded-xl border border-neutral-200 bg-neutral-50/70 text-sm font-medium text-neutral-800 focus:bg-white focus:border-[#7c3aed] outline-none"
+                >
+                  <option value="Android">Android</option>
+                  <option value="iOS">iOS</option>
+                  <option value="Both">Both</option>
+                </select>
+              </div>
+              <button
+                type="submit"
+                disabled={waitlistSubmitting}
+                className="w-full lg:w-auto inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#7c3aed] via-[#c026d3] to-[#f58a4f] text-white text-sm font-display font-semibold hover:opacity-95 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {waitlistSubmitting ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <span>Join Waitlist</span>
+                )}
+              </button>
+            </div>
+
+            {waitlistStatus && (
+              <div
+                role="status"
+                className={`mt-3.5 flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs ${
+                  waitlistStatus.type === 'success'
+                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                    : 'bg-red-50 text-red-800 border border-red-200'
+                }`}
+              >
+                {waitlistStatus.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                )}
+                <span>{waitlistStatus.text}</span>
+              </div>
+            )}
+          </form>
+        </Reveal>
+        )}
       </div>
 
       {/* Closed Testing Popup Modal with Google Group + Play Store Link Buttons */}

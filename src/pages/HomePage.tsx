@@ -9,7 +9,10 @@ import {
   CheckCircle2,
   AlertCircle,
 } from 'lucide-react';
-import { AppsShowcaseSection } from '../components/AppsShowcaseSection.tsx';
+import {
+  AppsShowcaseSection,
+  resolveAppDetailHref,
+} from '../components/AppsShowcaseSection.tsx';
 import { BlogPostCard } from '../components/BlogPostCard.tsx';
 import { HeroSection } from '../components/HeroSection.tsx';
 import { HorizontalScrollStrip } from '../components/HorizontalScrollStrip.tsx';
@@ -33,6 +36,7 @@ export function HomePage() {
   const [email, setEmail] = useState('');
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
+  const [website, setWebsite] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submitStatus, setSubmitStatus] = useState<{
     type: 'success' | 'error';
@@ -99,7 +103,7 @@ export function HomePage() {
       const res = await fetch('/api/public/contact', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, subject, message }),
+        body: JSON.stringify({ name, email, subject, message, website }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -113,6 +117,7 @@ export function HomePage() {
       setEmail('');
       setSubject('');
       setMessage('');
+      setWebsite('');
     } catch (err) {
       setSubmitStatus({
         type: 'error',
@@ -187,7 +192,11 @@ export function HomePage() {
     >
       {/* 1. Hero Section */}
       {siteSettings.heroVisible !== false && (
-        <HeroSection hero={heroSettings} featuredApps={featuredApps.length ? featuredApps : apps} />
+        <HeroSection
+          hero={heroSettings}
+          featuredApps={featuredApps.length ? featuredApps : apps}
+          customPages={customPages}
+        />
       )}
 
       {/* 2. Offer Bar */}
@@ -205,9 +214,9 @@ export function HomePage() {
               ariaLabel="Our application suite"
             >
             {apps.map((app) => (
-              <a
+              <Link
                 key={app.id}
-                href={siteSettings.appsVisible !== false ? '#apps' : '#upcoming'}
+                to={resolveAppDetailHref(app, customPages)}
                 draggable={false}
                 className="inline-flex items-center gap-2.5 shrink-0 whitespace-nowrap grayscale opacity-65 hover:grayscale-0 hover:opacity-100 hover:-translate-y-0.5 transition-all duration-200"
               >
@@ -216,6 +225,8 @@ export function HomePage() {
                     src={app.iconUrl}
                     alt={app.name || app.slug}
                     referrerPolicy="no-referrer"
+                    loading="lazy"
+                    decoding="async"
                     draggable={false}
                     className="w-8 h-8 rounded-lg object-cover ring-1 ring-black/[0.05] shadow-[0_4px_12px_-3px_rgba(17,24,39,0.2)] shrink-0"
                   />
@@ -229,7 +240,7 @@ export function HomePage() {
                     {app.name}
                   </span>
                 )}
-              </a>
+              </Link>
             ))}
             </HorizontalScrollStrip>
           </div>
@@ -239,13 +250,27 @@ export function HomePage() {
 
       {/* 4. Our Apps (Horizontal scroll: 2 on desktop, 1 on mobile, 5s auto-scroll) */}
       {siteSettings.appsVisible !== false && apps.length > 0 && (
-        <AppsShowcaseSection apps={apps} brandName={siteSettings.brandName} />
+        <AppsShowcaseSection
+          apps={apps}
+          brandName={siteSettings.brandName}
+          customPages={customPages}
+        />
       )}
 
-      {/* 5. Upcoming Apps / Closed Testing */}
-      {siteSettings.upcomingAppsVisible !== false && upcomingApps.length > 0 && (
-        <UpcomingAppsSection upcomingApps={upcomingApps} brandName={siteSettings.brandName} />
-      )}
+      {/* 5. Upcoming Apps / Closed Testing & Beta Waitlist */}
+      {(() => {
+        const showUpcoming = siteSettings.upcomingAppsVisible !== false && upcomingApps.length > 0;
+        const showWaitlist = siteSettings.waitlistVisible !== false;
+        if (!showUpcoming && !showWaitlist) return null;
+        return (
+          <UpcomingAppsSection
+            upcomingApps={upcomingApps}
+            brandName={siteSettings.brandName}
+            showUpcoming={showUpcoming}
+            showWaitlist={showWaitlist}
+          />
+        );
+      })()}
 
       {/* 6. How We Work */}
       {siteSettings.howWeWorkVisible !== false && howWeWork.length > 0 && (
@@ -571,6 +596,16 @@ export function HomePage() {
             onSubmit={handleContactSubmit}
             className="rounded-[24px] border border-neutral-200 bg-neutral-50/50 p-5 sm:p-6 space-y-3.5"
           >
+            <input
+              type="text"
+              name="website"
+              tabIndex={-1}
+              autoComplete="off"
+              aria-hidden="true"
+              className="hidden"
+              value={website}
+              onChange={(e) => setWebsite(e.target.value)}
+            />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label htmlFor="contact-name" className="block text-xs font-semibold text-neutral-800 mb-1.5">

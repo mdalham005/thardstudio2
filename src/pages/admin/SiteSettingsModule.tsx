@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, Image as ImageIcon, Loader2, Plus, Save, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ExternalLink, Image as ImageIcon, Loader2, Plus, Save, Trash2 } from 'lucide-react';
 import { useAuth } from '../../lib/authContext.tsx';
 import { applySiteFavicon } from '../../lib/seoHead.ts';
 import type { SiteSettings } from '../../types/cms.ts';
@@ -441,6 +441,93 @@ export function SiteSettingsModule() {
               </div>
             ))}
           </div>
+        </div>
+      </div>
+
+      {/* Public Ads & SEO Files (/app-ads.txt, /ads.txt, /robots.txt) */}
+      <div className="rounded-2xl border border-neutral-200 bg-white p-6 space-y-5">
+        <div>
+          <h2 className="font-display text-base font-bold text-neutral-950">
+            Public Ads Verification &amp; SEO Crawler Files
+          </h2>
+          <p className="text-xs text-neutral-500 mt-0.5">
+            Served publicly as plain text so ad networks, search engines, and anyone with the link can verify them.
+          </p>
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="site-app-ads-txt" className="text-xs font-semibold text-neutral-800">
+              Mobile App Ads (/app-ads.txt)
+            </label>
+            <a
+              href="/app-ads.txt"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-neutral-200 text-xs font-semibold text-neutral-700 hover:bg-neutral-50"
+            >
+              <span>Open /app-ads.txt</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+          <textarea
+            id="site-app-ads-txt"
+            rows={3}
+            value={form.appAdsTxt || ''}
+            onChange={(e) => setForm({ ...form, appAdsTxt: e.target.value })}
+            placeholder="google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0"
+            className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 text-xs font-mono leading-relaxed outline-none focus:border-[#7c3aed]"
+          />
+        </div>
+
+        <div className="space-y-2 pt-3 border-t border-neutral-100">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="site-ads-txt" className="text-xs font-semibold text-neutral-800">
+              Web Ads (/ads.txt)
+            </label>
+            <a
+              href="/ads.txt"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-neutral-200 text-xs font-semibold text-neutral-700 hover:bg-neutral-50"
+            >
+              <span>Open /ads.txt</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+          <textarea
+            id="site-ads-txt"
+            rows={3}
+            value={form.adsTxt || ''}
+            onChange={(e) => setForm({ ...form, adsTxt: e.target.value })}
+            placeholder="google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0"
+            className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 text-xs font-mono leading-relaxed outline-none focus:border-[#7c3aed]"
+          />
+        </div>
+
+        <div className="space-y-2 pt-3 border-t border-neutral-100">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="site-robots-txt" className="text-xs font-semibold text-neutral-800">
+              Robots Crawler Rules (/robots.txt — blank uses automatic SEO default)
+            </label>
+            <a
+              href="/robots.txt"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-neutral-200 text-xs font-semibold text-neutral-700 hover:bg-neutral-50"
+            >
+              <span>Open /robots.txt</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+          <textarea
+            id="site-robots-txt"
+            rows={4}
+            value={form.robotsTxt || ''}
+            onChange={(e) => setForm({ ...form, robotsTxt: e.target.value })}
+            placeholder={`User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\nSitemap: ${window.location.origin}/sitemap.xml`}
+            className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 text-xs font-mono leading-relaxed outline-none focus:border-[#7c3aed]"
+          />
         </div>
       </div>
 

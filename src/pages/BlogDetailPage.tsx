@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Clock } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Clock, ListOrdered } from 'lucide-react';
+import { AppDownloadButtons, resolveAppDetailHref } from '../components/AppsShowcaseSection.tsx';
+import { DynamicIcon } from '../components/Icons.tsx';
 import { ResilientImage } from '../components/ResilientImage.tsx';
 import { Reveal } from '../components/Reveal.tsx';
 import { RichContent } from '../components/RichContent.tsx';
@@ -8,6 +10,7 @@ import { ShareControl } from '../components/ShareControl.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import {
   DEFAULT_PAGE_STYLE,
+  extractContentHeadings,
   extractPlainSummary,
   extractPostMeta,
   getCoverMaxHeightClass,
@@ -38,10 +41,41 @@ export function BlogDetailPage() {
   const [customPages, setCustomPages] = useState<CustomPage[]>([]);
   const [apps, setApps] = useState<AppItem[]>([]);
   const [parentPage, setParentPage] = useState<CustomPage | null>(null);
+  const [linkedApp, setLinkedApp] = useState<AppItem | null>(null);
   const [post, setPost] = useState<BlogPost | null>(null);
   const [related, setRelated] = useState<BlogPost[]>([]);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+  const [readProgress, setReadProgress] = useState(0);
+  const articleRef = useRef<HTMLElement | null>(null);
+
+  const tocHeadings = useMemo(
+    () => (post ? extractContentHeadings(post.content) : []),
+    [post],
+  );
+
+  useEffect(() => {
+    if (!post) {
+      setReadProgress(0);
+      return;
+    }
+    const updateProgress = () => {
+      const el = articleRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const totalScrollable = Math.max(1, el.offsetHeight - window.innerHeight);
+      const passed = Math.max(0, -rect.top);
+      const pct = Math.min(100, Math.max(0, Math.round((passed / totalScrollable) * 100)));
+      setReadProgress(pct);
+    };
+    updateProgress();
+    window.addEventListener('scroll', updateProgress, { passive: true });
+    window.addEventListener('resize', updateProgress);
+    return () => {
+      window.removeEventListener('scroll', updateProgress);
+      window.removeEventListener('resize', updateProgress);
+    };
+  }, [post]);
 
   useEffect(() => {
     let active = true;
@@ -66,6 +100,7 @@ export function BlogDetailPage() {
     setNotFound(false);
     setPost(null);
     setParentPage(null);
+    setLinkedApp(null);
     setRelated([]);
 
     fetch(`/api/public/blog/${encodeURIComponent(slug)}`)
@@ -78,6 +113,7 @@ export function BlogDetailPage() {
         return (await res.json()) as {
           post: BlogPost;
           page: CustomPage | null;
+          linkedApp?: AppItem | null;
           relatedPosts: BlogPost[];
         };
       })
@@ -89,6 +125,7 @@ export function BlogDetailPage() {
         }
         setPost(d.post);
         setParentPage(d.page || null);
+        setLinkedApp(d.linkedApp || null);
         setRelated(d.relatedPosts || []);
       })
       .catch(() => {
@@ -175,6 +212,9 @@ export function BlogDetailPage() {
   const parsedDoc = post ? parsePostDocument(post.content) : null;
   const pageStyle = parsedDoc?.pageStyle || DEFAULT_PAGE_STYLE;
   const postMeta = post ? extractPostMeta(post.content) : null;
+  const resolvedLinkedApp =
+    linkedApp ||
+    (post?.linkedAppId ? apps.find((a) => a.id === post.linkedAppId) || null : null);
 
   const containerClass =
     pageStyle.containerWidth === 'narrow'
@@ -229,13 +269,24 @@ export function BlogDetailPage() {
           blogVisible={siteSettings.blogVisible !== false}
         />
       ) : (
-        <article
-          style={{
-            paddingTop: `${pageStyle.topPadding}px`,
-            paddingBottom: `${pageStyle.bottomPadding}px`,
-          }}
-          className={`w-full px-4 sm:px-6 lg:px-8 ${pageBgClass}`}
-        >
+        <>
+          <div
+            aria-hidden="true"
+            className="fixed top-0 left-0 right-0 z-50 h-[3px] bg-transparent pointer-events-none"
+          >
+            <div
+              className="h-full bg-gradient-to-r from-[#7c3aed] via-[#c026d3] to-[#f58a4f] transition-[width] duration-100"
+              style={{ width: `${readProgress}%` }}
+            />
+          </div>
+          <article
+            ref={articleRef}
+            style={{
+              paddingTop: `${pageStyle.topPadding}px`,
+              paddingBottom: `${pageStyle.bottomPadding}px`,
+            }}
+            className={`w-full px-4 sm:px-6 lg:px-8 ${pageBgClass}`}
+          >
           <div className={`${containerClass} mx-auto`}>
             <div className="flex flex-col text-left items-start">
               <Link
@@ -328,7 +379,100 @@ export function BlogDetailPage() {
               </div>
             )}
 
+            {tocHeadings.length >= 2 && (
+              <nav
+                aria-label="Table of contents"
+                className="mb-8 rounded-2xl border border-neutral-200/80 bg-neutral-50/70 p-4 sm:p-5"
+              >
+                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-neutral-700 mb-2.5">
+                  <ListOrdered className="w-3.5 h-3.5 text-[#7c3aed]" />
+                  <span>In this article</span>
+                </div>
+                <ul className="space-y-1.5 text-sm">
+                  {tocHeadings.map((item) => (
+                    <li key={item.id} className={item.level === 3 ? 'pl-4' : ''}>
+                      <a
+                        href={`#${item.id}`}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          document
+                            .getElementById(item.id)
+                            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }}
+                        className="inline-flex items-baseline gap-2 text-neutral-700 hover:text-[#7c3aed] transition-colors"
+                      >
+                        <span className="text-[#7c3aed]/70 text-xs" aria-hidden="true">
+                          {item.level === 3 ? '↳' : '•'}
+                        </span>
+                        <span>{item.text}</span>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </nav>
+            )}
+
             <RichContent content={post.content} />
+
+            {resolvedLinkedApp && (() => {
+              const appTitle = resolvedLinkedApp.name?.trim() || resolvedLinkedApp.slug;
+              const appHref = resolveAppDetailHref(resolvedLinkedApp, customPages);
+              return (
+                <section
+                  aria-label={`Featured app: ${appTitle}`}
+                  className="mt-12 rounded-[24px] border border-neutral-200/90 bg-[#fff9f6] p-5 sm:p-6 shadow-xs"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                    <Link to={appHref} className="group flex items-start gap-4 min-w-0 flex-1">
+                      {resolvedLinkedApp.iconUrl ? (
+                        <img
+                          src={resolvedLinkedApp.iconUrl}
+                          alt={`${appTitle} icon`}
+                          referrerPolicy="no-referrer"
+                          loading="lazy"
+                          decoding="async"
+                          className="w-16 h-16 rounded-2xl object-cover shrink-0 ring-1 ring-black/[0.06] shadow-[0_10px_24px_-6px_rgba(17,24,39,0.26)]"
+                        />
+                      ) : (
+                        <span
+                          className="w-16 h-16 rounded-2xl text-white inline-flex items-center justify-center shrink-0 ring-1 ring-black/[0.06] shadow-[0_10px_24px_-6px_rgba(17,24,39,0.26)]"
+                          style={{ backgroundColor: resolvedLinkedApp.accentColor }}
+                        >
+                          <DynamicIcon name={resolvedLinkedApp.iconKey} className="w-7 h-7" />
+                        </span>
+                      )}
+                      <div className="min-w-0 space-y-1">
+                        {resolvedLinkedApp.category?.trim() && (
+                          <span className="inline-block text-[11px] font-semibold uppercase tracking-wide text-[#7c3aed]">
+                            {resolvedLinkedApp.category}
+                          </span>
+                        )}
+                        <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-neutral-950 group-hover:text-[#7c3aed] transition-colors">
+                          {appTitle}
+                        </h2>
+                        {resolvedLinkedApp.shortDescription?.trim() && (
+                          <p className="text-sm text-neutral-600 leading-relaxed max-w-xl">
+                            {resolvedLinkedApp.shortDescription}
+                          </p>
+                        )}
+                      </div>
+                    </Link>
+
+                    <Link
+                      to={appHref}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-semibold text-neutral-900 hover:border-neutral-300 hover:bg-neutral-50 transition-colors whitespace-nowrap shrink-0 self-start"
+                    >
+                      <span>View app</span>
+                      <ArrowRight className="w-3.5 h-3.5 text-[#7c3aed]" />
+                    </Link>
+                  </div>
+
+                  <div className="mt-5 pt-4 border-t border-black/[0.06]">
+                    <AppDownloadButtons app={resolvedLinkedApp} align="left" />
+                  </div>
+                </section>
+              );
+            })()}
 
             <div className="mt-12 pt-6 border-t border-neutral-200/70 flex flex-wrap items-center justify-between gap-4">
               <span className="text-sm font-semibold text-neutral-700">
@@ -388,6 +532,7 @@ export function BlogDetailPage() {
             </Reveal>
           )}
         </article>
+        </>
       )}
     </SiteShell>
   );

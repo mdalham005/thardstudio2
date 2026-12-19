@@ -10,6 +10,7 @@ type VisibilityKey =
   | 'logoStripVisible'
   | 'appsVisible'
   | 'upcomingAppsVisible'
+  | 'waitlistVisible'
   | 'howWeWorkVisible'
   | 'servicesVisible'
   | 'pricingVisible'
@@ -50,6 +51,12 @@ const FEATURES: FeatureToggleDef[] = [
     key: 'upcomingAppsVisible',
     title: 'Upcoming Apps (Closed Testing)',
     description: 'Preview apps currently in closed testing, TestFlight, or private beta.',
+    sectionAnchor: '#upcoming',
+  },
+  {
+    key: 'waitlistVisible',
+    title: 'Beta Tester Waitlist Signup',
+    description: 'Email signup card for early access and closed-track beta testing invites.',
     sectionAnchor: '#upcoming',
   },
   {

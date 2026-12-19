@@ -39,7 +39,64 @@ async function runSeed(): Promise<void> {
     sql`ALTER TABLE custom_pages ADD COLUMN IF NOT EXISTS cover_size text NOT NULL DEFAULT 'md'`,
   );
   await db.execute(
+    sql`ALTER TABLE custom_pages ADD COLUMN IF NOT EXISTS linked_app_id integer`,
+  );
+  await db.execute(
+    sql`ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS linked_app_id integer`,
+  );
+  await db.execute(
     sql`ALTER TABLE apps ADD COLUMN IF NOT EXISTS hero_title text NOT NULL DEFAULT ''`,
+  );
+  await db.execute(
+    sql`ALTER TABLE apps ADD COLUMN IF NOT EXISTS full_description text NOT NULL DEFAULT ''`,
+  );
+  await db.execute(
+    sql`ALTER TABLE apps ADD COLUMN IF NOT EXISTS changelogs_json jsonb NOT NULL DEFAULT '[]'::jsonb`,
+  );
+  await db.execute(
+    sql`ALTER TABLE apps ADD COLUMN IF NOT EXISTS privacy_policy text NOT NULL DEFAULT ''`,
+  );
+  await db.execute(
+    sql`ALTER TABLE apps ADD COLUMN IF NOT EXISTS data_deletion_info text NOT NULL DEFAULT ''`,
+  );
+  await db.execute(
+    sql`ALTER TABLE apps ADD COLUMN IF NOT EXISTS support_email text NOT NULL DEFAULT ''`,
+  );
+  await db.execute(
+    sql`ALTER TABLE apps ADD COLUMN IF NOT EXISTS linked_page_slug text NOT NULL DEFAULT ''`,
+  );
+  await db.execute(
+    sql`ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS app_ads_txt text NOT NULL DEFAULT ''`,
+  );
+  await db.execute(
+    sql`ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS ads_txt text NOT NULL DEFAULT ''`,
+  );
+  await db.execute(
+    sql`ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS robots_txt text NOT NULL DEFAULT ''`,
+  );
+  await db.execute(
+    sql`ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS waitlist_visible boolean NOT NULL DEFAULT true`,
+  );
+  await db.execute(
+    sql`CREATE TABLE IF NOT EXISTS beta_subscribers (
+      id serial PRIMARY KEY,
+      email text NOT NULL,
+      name text NOT NULL DEFAULT '',
+      upcoming_app_id integer,
+      app_name text NOT NULL DEFAULT '',
+      platform text NOT NULL DEFAULT 'Android',
+      created_at timestamp NOT NULL DEFAULT now()
+    )`,
+  );
+  await db.execute(
+    sql`CREATE TABLE IF NOT EXISTS url_redirects (
+      id serial PRIMARY KEY,
+      from_path text NOT NULL UNIQUE,
+      to_path text NOT NULL,
+      status_code integer NOT NULL DEFAULT 301,
+      hits integer NOT NULL DEFAULT 0,
+      created_at timestamp NOT NULL DEFAULT now()
+    )`,
   );
   const [{ value: siteCount }] = await db.select({ value: count() }).from(siteSettings);
   if (siteCount === 0) {
@@ -98,6 +155,7 @@ async function runSeed(): Promise<void> {
       headerConfigJson: DEFAULT_HEADER_CONFIG,
       footerConfigJson: DEFAULT_FOOTER_CONFIG,
       privacyPolicyJson: DEFAULT_PRIVACY_POLICY,
+      appAdsTxt: '',
     });
   } else {
     const [existingSite] = await db.select().from(siteSettings).limit(1);
@@ -182,12 +240,22 @@ async function runSeed(): Promise<void> {
         category: 'Habits & Focus',
         shortDescription:
           'Build lasting routines with gentle reminders, streak protection, and calm daily planning.',
+        fullDescription:
+          'PulseDaily helps you turn small daily intentions into effortless routines—without loud alarms or manipulative streaks.\n\n- **Zero forced account**: Start tracking habits in seconds directly on your device.\n- **Interactive lock-screen widgets**: Check off morning routines with one tap.\n- **Offline-first privacy**: All routines remain yours and sync only when you choose.',
         iconKey: 'flame',
         iconUrl: null,
         accentColor: '#7c3aed',
         screenshotsJson: ['/src/assets/images/app_showcase_screens_1797594593048.jpg'],
+        changelogsJson: [
+          {
+            version: 'v2.4.0',
+            releaseDate: '2026-05-01',
+            notes: 'Added interactive lock-screen widgets, faster offline sync, and smoother weekly habit insights.',
+          },
+        ],
         appStoreUrl: 'https://apps.apple.com',
         playStoreUrl: 'https://play.google.com',
+        supportEmail: 'support@thardstudio.com',
         featuredInHero: true,
         sortOrder: 1,
       },

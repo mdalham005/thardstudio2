@@ -5,6 +5,7 @@ import {
   type BlockSpacingStyle,
   type PostBlock,
   type PostDocumentV2,
+  createHeadingIdFactory,
   parsePostDocument,
 } from '../lib/postBlocks.ts';
 import { renderSafeHtmlToReact } from '../lib/safeHtml.ts';
@@ -115,12 +116,15 @@ export function RichMarkdown({
   fontSize = 'base',
   onDark = false,
   compact = false,
+  nextHeadingId,
 }: {
   content: string;
   fontSize?: 'sm' | 'base' | 'lg';
   onDark?: boolean;
   compact?: boolean;
+  nextHeadingId?: (text: string) => string;
 }) {
+  const resolveHeadingId = nextHeadingId || createHeadingIdFactory();
   const lines = (content || '').split(/\r?\n/);
   const blocks: React.ReactNode[] = [];
   let i = 0;
@@ -168,14 +172,17 @@ export function RichMarkdown({
     }
 
     if (line.startsWith('### ')) {
+      const headingRaw = line.slice(4);
+      const headingId = resolveHeadingId(headingRaw);
       blocks.push(
         <h3
+          id={headingId}
           key={blockKey++}
-          className={`font-display text-xl font-bold tracking-tight ${headingColor} ${
+          className={`scroll-mt-24 font-display text-xl font-bold tracking-tight ${headingColor} ${
             compact ? 'mt-4 mb-2 first:mt-0' : 'mt-8 mb-3'
           }`}
         >
-          {renderInline(line.slice(4), onDark)}
+          {renderInline(headingRaw, onDark)}
         </h3>,
       );
       i++;
@@ -184,10 +191,12 @@ export function RichMarkdown({
 
     if (line.startsWith('## ') || line.startsWith('# ')) {
       const text = line.startsWith('## ') ? line.slice(3) : line.slice(2);
+      const headingId = resolveHeadingId(text);
       blocks.push(
         <h2
+          id={headingId}
           key={blockKey++}
-          className={`font-display text-2xl font-bold tracking-tight ${headingColor} ${
+          className={`scroll-mt-24 font-display text-2xl font-bold tracking-tight ${headingColor} ${
             compact ? 'mt-5 mb-2.5 first:mt-0' : 'mt-10 mb-4'
           }`}
         >
@@ -299,7 +308,10 @@ function getAlignClass(align: BlockSpacingStyle['textAlign']): string {
   return 'text-left';
 }
 
-function renderBlock(block: PostBlock): React.ReactNode {
+function renderBlock(
+  block: PostBlock,
+  nextHeadingId: (text: string) => string,
+): React.ReactNode {
   const s = block.style;
   const hasBg = s.bgColor && s.bgColor !== 'transparent';
   const darkBg = hasBg ? isDarkHex(s.bgColor) : false;
@@ -332,12 +344,14 @@ function renderBlock(block: PostBlock): React.ReactNode {
           ? 'text-lg sm:text-xl'
           : 'text-xl sm:text-2xl';
     const headingColor = customText ? '' : darkBg ? 'text-white' : 'text-neutral-950';
+    const headingId = block.heading.trim() ? nextHeadingId(block.heading.trim()) : undefined;
 
     return (
       <div key={block.id} style={wrapperStyle} className={`${borderClass} ${alignClass}`}>
         {block.heading.trim() && (
           <h2
-            className={`font-display font-bold tracking-tight mb-3 ${headingClass} ${headingColor}`}
+            id={headingId}
+            className={`scroll-mt-24 font-display font-bold tracking-tight mb-3 ${headingClass} ${headingColor}`}
           >
             {block.heading}
           </h2>
@@ -348,6 +362,7 @@ function renderBlock(block: PostBlock): React.ReactNode {
             fontSize={block.fontSize}
             onDark={darkBg}
             compact
+            nextHeadingId={nextHeadingId}
           />
         )}
       </div>
@@ -443,25 +458,30 @@ function renderBlock(block: PostBlock): React.ReactNode {
       </div>
     );
 
+    const verticalHeadingId =
+      vertical && block.heading.trim() ? nextHeadingId(block.heading.trim()) : undefined;
+
     const textEl = (
       <div
         className={`${block.layout === 'image-right' ? 'md:order-1' : 'md:order-2'} ${alignClass} min-w-0`}
       >
         {block.heading.trim() && (
           <h3
-            className={`font-display text-xl sm:text-2xl font-bold tracking-tight mb-2.5 ${
+            id={verticalHeadingId}
+            className={`scroll-mt-24 font-display text-xl sm:text-2xl font-bold tracking-tight mb-2.5 ${
               customText ? '' : darkBg ? 'text-white' : 'text-neutral-950'
             }`}
           >
             {block.heading}
           </h3>
         )}
-        {block.body.trim() && (
+        {vertical && block.body.trim() && (
           <RichMarkdown
             content={block.body}
             fontSize={block.fontSize || 'base'}
             onDark={darkBg}
             compact
+            nextHeadingId={nextHeadingId}
           />
         )}
       </div>
@@ -504,6 +524,10 @@ function renderBlock(block: PostBlock): React.ReactNode {
             ? 'md:col-span-5'
             : 'md:col-span-6';
 
+    const horizontalHeadingId = block.heading.trim()
+      ? nextHeadingId(block.heading.trim())
+      : undefined;
+
     return (
       <div key={block.id} style={wrapperStyle} className={borderClass}>
         <div
@@ -539,7 +563,8 @@ function renderBlock(block: PostBlock): React.ReactNode {
           >
             {block.heading.trim() && (
               <h3
-                className={`font-display text-xl sm:text-2xl font-bold tracking-tight mb-2.5 ${
+                id={horizontalHeadingId}
+                className={`scroll-mt-24 font-display text-xl sm:text-2xl font-bold tracking-tight mb-2.5 ${
                   customText ? '' : darkBg ? 'text-white' : 'text-neutral-950'
                 }`}
               >
@@ -552,6 +577,7 @@ function renderBlock(block: PostBlock): React.ReactNode {
                 fontSize={block.fontSize || 'base'}
                 onDark={darkBg}
                 compact
+                nextHeadingId={nextHeadingId}
               />
             )}
           </div>
@@ -675,12 +701,14 @@ function renderBlock(block: PostBlock): React.ReactNode {
 
     const alignItemsClass = block.equalHeight ? 'items-stretch' : 'items-start';
     const outerHeadingColor = customText ? '' : darkBg ? 'text-white' : 'text-neutral-950';
+    const outerHeadingId = block.heading.trim() ? nextHeadingId(block.heading.trim()) : undefined;
 
     return (
       <div key={block.id} style={wrapperStyle} className={`${borderClass}`}>
         {block.heading.trim() && (
           <h2
-            className={`font-display text-xl sm:text-2xl font-bold tracking-tight mb-4 ${outerHeadingColor} ${alignClass}`}
+            id={outerHeadingId}
+            className={`scroll-mt-24 font-display text-xl sm:text-2xl font-bold tracking-tight mb-4 ${outerHeadingColor} ${alignClass}`}
           >
             {block.heading}
           </h2>
@@ -836,12 +864,13 @@ function renderBlock(block: PostBlock): React.ReactNode {
 }
 
 export function PostBlocksView({ doc }: { doc: PostDocumentV2 }) {
+  const nextHeadingId = createHeadingIdFactory();
   return (
     <div
       style={{ gap: `${doc.pageStyle.blockGap}px` }}
       className="flex flex-col w-full"
     >
-      {doc.blocks.map((block) => renderBlock(block))}
+      {doc.blocks.map((block) => renderBlock(block, nextHeadingId))}
     </div>
   );
 }

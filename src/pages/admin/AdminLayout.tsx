@@ -18,6 +18,7 @@ import {
   SlidersHorizontal,
   Smartphone,
   Sparkles,
+  TrendingUp,
   Users,
   X,
 } from 'lucide-react';
@@ -28,6 +29,7 @@ import { AdminLogin } from './AdminLogin.tsx';
 import { AdminOverview } from './AdminOverview.tsx';
 import { AppsModule } from './AppsModule.tsx';
 import { BlogModule } from './BlogModule.tsx';
+import { GrowthAndSeoModule } from './GrowthAndSeoModule.tsx';
 import { HeaderFooterModule } from './HeaderFooterModule.tsx';
 import { HeroAndOfferModule } from './HeroAndOfferModule.tsx';
 import { MediaModule } from './MediaModule.tsx';
@@ -104,6 +106,7 @@ export function AdminLayout() {
     { id: 'pricing', label: 'Pricing Plans', icon: CreditCard, adminOnly: true },
     { id: 'pages', label: 'Pages', icon: FileStack, adminOnly: true },
     { id: 'blog', label: 'Posts Manager', icon: FileText, adminOnly: false },
+    { id: 'growth', label: 'Beta, Ads & SEO', icon: TrendingUp, adminOnly: true },
     { id: 'messages', label: 'Messages', icon: Mail, adminOnly: true },
     { id: 'media', label: 'Media Library', icon: Image, adminOnly: false },
     { id: 'users', label: 'Users & Roles', icon: Users, adminOnly: true },
@@ -153,6 +156,8 @@ export function AdminLayout() {
             onClearInitialPage={() => setPendingPostPageId(null)}
           />
         );
+      case 'growth':
+        return <GrowthAndSeoModule />;
       case 'messages':
         return <MessagesModule />;
       case 'media':

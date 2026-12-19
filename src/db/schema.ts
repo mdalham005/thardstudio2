@@ -41,6 +41,12 @@ export interface AppDownloadLink {
   iconOnly?: boolean;
 }
 
+export interface AppChangelogItem {
+  version: string;
+  releaseDate: string;
+  notes: string;
+}
+
 export interface HeaderConfig {
   showLogo: boolean;
   showBrandName: boolean;
@@ -119,6 +125,7 @@ export const siteSettings = pgTable('site_settings', {
   logoStripVisible: boolean('logo_strip_visible').default(true).notNull(),
   appsVisible: boolean('apps_visible').default(true).notNull(),
   upcomingAppsVisible: boolean('upcoming_apps_visible').default(true).notNull(),
+  waitlistVisible: boolean('waitlist_visible').default(true).notNull(),
   howWeWorkVisible: boolean('how_we_work_visible').default(true).notNull(),
   servicesVisible: boolean('services_visible').default(true).notNull(),
   pricingVisible: boolean('pricing_visible').default(true).notNull(),
@@ -128,6 +135,9 @@ export const siteSettings = pgTable('site_settings', {
   headerConfigJson: jsonb('header_config_json').$type<HeaderConfig>(),
   footerConfigJson: jsonb('footer_config_json').$type<FooterConfig>(),
   privacyPolicyJson: jsonb('privacy_policy_json').$type<PrivacyPolicyConfig>(),
+  appAdsTxt: text('app_ads_txt').default('').notNull(),
+  adsTxt: text('ads_txt').default('').notNull(),
+  robotsTxt: text('robots_txt').default('').notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
@@ -170,14 +180,20 @@ export const apps = pgTable('apps', {
   slug: text('slug').notNull().unique(),
   category: text('category').notNull(),
   shortDescription: text('short_description').default('').notNull(),
+  fullDescription: text('full_description').default('').notNull(),
   iconKey: text('icon_key').notNull(),
   iconUrl: text('icon_url'),
   iconOnly: boolean('icon_only').default(false).notNull(),
   accentColor: text('accent_color').notNull(),
   screenshotsJson: jsonb('screenshots_json').$type<string[]>().notNull(),
+  changelogsJson: jsonb('changelogs_json').$type<AppChangelogItem[]>().default([]).notNull(),
   appStoreUrl: text('app_store_url').default('').notNull(),
   playStoreUrl: text('play_store_url').default('').notNull(),
   downloadLinksJson: jsonb('download_links_json').$type<AppDownloadLink[]>().default([]).notNull(),
+  privacyPolicy: text('privacy_policy').default('').notNull(),
+  dataDeletionInfo: text('data_deletion_info').default('').notNull(),
+  supportEmail: text('support_email').default('').notNull(),
+  linkedPageSlug: text('linked_page_slug').default('').notNull(),
   featuredInHero: boolean('featured_in_hero').default(true).notNull(),
   visible: boolean('visible').default(true).notNull(),
   sortOrder: integer('sort_order').default(0).notNull(),
@@ -240,6 +256,7 @@ export const customPages = pgTable('custom_pages', {
   body: text('body').notNull().default(''),
   coverImage: text('cover_image'),
   coverSize: text('cover_size').notNull().default('md'),
+  linkedAppId: integer('linked_app_id'),
   showInNav: boolean('show_in_nav').default(true).notNull(),
   status: text('status').notNull().default('published'), // 'draft' | 'published'
   seoTitle: text('seo_title').notNull(),
@@ -252,6 +269,7 @@ export const customPages = pgTable('custom_pages', {
 export const blogPosts = pgTable('blog_posts', {
   id: serial('id').primaryKey(),
   pageId: integer('page_id').references(() => customPages.id, { onDelete: 'set null' }),
+  linkedAppId: integer('linked_app_id'),
   title: text('title').notNull(),
   slug: text('slug').notNull().unique(),
   category: text('category').notNull(),
@@ -293,4 +311,23 @@ export const siteVisits = pgTable('site_visits', {
   path: text('path').notNull(),
   referrer: text('referrer'),
   visitedAt: timestamp('visited_at').defaultNow().notNull(),
+});
+
+export const betaSubscribers = pgTable('beta_subscribers', {
+  id: serial('id').primaryKey(),
+  email: text('email').notNull(),
+  name: text('name').default('').notNull(),
+  upcomingAppId: integer('upcoming_app_id'),
+  appName: text('app_name').default('').notNull(),
+  platform: text('platform').default('Android').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const urlRedirects = pgTable('url_redirects', {
+  id: serial('id').primaryKey(),
+  fromPath: text('from_path').notNull().unique(),
+  toPath: text('to_path').notNull(),
+  statusCode: integer('status_code').default(301).notNull(),
+  hits: integer('hits').default(0).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
 });

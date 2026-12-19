@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, Eye, EyeOff, ImagePlus, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ExternalLink, Eye, EyeOff, ImagePlus, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { DownloadButtonIcon, DynamicIcon } from '../../components/Icons.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
-import type { AppDownloadLink, AppItem } from '../../types/cms.ts';
+import type { AppChangelogItem, AppDownloadLink, AppItem, CustomPage } from '../../types/cms.ts';
 import { MediaPickerModal } from './MediaModule.tsx';
 
 const DEFAULT_DOWNLOAD_LINKS: AppDownloadLink[] = [
@@ -16,14 +16,20 @@ const EMPTY_APP: Omit<AppItem, 'id'> = {
   slug: '',
   category: 'Productivity',
   shortDescription: '',
+  fullDescription: '',
   iconKey: 'sparkles',
   iconUrl: null,
   iconOnly: false,
   accentColor: '#7c3aed',
   screenshotsJson: [],
+  changelogsJson: [],
   appStoreUrl: '',
   playStoreUrl: '',
   downloadLinksJson: DEFAULT_DOWNLOAD_LINKS.map((btn) => ({ ...btn })),
+  privacyPolicy: '',
+  dataDeletionInfo: '',
+  supportEmail: '',
+  linkedPageSlug: '',
   featuredInHero: true,
   visible: true,
   sortOrder: 0,
@@ -100,9 +106,11 @@ function deriveEditableLinks(app: AppItem): AppDownloadLink[] {
 export function AppsModule() {
   const { authFetch } = useAuth();
   const [apps, setApps] = useState<AppItem[]>([]);
+  const [pages, setPages] = useState<CustomPage[]>([]);
   const [editing, setEditing] = useState<Omit<AppItem, 'id'> & { id?: number }>(EMPTY_APP);
   const [showForm, setShowForm] = useState(false);
-  const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
+  const [mediaTarget, setMediaTarget] = useState<'icon' | 'screenshot' | null>(null);
+  const [screenshotUrlInput, setScreenshotUrlInput] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -111,10 +119,17 @@ export function AppsModule() {
     setLoading(true);
     setError(null);
     try {
-      const res = await authFetch('/api/admin/apps');
-      if (!res.ok) throw new Error('Failed to load apps');
-      const data = await res.json();
+      const [appsRes, pagesRes] = await Promise.all([
+        authFetch('/api/admin/apps'),
+        authFetch('/api/admin/pages'),
+      ]);
+      if (!appsRes.ok) throw new Error('Failed to load apps');
+      const data = await appsRes.json();
       setApps(Array.isArray(data) ? data : []);
+      if (pagesRes.ok) {
+        const pData = await pagesRes.json();
+        setPages(Array.isArray(pData) ? pData : []);
+      }
     } catch {
       setError('Failed to load apps');
     } finally {
@@ -125,6 +140,45 @@ export function AppsModule() {
   useEffect(() => {
     loadApps();
   }, [loadApps]);
+
+  const screenshots = editing.screenshotsJson || [];
+  const changelogs = editing.changelogsJson || [];
+
+  const addScreenshotUrl = (rawUrl: string) => {
+    const clean = rawUrl.trim();
+    if (!clean) return;
+    setEditing((prev) => ({
+      ...prev,
+      screenshotsJson: [...(prev.screenshotsJson || []), clean],
+    }));
+  };
+
+  const addChangelog = () => {
+    const today = new Date().toISOString().slice(0, 10);
+    setEditing((prev) => ({
+      ...prev,
+      changelogsJson: [
+        { version: 'v1.0.0', releaseDate: today, notes: '' },
+        ...(prev.changelogsJson || []),
+      ],
+    }));
+  };
+
+  const updateChangelog = (idx: number, patch: Partial<AppChangelogItem>) => {
+    setEditing((prev) => ({
+      ...prev,
+      changelogsJson: (prev.changelogsJson || []).map((item, i) =>
+        i === idx ? { ...item, ...patch } : item,
+      ),
+    }));
+  };
+
+  const removeChangelog = (idx: number) => {
+    setEditing((prev) => ({
+      ...prev,
+      changelogsJson: (prev.changelogsJson || []).filter((_, i) => i !== idx),
+    }));
+  };
 
   const links = editing.downloadLinksJson || [];
 
@@ -180,6 +234,15 @@ export function AppsModule() {
         body: JSON.stringify({
           ...editing,
           heroTitle: editing.heroTitle?.trim() || '',
+          fullDescription: editing.fullDescription || '',
+          privacyPolicy: editing.privacyPolicy || '',
+          dataDeletionInfo: editing.dataDeletionInfo || '',
+          supportEmail: editing.supportEmail?.trim() || '',
+          linkedPageSlug: editing.linkedPageSlug?.trim() || '',
+          screenshotsJson: (editing.screenshotsJson || []).map((s) => s.trim()).filter(Boolean),
+          changelogsJson: (editing.changelogsJson || []).filter(
+            (c) => c.version.trim() && c.notes.trim(),
+          ),
           iconUrl: editing.iconUrl?.trim() || null,
           iconOnly: Boolean(editing.iconOnly),
           visible: editing.visible !== false,
@@ -392,7 +455,7 @@ export function AppsModule() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setMediaPickerOpen(true)}
+                  onClick={() => setMediaTarget('icon')}
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-semibold text-neutral-800 hover:bg-neutral-50 cursor-pointer"
                 >
                   <ImagePlus className="w-3.5 h-3.5" />
@@ -577,6 +640,248 @@ export function AppsModule() {
             )}
           </div>
 
+          {/* App Detail Page, Custom Page Linking & Screenshots */}
+          <div className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-neutral-900">
+                  App Store &amp; Detail Page Settings
+                </div>
+                <div className="text-[11px] text-neutral-500">
+                  Configure the dedicated app page (/apps/{editing.slug || 'slug'}), screenshots, release notes, and store legal URLs.
+                </div>
+              </div>
+              {editing.slug && (
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+                  <a
+                    href={`/apps/${editing.slug}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[#7c3aed] hover:underline"
+                  >
+                    <span>/apps/{editing.slug}</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                  <a
+                    href={`/apps/${editing.slug}/privacy`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-neutral-600 hover:underline"
+                  >
+                    <span>Privacy URL</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                  <a
+                    href={`/apps/${editing.slug}/delete-account`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-neutral-600 hover:underline"
+                  >
+                    <span>Data Deletion URL</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Card Tap Destination Page
+                </label>
+                <select
+                  value={editing.linkedPageSlug || ''}
+                  onChange={(e) => setEditing({ ...editing, linkedPageSlug: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                >
+                  <option value="">Dedicated App Page (/apps/{editing.slug || 'slug'})</option>
+                  {pages.map((pg) => (
+                    <option key={pg.id} value={pg.slug}>
+                      Custom Page: {pg.title} (/{pg.slug})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Support Email (optional)
+                </label>
+                <input
+                  type="email"
+                  placeholder="support@thardstudio.com"
+                  value={editing.supportEmail || ''}
+                  onChange={(e) => setEditing({ ...editing, supportEmail: e.target.value })}
+                  className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                Full App Description (Markdown — shown on /apps/{editing.slug || 'slug'})
+              </label>
+              <textarea
+                rows={4}
+                placeholder="Write detailed features, offline privacy notes, and workflows..."
+                value={editing.fullDescription || ''}
+                onChange={(e) => setEditing({ ...editing, fullDescription: e.target.value })}
+                className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-sm font-mono"
+              />
+            </div>
+
+            {/* Screenshots Gallery */}
+            <div className="space-y-2.5 pt-2 border-t border-neutral-200/70">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-neutral-800">
+                  Screenshots Gallery ({screenshots.length})
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setMediaTarget('screenshot')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-semibold hover:bg-neutral-50 cursor-pointer"
+                >
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  <span>Add from Media Library</span>
+                </button>
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={screenshotUrlInput}
+                  onChange={(e) => setScreenshotUrlInput(e.target.value)}
+                  placeholder="Paste screenshot URL (/uploads/... or https://...)"
+                  className="flex-1 px-3 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    addScreenshotUrl(screenshotUrlInput);
+                    setScreenshotUrlInput('');
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-neutral-900 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Add URL
+                </button>
+              </div>
+
+              {screenshots.length > 0 && (
+                <div className="flex flex-wrap gap-2.5">
+                  {screenshots.map((src, sIdx) => (
+                    <div
+                      key={`${src}-${sIdx}`}
+                      className="relative rounded-xl border border-neutral-200 bg-white p-1.5 flex items-center gap-2"
+                    >
+                      <img
+                        src={src}
+                        alt={`Screenshot ${sIdx + 1}`}
+                        referrerPolicy="no-referrer"
+                        className="w-12 h-16 rounded-lg object-cover bg-neutral-100"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditing((prev) => ({
+                            ...prev,
+                            screenshotsJson: (prev.screenshotsJson || []).filter((_, i) => i !== sIdx),
+                          }))
+                        }
+                        aria-label="Remove screenshot"
+                        className="p-1 rounded text-neutral-400 hover:text-red-600 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Release Changelogs */}
+            <div className="space-y-2.5 pt-2 border-t border-neutral-200/70">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-neutral-800">
+                  Release Changelogs ({changelogs.length})
+                </label>
+                <button
+                  type="button"
+                  onClick={addChangelog}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-semibold hover:bg-neutral-50 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Release Note</span>
+                </button>
+              </div>
+
+              {changelogs.map((entry, cIdx) => (
+                <div
+                  key={cIdx}
+                  className="rounded-xl border border-neutral-200 bg-white p-3 space-y-2"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={entry.version}
+                      onChange={(e) => updateChangelog(cIdx, { version: e.target.value })}
+                      placeholder="v1.2.0"
+                      className="w-28 px-2.5 py-1.5 rounded-lg border border-neutral-200 text-xs font-mono font-bold"
+                    />
+                    <input
+                      type="text"
+                      value={entry.releaseDate}
+                      onChange={(e) => updateChangelog(cIdx, { releaseDate: e.target.value })}
+                      placeholder="YYYY-MM-DD"
+                      className="w-32 px-2.5 py-1.5 rounded-lg border border-neutral-200 text-xs font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => removeChangelog(cIdx)}
+                      aria-label="Remove release note"
+                      className="ml-auto p-1 text-neutral-400 hover:text-red-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={entry.notes}
+                    onChange={(e) => updateChangelog(cIdx, { notes: e.target.value })}
+                    placeholder="- What's new in this release..."
+                    className="w-full px-3 py-1.5 rounded-lg border border-neutral-200 text-xs font-mono"
+                  />
+                </div>
+              ))}
+            </div>
+
+            {/* Per-app Privacy Policy & Data Deletion Overrides */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-neutral-200/70">
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Per-App Privacy Policy Override (optional Markdown)
+                </label>
+                <textarea
+                  rows={3}
+                  placeholder="Leave blank to use automatic app-specific studio template"
+                  value={editing.privacyPolicy || ''}
+                  onChange={(e) => setEditing({ ...editing, privacyPolicy: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Account &amp; Data Deletion Instructions (optional Markdown)
+                </label>
+                <textarea
+                  rows={3}
+                  placeholder="Leave blank to use automatic Play Store Data Safety deletion instructions"
+                  value={editing.dataDeletionInfo || ''}
+                  onChange={(e) => setEditing({ ...editing, dataDeletionInfo: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-mono"
+                />
+              </div>
+            </div>
+          </div>
+
           <div className="space-y-4 pt-1">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex flex-wrap items-center gap-5">
@@ -728,6 +1033,13 @@ export function AppsModule() {
                       setEditing({
                         ...app,
                         heroTitle: app.heroTitle || '',
+                        fullDescription: app.fullDescription || '',
+                        screenshotsJson: Array.isArray(app.screenshotsJson) ? app.screenshotsJson : [],
+                        changelogsJson: Array.isArray(app.changelogsJson) ? app.changelogsJson : [],
+                        privacyPolicy: app.privacyPolicy || '',
+                        dataDeletionInfo: app.dataDeletionInfo || '',
+                        supportEmail: app.supportEmail || '',
+                        linkedPageSlug: app.linkedPageSlug || '',
                         iconOnly: Boolean(app.iconOnly),
                         downloadLinksJson: deriveEditableLinks(app),
                       });
@@ -754,9 +1066,15 @@ export function AppsModule() {
       </div>
 
       <MediaPickerModal
-        open={mediaPickerOpen}
-        onClose={() => setMediaPickerOpen(false)}
-        onSelect={(url) => setEditing((prev) => ({ ...prev, iconUrl: url }))}
+        open={mediaTarget !== null}
+        onClose={() => setMediaTarget(null)}
+        onSelect={(url) => {
+          if (mediaTarget === 'screenshot') {
+            addScreenshotUrl(url);
+          } else {
+            setEditing((prev) => ({ ...prev, iconUrl: url }));
+          }
+        }}
       />
     </div>
   );

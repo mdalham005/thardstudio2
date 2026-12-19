@@ -198,7 +198,7 @@ export function AppsPage() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {filteredApps.map((app) => (
-              <AppCard key={app.id} id={app.slug} app={app} />
+              <AppCard key={app.id} id={app.slug} app={app} customPages={customPages} />
             ))}
           </div>
         )}

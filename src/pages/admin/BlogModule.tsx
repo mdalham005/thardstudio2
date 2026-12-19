@@ -64,8 +64,10 @@ import {
   type PostSeoMeta,
   serializePostDocument,
 } from '../../lib/postBlocks.ts';
+import { AppDownloadButtons } from '../../components/AppsShowcaseSection.tsx';
+import { DynamicIcon } from '../../components/Icons.tsx';
 import { renderSafeHtmlToReact, stripHtmlTags } from '../../lib/safeHtml.ts';
-import type { BlogPost, CustomPage } from '../../types/cms.ts';
+import type { AppItem, BlogPost, CustomPage } from '../../types/cms.ts';
 import { MediaPickerModal } from './MediaModule.tsx';
 
 function toLocalDatetimeInput(iso?: string | null): string {
@@ -120,6 +122,7 @@ export function BlogModule({
   const { authFetch, user } = useAuth();
   const [posts, setPosts] = useState<BlogPost[]>([]);
   const [pages, setPages] = useState<CustomPage[]>([]);
+  const [apps, setApps] = useState<AppItem[]>([]);
   const [filterPage, setFilterPage] = useState<string>('all');
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<Partial<BlogPost> | null>(null);
@@ -154,16 +157,22 @@ export function BlogModule({
     setError(null);
     try {
       const query = filterPage !== 'all' ? `?pageId=${encodeURIComponent(filterPage)}` : '';
-      const [postsRes, pagesRes] = await Promise.all([
+      const [postsRes, pagesRes, appsRes] = await Promise.all([
         authFetch(`/api/admin/blog${query}`),
         authFetch('/api/admin/pages'),
+        authFetch('/api/admin/apps'),
       ]);
       if (!postsRes.ok || !pagesRes.ok) {
         throw new Error('Failed to load posts and pages');
       }
-      const [postsData, pagesData] = await Promise.all([postsRes.json(), pagesRes.json()]);
+      const [postsData, pagesData, appsData] = await Promise.all([
+        postsRes.json(),
+        pagesRes.json(),
+        appsRes.ok ? appsRes.json() : Promise.resolve([]),
+      ]);
       setPosts(Array.isArray(postsData) ? postsData : []);
       setPages(Array.isArray(pagesData) ? pagesData : []);
+      setApps(Array.isArray(appsData) ? appsData : []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load posts and pages');
     } finally {
@@ -195,6 +204,7 @@ export function BlogModule({
       setError(null);
       setEditing({
         pageId,
+        linkedAppId: null,
         title: '',
         slug: '',
         category: 'Updates',
@@ -490,6 +500,7 @@ export function BlogModule({
         method,
         body: JSON.stringify({
           pageId: editing.pageId ?? null,
+          linkedAppId: editing.linkedAppId ?? null,
           title: editing.title || '',
           slug: cleanSlug,
           category: editing.category || 'Studio News',
@@ -683,7 +694,7 @@ export function BlogModule({
           <div className="space-y-5">
             {/* Post Info Card */}
             <div className="rounded-2xl border border-neutral-200 bg-white p-5 space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                 <div className="md:col-span-2">
                   <label className="block text-xs font-semibold text-neutral-700 mb-1">
                     Post Title
@@ -727,6 +738,28 @@ export function BlogModule({
                     {pages.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.title} (/{p.slug})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                    Link App (optional)
+                  </label>
+                  <select
+                    value={editing.linkedAppId ?? ''}
+                    onChange={(e) =>
+                      setEditing({
+                        ...editing,
+                        linkedAppId: e.target.value ? Number(e.target.value) : null,
+                      })
+                    }
+                    className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm bg-white"
+                  >
+                    <option value="">No linked app</option>
+                    {apps.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name || a.slug}
                       </option>
                     ))}
                   </select>
@@ -3965,6 +3998,50 @@ export function BlogModule({
                 )}
 
                 <PostBlocksView doc={doc} />
+
+                {editing.linkedAppId && (() => {
+                  const previewApp = apps.find((a) => a.id === editing.linkedAppId);
+                  if (!previewApp) return null;
+                  const appTitle = previewApp.name?.trim() || previewApp.slug;
+                  return (
+                    <div className="mt-10 rounded-[22px] border border-neutral-200/90 bg-[#fff9f6] p-5 space-y-4">
+                      <div className="flex items-start gap-4">
+                        {previewApp.iconUrl ? (
+                          <img
+                            src={previewApp.iconUrl}
+                            alt={`${appTitle} icon`}
+                            className="w-14 h-14 rounded-2xl object-cover shrink-0 shadow-[0_8px_20px_-6px_rgba(17,24,39,0.24)]"
+                          />
+                        ) : (
+                          <span
+                            className="w-14 h-14 rounded-2xl text-white inline-flex items-center justify-center shrink-0 shadow-[0_8px_20px_-6px_rgba(17,24,39,0.24)]"
+                            style={{ backgroundColor: previewApp.accentColor }}
+                          >
+                            <DynamicIcon name={previewApp.iconKey} className="w-6 h-6" />
+                          </span>
+                        )}
+                        <div className="min-w-0">
+                          {previewApp.category?.trim() && (
+                            <div className="text-[11px] font-semibold uppercase tracking-wide text-[#7c3aed]">
+                              {previewApp.category}
+                            </div>
+                          )}
+                          <div className="font-display text-lg font-bold text-neutral-950">
+                            {appTitle}
+                          </div>
+                          {previewApp.shortDescription?.trim() && (
+                            <p className="text-xs text-neutral-600 mt-1">
+                              {previewApp.shortDescription}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="pt-3 border-t border-black/[0.06]">
+                        <AppDownloadButtons app={previewApp} align="left" />
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           </div>
@@ -4119,6 +4196,14 @@ export function BlogModule({
                   </div>
                   <div className="text-xs text-neutral-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                     <span className="font-medium text-[#7c3aed]">{pageLabel(post.pageId)}</span>
+                    {post.linkedAppId && (() => {
+                      const linked = apps.find((a) => a.id === post.linkedAppId);
+                      return linked ? (
+                        <span className="px-1.5 py-0.5 rounded bg-violet-50 border border-violet-200/70 text-[10px] font-semibold text-[#7c3aed]">
+                          App: {linked.name || linked.slug}
+                        </span>
+                      ) : null;
+                    })()}
                     <span>·</span>
                     <span>{post.category}</span>
                     <span>·</span>

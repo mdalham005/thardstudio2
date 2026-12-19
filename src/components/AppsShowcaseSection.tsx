@@ -1,9 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
-import type { AppDownloadLink, AppItem } from '../types/cms.ts';
+import type { AppDownloadLink, AppItem, CustomPage } from '../types/cms.ts';
 import { DownloadButtonIcon, DynamicIcon } from './Icons.tsx';
 import { Reveal } from './Reveal.tsx';
+
+export function resolveAppDetailHref(app: AppItem, customPages: CustomPage[] = []): string {
+  const byPage = customPages.find((p) => p.status === 'published' && p.linkedAppId === app.id);
+  if (byPage) return `/${byPage.slug}`;
+  if (app.linkedPageSlug?.trim()) {
+    const slugMatch = customPages.find(
+      (p) => p.status === 'published' && p.slug === app.linkedPageSlug!.trim(),
+    );
+    if (slugMatch) return `/${slugMatch.slug}`;
+  }
+  return `/apps/${app.slug}`;
+}
 
 export function getAppDownloadLinks(app: AppItem): AppDownloadLink[] {
   if (Array.isArray(app.downloadLinksJson) && app.downloadLinksJson.length > 0) {
@@ -47,22 +59,89 @@ export function isSafeLinkHref(raw: string): boolean {
   }
 }
 
+export function AppDownloadButtons({
+  app,
+  align = 'left',
+}: {
+  app: AppItem;
+  align?: 'left' | 'center';
+}) {
+  const links = getAppDownloadLinks(app).filter((btn) => isSafeLinkHref(btn.url));
+  const accessibleName = app.name?.trim() || app.slug || 'App';
+  if (links.length === 0) return null;
+
+  return (
+    <div
+      className={`flex flex-wrap items-center gap-2.5 ${
+        align === 'center' ? 'justify-center' : ''
+      }`}
+    >
+      {links.map((btn, btnIdx) => {
+        const iconOnlyBtn = Boolean(btn.iconOnly) || !btn.label?.trim();
+        const isPrimary = btnIdx === 0;
+        const baseColor = isPrimary
+          ? 'bg-neutral-950 text-white hover:bg-neutral-800'
+          : 'bg-neutral-100 text-neutral-900 border border-neutral-200 hover:bg-neutral-200/70';
+
+        return (
+          <a
+            key={`${btn.iconKey}-${btn.label}-${btnIdx}`}
+            href={btn.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={btn.label?.trim() || `Download ${accessibleName}`}
+            title={btn.label?.trim() || undefined}
+            className={
+              iconOnlyBtn
+                ? `w-10 h-10 rounded-xl inline-flex items-center justify-center transition-colors shrink-0 ${baseColor}`
+                : `inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${baseColor}`
+            }
+          >
+            <DownloadButtonIcon name={btn.iconKey} className="w-4 h-4" />
+            {!iconOnlyBtn && <span>{btn.label}</span>}
+          </a>
+        );
+      })}
+    </div>
+  );
+}
+
 export function AppCard({
   app,
+  customPages = [],
   id,
   className = '',
 }: {
   app: AppItem;
+  customPages?: CustomPage[];
   id?: string;
   className?: string;
 }) {
-  const links = getAppDownloadLinks(app).filter((btn) => isSafeLinkHref(btn.url));
+  const navigate = useNavigate();
   const accessibleName = app.name?.trim() || app.slug || 'App';
+  const detailHref = resolveAppDetailHref(app, customPages);
+
+  const handleCardClick = (e: React.MouseEvent<HTMLElement>) => {
+    if ((e.target as HTMLElement).closest('a, button')) return;
+    navigate(detailHref);
+  };
+
+  const handleCardKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      navigate(detailHref);
+    }
+  };
 
   return (
     <article
       id={id}
-      className={`rounded-[20px] border border-neutral-200/90 bg-white p-4 sm:p-5 hover:-translate-y-1 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.16)] transition-all duration-200 flex flex-col justify-between gap-4 ${className}`}
+      role="link"
+      tabIndex={0}
+      aria-label={`View ${accessibleName} details`}
+      onClick={handleCardClick}
+      onKeyDown={handleCardKeyDown}
+      className={`group rounded-[20px] border border-neutral-200/90 bg-white p-4 sm:p-5 hover:-translate-y-1 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.16)] transition-all duration-200 flex flex-col justify-between gap-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7c3aed]/50 ${className}`}
     >
       {app.iconOnly ? (
         <div className="flex-1 flex items-center justify-center py-3">
@@ -71,6 +150,8 @@ export function AppCard({
               src={app.iconUrl}
               alt={`${accessibleName} icon`}
               referrerPolicy="no-referrer"
+              loading="lazy"
+              decoding="async"
               className="w-20 h-20 rounded-2xl object-cover ring-1 ring-black/[0.05] shadow-[0_10px_22px_-6px_rgba(17,24,39,0.24)]"
             />
           ) : (
@@ -91,6 +172,8 @@ export function AppCard({
                 src={app.iconUrl}
                 alt={`${accessibleName} icon`}
                 referrerPolicy="no-referrer"
+                loading="lazy"
+                decoding="async"
                 className="w-12 h-12 rounded-2xl object-cover shrink-0 ring-1 ring-black/[0.05] shadow-[0_6px_16px_-4px_rgba(17,24,39,0.22)]"
               />
             ) : (
@@ -104,7 +187,7 @@ export function AppCard({
             {(app.category?.trim() || app.name?.trim()) && (
               <div className="min-w-0">
                 {app.name?.trim() && (
-                  <h3 className="font-display text-xl font-bold tracking-tight text-neutral-950 truncate">
+                  <h3 className="font-display text-xl font-bold tracking-tight text-neutral-950 group-hover:text-[#7c3aed] transition-colors truncate">
                     {app.name}
                   </h3>
                 )}
@@ -125,40 +208,7 @@ export function AppCard({
         </div>
       )}
 
-      {links.length > 0 && (
-        <div
-          className={`flex flex-wrap items-center gap-2.5 ${
-            app.iconOnly ? 'justify-center' : ''
-          }`}
-        >
-          {links.map((btn, btnIdx) => {
-            const iconOnlyBtn = Boolean(btn.iconOnly) || !btn.label?.trim();
-            const isPrimary = btnIdx === 0;
-            const baseColor = isPrimary
-              ? 'bg-neutral-950 text-white hover:bg-neutral-800'
-              : 'bg-neutral-100 text-neutral-900 border border-neutral-200 hover:bg-neutral-200/70';
-
-            return (
-              <a
-                key={`${btn.iconKey}-${btn.label}-${btnIdx}`}
-                href={btn.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={btn.label?.trim() || `Download ${accessibleName}`}
-                title={btn.label?.trim() || undefined}
-                className={
-                  iconOnlyBtn
-                    ? `w-10 h-10 rounded-xl inline-flex items-center justify-center transition-colors shrink-0 ${baseColor}`
-                    : `inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${baseColor}`
-                }
-              >
-                <DownloadButtonIcon name={btn.iconKey} className="w-4 h-4" />
-                {!iconOnlyBtn && <span>{btn.label}</span>}
-              </a>
-            );
-          })}
-        </div>
-      )}
+      <AppDownloadButtons app={app} align={app.iconOnly ? 'center' : 'left'} />
     </article>
   );
 }
@@ -166,9 +216,11 @@ export function AppCard({
 export function AppsShowcaseSection({
   apps,
   brandName,
+  customPages = [],
 }: {
   apps: AppItem[];
   brandName: string;
+  customPages?: CustomPage[];
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -324,7 +376,7 @@ export function AppsShowcaseSection({
         className="relative grid grid-flow-col gap-4 auto-cols-[100%] md:auto-cols-[calc((100%-16px)/2)] overflow-x-auto scroll-smooth snap-x snap-mandatory pt-1 pb-1 focus:outline-none [scrollbar-width:thin]"
       >
         {apps.map((app) => (
-          <AppCard key={app.id} app={app} className="snap-start" />
+          <AppCard key={app.id} app={app} customPages={customPages} className="snap-start" />
         ))}
         </div>
       </Reveal>

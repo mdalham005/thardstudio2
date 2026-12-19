@@ -3,12 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import express from 'express';
-import { and, asc, count, desc, eq, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, isDbConfigured } from './src/db/index.ts';
 import { mockStore, nextMockId } from './src/db/mockStore.ts';
 import {
   apps,
+  betaSubscribers,
   blogPosts,
   contactMessages,
   customPages,
@@ -20,6 +21,7 @@ import {
   siteSettings,
   siteVisits,
   upcomingApps,
+  urlRedirects,
   users,
 } from './src/db/schema.ts';
 import { ensureSeeded } from './src/db/seed.ts';
@@ -46,7 +48,71 @@ if (!fs.existsSync(UPLOADS_DIR)) {
 
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '8mb' }));
-app.use('/uploads', express.static(UPLOADS_DIR));
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  next();
+});
+app.use(
+  '/uploads',
+  express.static(UPLOADS_DIR, {
+    maxAge: '7d',
+    immutable: false,
+  }),
+);
+
+// Sliding-window in-memory IP rate limiter
+const rateLimitBuckets = new Map<string, number[]>();
+
+function getClientIp(req: express.Request): string {
+  return (req.ip || req.socket.remoteAddress || 'unknown').toString();
+}
+
+function isRateLimited(key: string, maxAttempts: number, windowMs: number): boolean {
+  const now = Date.now();
+  const prev = rateLimitBuckets.get(key) || [];
+  const active = prev.filter((ts) => now - ts < windowMs);
+  if (active.length >= maxAttempts) {
+    rateLimitBuckets.set(key, active);
+    return true;
+  }
+  active.push(now);
+  rateLimitBuckets.set(key, active);
+  if (rateLimitBuckets.size > 5000) {
+    for (const [k, list] of rateLimitBuckets.entries()) {
+      if (list.every((ts) => now - ts >= windowMs)) {
+        rateLimitBuckets.delete(k);
+      }
+    }
+  }
+  return false;
+}
+
+function escapeXml(raw: string): string {
+  return (raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function escapeHtmlAttr(raw: string): string {
+  return (raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function toAbsoluteSeoUrl(origin: string, rawUrl?: string | null): string {
+  const val = (rawUrl || '').trim();
+  if (!val || val.startsWith('//')) return '';
+  if (/^https?:\/\//i.test(val)) return val;
+  if (val.startsWith('/')) return `${origin}${val}`;
+  return `${origin}/${val}`;
+}
 
 function parseIdParam(raw: unknown): number | null {
   const n = Number(raw);
@@ -94,11 +160,32 @@ function publishedFilter() {
 }
 
 // ---------- SEO SITEMAP & ROBOTS ----------
-app.get('/robots.txt', (req, res) => {
-  const origin = process.env['APP_URL'] || `${req.protocol}://${req.get('host')}`;
-  res.type('text/plain').send(
-    `User-agent: *\nAllow: /\nDisallow: /admin\nSitemap: ${origin.replace(/\/$/, '')}/sitemap.xml\n`,
+app.get('/robots.txt', async (req, res) => {
+  const origin = (process.env['APP_URL'] || `${req.protocol}://${req.get('host')}`).replace(
+    /\/$/,
+    '',
   );
+  const defaultRobots = `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\nSitemap: ${origin}/sitemap.xml\n`;
+  try {
+    let custom = '';
+    if (!isDbConfigured) {
+      custom = (mockStore.siteSettings.robotsTxt || '').trim();
+    } else {
+      await ensureSeeded();
+      const [site] = await db
+        .select({ robotsTxt: siteSettings.robotsTxt })
+        .from(siteSettings)
+        .limit(1);
+      custom = (site?.robotsTxt || '').trim();
+    }
+    res
+      .type('text/plain; charset=utf-8')
+      .set('Access-Control-Allow-Origin', '*')
+      .set('Cache-Control', 'public, max-age=300')
+      .send(custom ? `${custom}\n` : defaultRobots);
+  } catch {
+    res.type('text/plain; charset=utf-8').send(defaultRobots);
+  }
 });
 
 const DEFAULT_FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="g" x1="14.8" y1="13.8" x2="19.2" y2="18.2" gradientUnits="userSpaceOnUse"><stop stop-color="#8b5cf6"/><stop offset="1" stop-color="#f58a4f"/></linearGradient></defs><path d="M5 7.5C5 6.67 5.67 6 6.5 6H17.5C18.33 6 19 6.67 19 7.5C19 8.33 18.33 9 17.5 9H13.5V17.5C13.5 18.33 12.83 19 12 19C11.17 19 10.5 18.33 10.5 17.5V9H6.5C5.67 9 5 8.33 5 7.5Z" fill="#0a0a0a"/><circle cx="17" cy="16" r="2.2" fill="url(#g)"/></svg>`;
@@ -126,6 +213,135 @@ app.get('/favicon.ico', async (_req, res) => {
   }
 });
 
+app.get('/app-ads.txt', async (_req, res) => {
+  try {
+    let content = '';
+    if (!isDbConfigured) {
+      content = mockStore.siteSettings.appAdsTxt || '';
+    } else {
+      await ensureSeeded();
+      const [site] = await db
+        .select({ appAdsTxt: siteSettings.appAdsTxt })
+        .from(siteSettings)
+        .limit(1);
+      content = site?.appAdsTxt || '';
+    }
+    res
+      .type('text/plain; charset=utf-8')
+      .set('Access-Control-Allow-Origin', '*')
+      .set('Cache-Control', 'public, max-age=300')
+      .send(content);
+  } catch {
+    res.type('text/plain; charset=utf-8').send('');
+  }
+});
+
+app.get('/ads.txt', async (_req, res) => {
+  try {
+    let content = '';
+    if (!isDbConfigured) {
+      content = mockStore.siteSettings.adsTxt || '';
+    } else {
+      await ensureSeeded();
+      const [site] = await db
+        .select({ adsTxt: siteSettings.adsTxt })
+        .from(siteSettings)
+        .limit(1);
+      content = site?.adsTxt || '';
+    }
+    res
+      .type('text/plain; charset=utf-8')
+      .set('Access-Control-Allow-Origin', '*')
+      .set('Cache-Control', 'public, max-age=300')
+      .send(content);
+  } catch {
+    res.type('text/plain; charset=utf-8').send('');
+  }
+});
+
+app.get('/rss.xml', async (req, res) => {
+  try {
+    const origin = (process.env['APP_URL'] || `${req.protocol}://${req.get('host')}`).replace(
+      /\/$/,
+      '',
+    );
+    let brandName = 'Thard Studio';
+    let siteDesc = 'Thard Studio articles and releases.';
+    const items: string[] = [];
+
+    if (!isDbConfigured) {
+      brandName = mockStore.siteSettings.brandName;
+      siteDesc = mockStore.siteSettings.description;
+      const nowTime = Date.now();
+      const pageMap = new Map<number, string>(
+        mockStore.customPages.filter((pg) => pg.status === 'published').map((pg) => [pg.id, pg.slug]),
+      );
+      const posts = mockStore.blogPosts
+        .filter(
+          (p) =>
+            p.status === 'published' ||
+            (p.status === 'scheduled' && p.publishedAt.getTime() <= nowTime),
+        )
+        .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime())
+        .slice(0, 50);
+
+      for (const p of posts) {
+        let linkPath = `/blog/${encodeURIComponent(p.slug)}`;
+        if (p.pageId !== null) {
+          const parentSlug = pageMap.get(p.pageId);
+          if (!parentSlug) continue;
+          linkPath = `/${encodeURIComponent(parentSlug)}/${encodeURIComponent(p.slug)}`;
+        }
+        const fullLink = `${origin}${linkPath}`;
+        items.push(
+          `<item>\n<title>${escapeXml(p.title)}</title>\n<link>${escapeXml(fullLink)}</link>\n<guid isPermaLink="true">${escapeXml(fullLink)}</guid>\n<description>${escapeXml(p.excerpt)}</description>\n<category>${escapeXml(p.category)}</category>\n<pubDate>${p.publishedAt.toUTCString()}</pubDate>\n</item>`,
+        );
+      }
+    } else {
+      await ensureSeeded();
+      const [[site], pages, posts] = await Promise.all([
+        db.select().from(siteSettings).limit(1),
+        db
+          .select({ id: customPages.id, slug: customPages.slug })
+          .from(customPages)
+          .where(eq(customPages.status, 'published')),
+        db
+          .select()
+          .from(blogPosts)
+          .where(publishedFilter())
+          .orderBy(desc(blogPosts.publishedAt))
+          .limit(50),
+      ]);
+      if (site) {
+        brandName = site.brandName;
+        siteDesc = site.description;
+      }
+      const pageMap = new Map<number, string>(pages.map((pg) => [pg.id, pg.slug]));
+      for (const p of posts) {
+        let linkPath = `/blog/${encodeURIComponent(p.slug)}`;
+        if (p.pageId !== null) {
+          const parentSlug = pageMap.get(p.pageId);
+          if (!parentSlug) continue;
+          linkPath = `/${encodeURIComponent(parentSlug)}/${encodeURIComponent(p.slug)}`;
+        }
+        const fullLink = `${origin}${linkPath}`;
+        items.push(
+          `<item>\n<title>${escapeXml(p.title)}</title>\n<link>${escapeXml(fullLink)}</link>\n<guid isPermaLink="true">${escapeXml(fullLink)}</guid>\n<description>${escapeXml(p.excerpt)}</description>\n<category>${escapeXml(p.category)}</category>\n<pubDate>${p.publishedAt.toUTCString()}</pubDate>\n</item>`,
+        );
+      }
+    }
+
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">\n<channel>\n<title>${escapeXml(brandName)}</title>\n<link>${escapeXml(origin)}</link>\n<description>${escapeXml(siteDesc)}</description>\n<atom:link href="${escapeXml(origin)}/rss.xml" rel="self" type="application/rss+xml" />\n${items.join('\n')}\n</channel>\n</rss>`;
+    res
+      .type('application/rss+xml; charset=utf-8')
+      .set('Cache-Control', 'public, max-age=600')
+      .send(xml);
+  } catch (error) {
+    console.error('RSS generation failed:', error);
+    res.status(500).send('Failed to generate RSS feed');
+  }
+});
+
 app.get('/sitemap.xml', async (req, res) => {
   try {
     const origin = (process.env['APP_URL'] || `${req.protocol}://${req.get('host')}`).replace(
@@ -137,6 +353,7 @@ app.get('/sitemap.xml', async (req, res) => {
       const pages = [...mockStore.customPages]
         .filter((pg) => pg.status === 'published')
         .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
+      const visibleApps = mockStore.apps.filter((a) => a.visible !== false);
       const publishedPageMap = new Map<number, string>(pages.map((pg) => [pg.id, pg.slug]));
       const posts = mockStore.blogPosts
         .filter(
@@ -155,13 +372,23 @@ app.get('/sitemap.xml', async (req, res) => {
           `<url><loc>${origin}/blog/${encodeURIComponent(p.slug)}</loc><lastmod>${p.updatedAt.toISOString()}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>`,
         ];
       });
+      const appUrls = visibleApps.flatMap((a) => {
+        const s = encodeURIComponent(a.slug);
+        return [
+          `<url><loc>${origin}/apps/${s}</loc><changefreq>weekly</changefreq><priority>0.85</priority></url>`,
+          `<url><loc>${origin}/apps/${s}/privacy</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>`,
+          `<url><loc>${origin}/apps/${s}/delete-account</loc><changefreq>monthly</changefreq><priority>0.4</priority></url>`,
+        ];
+      });
       const urls = [
         `<url><loc>${origin}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>`,
         `<url><loc>${origin}/apps</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>`,
+        `<url><loc>${origin}/changelog</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>`,
         `<url><loc>${origin}/blog</loc><changefreq>daily</changefreq><priority>0.8</priority></url>`,
         ...(mockStore.siteSettings.privacyPolicyJson?.enabled !== false
           ? [`<url><loc>${origin}/privacy-policy</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>`]
           : []),
+        ...appUrls,
         ...pages.map(
           (pg) =>
             `<url><loc>${origin}/${encodeURIComponent(pg.slug)}</loc><lastmod>${pg.updatedAt.toISOString()}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`,
@@ -176,7 +403,7 @@ app.get('/sitemap.xml', async (req, res) => {
       return;
     }
     await ensureSeeded();
-    const [posts, pages] = await Promise.all([
+    const [posts, pages, visibleApps, [siteRow]] = await Promise.all([
       db
         .select({ slug: blogPosts.slug, pageId: blogPosts.pageId, updatedAt: blogPosts.updatedAt })
         .from(blogPosts)
@@ -187,6 +414,12 @@ app.get('/sitemap.xml', async (req, res) => {
         .from(customPages)
         .where(eq(customPages.status, 'published'))
         .orderBy(asc(customPages.sortOrder)),
+      db
+        .select({ slug: apps.slug })
+        .from(apps)
+        .where(eq(apps.visible, true))
+        .orderBy(asc(apps.sortOrder)),
+      db.select({ privacyPolicyJson: siteSettings.privacyPolicyJson }).from(siteSettings).limit(1),
     ]);
 
     const publishedPageMap = new Map<number, string>(pages.map((pg) => [pg.id, pg.slug]));
@@ -202,15 +435,24 @@ app.get('/sitemap.xml', async (req, res) => {
         `<url><loc>${origin}/blog/${encodeURIComponent(p.slug)}</loc><lastmod>${p.updatedAt.toISOString()}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>`,
       ];
     });
+    const appUrls = visibleApps.flatMap((a) => {
+      const s = encodeURIComponent(a.slug);
+      return [
+        `<url><loc>${origin}/apps/${s}</loc><changefreq>weekly</changefreq><priority>0.85</priority></url>`,
+        `<url><loc>${origin}/apps/${s}/privacy</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>`,
+        `<url><loc>${origin}/apps/${s}/delete-account</loc><changefreq>monthly</changefreq><priority>0.4</priority></url>`,
+      ];
+    });
 
-    const [siteRow] = await db.select({ privacyPolicyJson: siteSettings.privacyPolicyJson }).from(siteSettings).limit(1);
     const urls = [
       `<url><loc>${origin}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>`,
       `<url><loc>${origin}/apps</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>`,
+      `<url><loc>${origin}/changelog</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>`,
       `<url><loc>${origin}/blog</loc><changefreq>daily</changefreq><priority>0.8</priority></url>`,
       ...(siteRow?.privacyPolicyJson?.enabled !== false
         ? [`<url><loc>${origin}/privacy-policy</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>`]
         : []),
+      ...appUrls,
       ...pages.map(
         (pg) =>
           `<url><loc>${origin}/${encodeURIComponent(pg.slug)}</loc><lastmod>${pg.updatedAt.toISOString()}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`,
@@ -328,6 +570,111 @@ app.get('/api/public/site', async (_req, res) => {
   }
 });
 
+app.get('/api/public/apps/:slug', async (req, res) => {
+  try {
+    const slug = (req.params['slug'] || '').toLowerCase();
+    if (!isDbConfigured) {
+      const appItem = mockStore.apps.find((a) => a.slug.toLowerCase() === slug && a.visible !== false);
+      if (!appItem) {
+        res.status(404).json({ error: 'App not found' });
+        return;
+      }
+      const linkedPage =
+        mockStore.customPages.find(
+          (pg) =>
+            pg.status === 'published' &&
+            (pg.linkedAppId === appItem.id ||
+              (appItem.linkedPageSlug && pg.slug === appItem.linkedPageSlug)),
+        ) || null;
+      const relatedApps = mockStore.apps
+        .filter((a) => a.visible !== false && a.id !== appItem.id)
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
+        .slice(0, 4);
+      const nowTime = Date.now();
+      const needle = (appItem.name || appItem.slug).toLowerCase();
+      const allPublished = mockStore.blogPosts
+        .filter(
+          (p) =>
+            p.status === 'published' ||
+            (p.status === 'scheduled' && p.publishedAt.getTime() <= nowTime),
+        )
+        .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime());
+      const directLinkedPosts = allPublished.filter((p) => p.linkedAppId === appItem.id);
+      const otherRelatedPosts = allPublished.filter(
+        (p) =>
+          p.linkedAppId !== appItem.id &&
+          ((linkedPage && p.pageId === linkedPage.id) ||
+            p.title.toLowerCase().includes(needle) ||
+            p.excerpt.toLowerCase().includes(needle) ||
+            p.content.toLowerCase().includes(needle)),
+      );
+      const relatedPosts = [...directLinkedPosts, ...otherRelatedPosts].slice(0, 6);
+      res.json({ app: appItem, linkedPage, relatedApps, relatedPosts });
+      return;
+    }
+
+    await ensureSeeded();
+    const [appItem] = await db
+      .select()
+      .from(apps)
+      .where(and(eq(apps.slug, slug), eq(apps.visible, true)))
+      .limit(1);
+
+    if (!appItem) {
+      res.status(404).json({ error: 'App not found' });
+      return;
+    }
+
+    const publishedPages = await db
+      .select()
+      .from(customPages)
+      .where(eq(customPages.status, 'published'))
+      .orderBy(asc(customPages.sortOrder));
+
+    const linkedPage =
+      publishedPages.find(
+        (pg) =>
+          pg.linkedAppId === appItem.id ||
+          (appItem.linkedPageSlug && pg.slug === appItem.linkedPageSlug),
+      ) || null;
+
+    const relatedApps = await db
+      .select()
+      .from(apps)
+      .where(and(eq(apps.visible, true), ne(apps.id, appItem.id)))
+      .orderBy(asc(apps.sortOrder), asc(apps.id))
+      .limit(4);
+
+    const needle = `%${appItem.name || appItem.slug}%`;
+    const matchedPosts = await db
+      .select()
+      .from(blogPosts)
+      .where(
+        and(
+          publishedFilter(),
+          or(
+            eq(blogPosts.linkedAppId, appItem.id),
+            linkedPage ? eq(blogPosts.pageId, linkedPage.id) : sql`false`,
+            ilike(blogPosts.title, needle),
+            ilike(blogPosts.excerpt, needle),
+            ilike(blogPosts.content, needle),
+          ),
+        ),
+      )
+      .orderBy(desc(blogPosts.publishedAt))
+      .limit(12);
+
+    const directLinked = matchedPosts.filter((p) => p.linkedAppId === appItem.id);
+    const others = matchedPosts.filter((p) => p.linkedAppId !== appItem.id);
+    const relatedPosts = [...directLinked, ...others].slice(0, 6);
+
+    res.json({ app: appItem, linkedPage, relatedApps, relatedPosts });
+  } catch (error) {
+    console.error('Failed to load app detail:', error);
+    res.status(500).json({ error: 'Unable to load app details.' });
+  }
+});
+
 app.get('/api/public/pages/:slug', async (req, res) => {
   try {
     if (!isDbConfigured) {
@@ -339,6 +686,12 @@ app.get('/api/public/pages/:slug', async (req, res) => {
         res.status(404).json({ error: 'Page not found' });
         return;
       }
+      const linkedApp =
+        mockStore.apps.find(
+          (a) =>
+            a.visible !== false &&
+            (page.linkedAppId === a.id || a.linkedPageSlug === page.slug),
+        ) || null;
       const category = typeof req.query['category'] === 'string' ? req.query['category'].trim() : '';
       const pageNum = Math.max(1, Number(req.query['page'] || 1));
       const limit = Math.min(24, Math.max(1, Number(req.query['limit'] || 6)));
@@ -358,6 +711,7 @@ app.get('/api/public/pages/:slug', async (req, res) => {
       const offset = (pageNum - 1) * limit;
       res.json({
         page,
+        linkedApp,
         posts: filtered.slice(offset, offset + limit),
         categories,
         total: filtered.length,
@@ -390,7 +744,7 @@ app.get('/api/public/pages/:slug', async (req, res) => {
         ? and(baseCondition, eq(blogPosts.category, category))
         : baseCondition;
 
-    const [posts, [{ value: total }], catRows] = await Promise.all([
+    const [posts, [{ value: total }], catRows, visibleApps] = await Promise.all([
       db
         .select()
         .from(blogPosts)
@@ -404,10 +758,15 @@ app.get('/api/public/pages/:slug', async (req, res) => {
         .from(blogPosts)
         .where(baseCondition)
         .orderBy(asc(blogPosts.category)),
+      db.select().from(apps).where(eq(apps.visible, true)).orderBy(asc(apps.sortOrder)),
     ]);
+
+    const linkedApp =
+      visibleApps.find((a) => page.linkedAppId === a.id || a.linkedPageSlug === page.slug) || null;
 
     res.json({
       page,
+      linkedApp,
       posts,
       categories: catRows.map((c) => c.category),
       total,
@@ -422,10 +781,13 @@ app.get('/api/public/pages/:slug', async (req, res) => {
 
 app.get('/api/public/blog', async (req, res) => {
   try {
+    const category = typeof req.query['category'] === 'string' ? req.query['category'].trim() : '';
+    const q = typeof req.query['q'] === 'string' ? req.query['q'].trim().slice(0, 120) : '';
+    const page = Math.max(1, Number(req.query['page'] || 1));
+    const limit = Math.min(24, Math.max(1, Number(req.query['limit'] || 6)));
+    const offset = (page - 1) * limit;
+
     if (!isDbConfigured) {
-      const category = typeof req.query['category'] === 'string' ? req.query['category'].trim() : '';
-      const page = Math.max(1, Number(req.query['page'] || 1));
-      const limit = Math.min(24, Math.max(1, Number(req.query['limit'] || 6)));
       const nowTime = Date.now();
       const allPublished = mockStore.blogPosts
         .filter(
@@ -435,11 +797,20 @@ app.get('/api/public/blog', async (req, res) => {
         )
         .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime());
       const categories = Array.from(new Set(allPublished.map((p) => p.category))).sort();
-      const filtered =
+      let filtered =
         category && category !== 'All'
           ? allPublished.filter((p) => p.category === category)
           : allPublished;
-      const offset = (page - 1) * limit;
+      if (q) {
+        const needle = q.toLowerCase();
+        filtered = filtered.filter(
+          (p) =>
+            p.title.toLowerCase().includes(needle) ||
+            p.excerpt.toLowerCase().includes(needle) ||
+            p.category.toLowerCase().includes(needle) ||
+            p.content.toLowerCase().includes(needle),
+        );
+      }
       res.json({
         posts: filtered.slice(offset, offset + limit),
         categories,
@@ -450,16 +821,24 @@ app.get('/api/public/blog', async (req, res) => {
       return;
     }
     await ensureSeeded();
-    const category = typeof req.query['category'] === 'string' ? req.query['category'].trim() : '';
-    const page = Math.max(1, Number(req.query['page'] || 1));
-    const limit = Math.min(24, Math.max(1, Number(req.query['limit'] || 6)));
-    const offset = (page - 1) * limit;
 
     const baseCondition = and(publishedFilter(), isNull(blogPosts.pageId));
-    const whereClause =
-      category && category !== 'All'
-        ? and(baseCondition, eq(blogPosts.category, category))
-        : baseCondition;
+    const conditions = [baseCondition];
+    if (category && category !== 'All') {
+      conditions.push(eq(blogPosts.category, category));
+    }
+    if (q) {
+      const pattern = `%${q}%`;
+      conditions.push(
+        or(
+          ilike(blogPosts.title, pattern),
+          ilike(blogPosts.excerpt, pattern),
+          ilike(blogPosts.category, pattern),
+          ilike(blogPosts.content, pattern),
+        )!,
+      );
+    }
+    const whereClause = and(...conditions);
 
     const [posts, [{ value: total }], catRows] = await Promise.all([
       db
@@ -515,6 +894,10 @@ app.get('/api/public/blog/:slug', async (req, res) => {
         }
         parentPage = foundPage;
       }
+      const linkedApp =
+        post.linkedAppId !== null && post.linkedAppId !== undefined
+          ? mockStore.apps.find((a) => a.id === post.linkedAppId && a.visible !== false) || null
+          : null;
       const relatedPosts = mockStore.blogPosts
         .filter(
           (p) =>
@@ -524,7 +907,7 @@ app.get('/api/public/blog/:slug', async (req, res) => {
         )
         .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime())
         .slice(0, 3);
-      res.json({ post, page: parentPage, relatedPosts });
+      res.json({ post, page: parentPage, linkedApp, relatedPosts });
       return;
     }
     await ensureSeeded();
@@ -554,6 +937,16 @@ app.get('/api/public/blog/:slug', async (req, res) => {
       parentPage = foundPage;
     }
 
+    let linkedApp = null;
+    if (post.linkedAppId !== null && post.linkedAppId !== undefined) {
+      const [foundApp] = await db
+        .select()
+        .from(apps)
+        .where(and(eq(apps.id, post.linkedAppId), eq(apps.visible, true)))
+        .limit(1);
+      linkedApp = foundApp || null;
+    }
+
     const relatedPosts = await db
       .select()
       .from(blogPosts)
@@ -567,7 +960,7 @@ app.get('/api/public/blog/:slug', async (req, res) => {
       .orderBy(desc(blogPosts.publishedAt))
       .limit(3);
 
-    res.json({ post, page: parentPage, relatedPosts });
+    res.json({ post, page: parentPage, linkedApp, relatedPosts });
   } catch (error) {
     console.error('Failed to load article:', error);
     res.status(500).json({ error: 'Unable to load article.' });
@@ -579,15 +972,27 @@ const contactSchema = z.object({
   email: z.string().trim().email('Please enter a valid email address').max(160),
   subject: z.string().trim().min(2, 'Please enter a subject').max(200),
   message: z.string().trim().min(10, 'Message must be at least 10 characters').max(3000),
+  website: z.string().max(200).optional(), // silent anti-bot honeypot
 });
 
 app.post('/api/public/contact', async (req, res) => {
   try {
+    const ip = getClientIp(req);
+    if (isRateLimited(`contact:${ip}`, 8, 15 * 60 * 1000)) {
+      res.status(429).json({ error: 'Too many submissions. Please wait a few minutes before trying again.' });
+      return;
+    }
+
     const parsed = contactSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
         error: parsed.error.issues[0]?.message || 'Invalid form submission',
       });
+      return;
+    }
+
+    if (parsed.data.website && parsed.data.website.trim().length > 0) {
+      res.status(201).json({ message: 'Thank you! Your message has been received.' });
       return;
     }
 
@@ -625,6 +1030,100 @@ app.post('/api/public/contact', async (req, res) => {
   }
 });
 
+const waitlistSchema = z.object({
+  email: z.string().trim().email('Please enter a valid email address').max(160),
+  name: z.string().trim().max(100).default(''),
+  upcomingAppId: z.number().int().positive().nullable().optional(),
+  appName: z.string().trim().max(80).default('All Upcoming Releases'),
+  platform: z.string().trim().max(60).default('Android'),
+  website: z.string().max(200).optional(),
+});
+
+app.post('/api/public/waitlist', async (req, res) => {
+  try {
+    const ip = getClientIp(req);
+    if (isRateLimited(`waitlist:${ip}`, 10, 15 * 60 * 1000)) {
+      res.status(429).json({ error: 'Too many signup requests. Please wait a few minutes.' });
+      return;
+    }
+
+    const parsed = waitlistSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid waitlist signup' });
+      return;
+    }
+
+    if (parsed.data.website && parsed.data.website.trim().length > 0) {
+      res.status(201).json({ message: "You're on the beta waitlist! We'll reach out with early access." });
+      return;
+    }
+
+    const cleanEmail = parsed.data.email.toLowerCase();
+    const targetAppId = parsed.data.upcomingAppId ?? null;
+
+    if (!isDbConfigured) {
+      const duplicate = mockStore.betaSubscribers.find(
+        (s) => s.email.toLowerCase() === cleanEmail && (s.upcomingAppId ?? null) === targetAppId,
+      );
+      if (duplicate) {
+        res.status(200).json({
+          message: "You're already on the early-access list!",
+          alreadySubscribed: true,
+        });
+        return;
+      }
+      const created = {
+        id: nextMockId(),
+        email: cleanEmail,
+        name: parsed.data.name,
+        upcomingAppId: targetAppId,
+        appName: parsed.data.appName || 'All Upcoming Releases',
+        platform: parsed.data.platform || 'Android',
+        createdAt: new Date(),
+      };
+      mockStore.betaSubscribers.unshift(created);
+      res.status(201).json({
+        message: "You're on the beta waitlist! We'll reach out with early access.",
+        id: created.id,
+      });
+      return;
+    }
+
+    await ensureSeeded();
+    const existingRows = await db
+      .select({ id: betaSubscribers.id, upcomingAppId: betaSubscribers.upcomingAppId })
+      .from(betaSubscribers)
+      .where(sql`lower(${betaSubscribers.email}) = ${cleanEmail}`);
+    const duplicate = existingRows.find((r) => (r.upcomingAppId ?? null) === targetAppId);
+    if (duplicate) {
+      res.status(200).json({
+        message: "You're already on the early-access list!",
+        alreadySubscribed: true,
+      });
+      return;
+    }
+
+    const [created] = await db
+      .insert(betaSubscribers)
+      .values({
+        email: cleanEmail,
+        name: parsed.data.name,
+        upcomingAppId: targetAppId,
+        appName: parsed.data.appName || 'All Upcoming Releases',
+        platform: parsed.data.platform || 'Android',
+      })
+      .returning();
+
+    res.status(201).json({
+      message: "You're on the beta waitlist! We'll reach out with early access.",
+      id: created.id,
+    });
+  } catch (error) {
+    console.error('Waitlist signup failed:', error);
+    res.status(500).json({ error: 'Unable to join waitlist right now.' });
+  }
+});
+
 app.post('/api/public/visit', async (req, res) => {
   try {
     const rawPath = typeof req.body?.path === 'string' ? req.body.path.slice(0, 200) : '/';
@@ -657,6 +1156,11 @@ const loginSchema = z.object({
 
 app.post('/api/auth/login', async (req, res) => {
   try {
+    const ip = getClientIp(req);
+    if (isRateLimited(`login:${ip}`, 12, 15 * 60 * 1000)) {
+      res.status(429).json({ error: 'Too many login attempts. Please wait 15 minutes and try again.' });
+      return;
+    }
     await ensureSeeded();
     const parsed = loginSchema.safeParse(req.body);
     const rawName = parsed.success
@@ -824,6 +1328,8 @@ app.get('/api/admin/dashboard', requireAuth, async (req: AuthRequest, res) => {
           totalVisits: mockStore.siteVisits.length,
           totalApps: mockStore.apps.length,
           totalMedia: mockStore.mediaItems.length,
+          totalBetaSubscribers: isAdmin ? mockStore.betaSubscribers.length : 0,
+          totalRedirects: isAdmin ? mockStore.urlRedirects.length : 0,
         },
         recentMessages,
         recentPosts,
@@ -840,6 +1346,8 @@ app.get('/api/admin/dashboard', requireAuth, async (req: AuthRequest, res) => {
       [{ value: totalVisits }],
       [{ value: totalApps }],
       [{ value: totalMedia }],
+      [{ value: totalBetaSubscribers }],
+      [{ value: totalRedirects }],
       recentMessages,
       recentPosts,
     ] = await Promise.all([
@@ -852,6 +1360,8 @@ app.get('/api/admin/dashboard', requireAuth, async (req: AuthRequest, res) => {
       db.select({ value: count() }).from(siteVisits),
       db.select({ value: count() }).from(apps),
       db.select({ value: count() }).from(mediaItems),
+      isAdmin ? db.select({ value: count() }).from(betaSubscribers) : Promise.resolve([{ value: 0 }]),
+      isAdmin ? db.select({ value: count() }).from(urlRedirects) : Promise.resolve([{ value: 0 }]),
       isAdmin
         ? db.select().from(contactMessages).orderBy(desc(contactMessages.createdAt)).limit(5)
         : Promise.resolve([]),
@@ -867,6 +1377,8 @@ app.get('/api/admin/dashboard', requireAuth, async (req: AuthRequest, res) => {
         totalVisits,
         totalApps,
         totalMedia,
+        totalBetaSubscribers,
+        totalRedirects,
       },
       recentMessages,
       recentPosts,
@@ -884,6 +1396,7 @@ const siteVisibilitySchema = z.object({
   logoStripVisible: z.boolean().optional(),
   appsVisible: z.boolean().optional(),
   upcomingAppsVisible: z.boolean().optional(),
+  waitlistVisible: z.boolean().optional(),
   howWeWorkVisible: z.boolean().optional(),
   servicesVisible: z.boolean().optional(),
   pricingVisible: z.boolean().optional(),
@@ -967,6 +1480,7 @@ const siteSettingsSchema = z.object({
   logoStripVisible: z.boolean().default(true),
   appsVisible: z.boolean().default(true),
   upcomingAppsVisible: z.boolean().default(true),
+  waitlistVisible: z.boolean().default(true),
   howWeWorkVisible: z.boolean().default(true),
   servicesVisible: z.boolean().default(true),
   pricingVisible: z.boolean().default(true),
@@ -984,6 +1498,15 @@ const siteSettingsSchema = z.object({
   headerConfigJson: headerConfigSchema.nullable().optional(),
   footerConfigJson: footerConfigSchema.nullable().optional(),
   privacyPolicyJson: privacyPolicySchema.nullable().optional(),
+  appAdsTxt: z.string().max(20000).default(''),
+  adsTxt: z.string().max(20000).default(''),
+  robotsTxt: z.string().max(20000).default(''),
+});
+
+const seoFilesSchema = z.object({
+  appAdsTxt: z.string().max(20000).default(''),
+  adsTxt: z.string().max(20000).default(''),
+  robotsTxt: z.string().max(20000).default(''),
 });
 
 const headerFooterUpdateSchema = z.object({
@@ -1115,6 +1638,47 @@ app.patch('/api/admin/site/privacy', requireAuth, requireAdmin, async (req, res)
   } catch (error) {
     console.error('Update privacy policy failed:', error);
     res.status(500).json({ error: 'Failed to update privacy policy' });
+  }
+});
+
+app.patch('/api/admin/site/seo-files', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const parsed = seoFilesSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid SEO file content' });
+      return;
+    }
+    if (!isDbConfigured) {
+      mockStore.siteSettings = {
+        ...mockStore.siteSettings,
+        appAdsTxt: parsed.data.appAdsTxt,
+        adsTxt: parsed.data.adsTxt,
+        robotsTxt: parsed.data.robotsTxt,
+        updatedAt: new Date(),
+      };
+      res.json(mockStore.siteSettings);
+      return;
+    }
+    await ensureSeeded();
+    const [existing] = await db.select().from(siteSettings).limit(1);
+    if (!existing) {
+      res.status(404).json({ error: 'Site settings record not found' });
+      return;
+    }
+    const [updated] = await db
+      .update(siteSettings)
+      .set({
+        appAdsTxt: parsed.data.appAdsTxt,
+        adsTxt: parsed.data.adsTxt,
+        robotsTxt: parsed.data.robotsTxt,
+        updatedAt: new Date(),
+      })
+      .where(eq(siteSettings.id, existing.id))
+      .returning();
+    res.json(updated);
+  } catch (error) {
+    console.error('Update SEO/ads files failed:', error);
+    res.status(500).json({ error: 'Failed to update ads.txt / app-ads.txt / robots.txt' });
   }
 });
 
@@ -1293,6 +1857,12 @@ const appDownloadLinkSchema = z.object({
   iconOnly: z.boolean().default(false),
 });
 
+const appChangelogItemSchema = z.object({
+  version: z.string().trim().min(1).max(40),
+  releaseDate: z.string().trim().max(40).default(''),
+  notes: z.string().trim().min(1).max(1000),
+});
+
 const appItemSchema = z
   .object({
     name: z.string().trim().max(80).default(''),
@@ -1300,14 +1870,20 @@ const appItemSchema = z
     slug: z.string().trim().min(1).max(80),
     category: z.string().trim().max(60).default(''),
     shortDescription: z.string().trim().max(300).default(''),
+    fullDescription: z.string().trim().max(20000).default(''),
     iconKey: z.string().trim().min(1).max(40).default('sparkles'),
     iconUrl: safeUrlSchema.nullable().optional(),
     iconOnly: z.boolean().default(false),
     accentColor: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, 'Use hex color like #7c3aed'),
     screenshotsJson: z.array(safeUrlSchema).default([]),
+    changelogsJson: z.array(appChangelogItemSchema).default([]),
     appStoreUrl: safeUrlSchema.default(''),
     playStoreUrl: safeUrlSchema.default(''),
     downloadLinksJson: z.array(appDownloadLinkSchema).default([]),
+    privacyPolicy: z.string().trim().max(30000).default(''),
+    dataDeletionInfo: z.string().trim().max(20000).default(''),
+    supportEmail: z.string().trim().max(160).default(''),
+    linkedPageSlug: z.string().trim().max(100).default(''),
     featuredInHero: z.boolean().default(true),
     visible: z.boolean().default(true),
     sortOrder: z.number().int().default(0),
@@ -1954,6 +2530,10 @@ app.delete('/api/admin/pricing/:id', requireAuth, requireAdmin, async (req, res)
 // ---------- CUSTOM PAGES MANAGER ----------
 const RESERVED_SLUGS = new Set([
   'apps',
+  'changelog',
+  'app-ads.txt',
+  'ads.txt',
+  'rss.xml',
   'privacy',
   'privacy-policy',
   'blog',
@@ -1979,6 +2559,7 @@ const customPageSchema = z.object({
   body: z.string().trim().max(20000).default(''),
   coverImage: safeUrlSchema.nullable().optional(),
   coverSize: z.enum(['sm', 'md', 'lg', 'full']).default('md'),
+  linkedAppId: z.number().int().positive().nullable().optional(),
   showInNav: z.boolean().default(true),
   status: z.enum(['draft', 'published']).default('published'),
   seoTitle: z.string().trim().min(2).max(120),
@@ -2042,6 +2623,7 @@ app.post('/api/admin/pages', requireAuth, requireAdmin, async (req, res) => {
         id: nextMockId(),
         ...parsed.data,
         coverImage: parsed.data.coverImage || null,
+        linkedAppId: parsed.data.linkedAppId ?? null,
         createdAt: new Date(),
         updatedAt: new Date(),
       };
@@ -2052,7 +2634,11 @@ app.post('/api/admin/pages', requireAuth, requireAdmin, async (req, res) => {
     await ensureSeeded();
     const [created] = await db
       .insert(customPages)
-      .values({ ...parsed.data, coverImage: parsed.data.coverImage || null })
+      .values({
+        ...parsed.data,
+        coverImage: parsed.data.coverImage || null,
+        linkedAppId: parsed.data.linkedAppId ?? null,
+      })
       .returning();
     res.status(201).json(created);
   } catch (error) {
@@ -2087,6 +2673,7 @@ app.put('/api/admin/pages/:id', requireAuth, requireAdmin, async (req, res) => {
         ...mockStore.customPages[idx],
         ...parsed.data,
         coverImage: parsed.data.coverImage || null,
+        linkedAppId: parsed.data.linkedAppId ?? null,
         updatedAt: new Date(),
       };
       mockStore.customPages[idx] = updated;
@@ -2099,6 +2686,7 @@ app.put('/api/admin/pages/:id', requireAuth, requireAdmin, async (req, res) => {
       .set({
         ...parsed.data,
         coverImage: parsed.data.coverImage || null,
+        linkedAppId: parsed.data.linkedAppId ?? null,
         updatedAt: new Date(),
       })
       .where(eq(customPages.id, id))
@@ -2140,6 +2728,7 @@ app.delete('/api/admin/pages/:id', requireAuth, requireAdmin, async (req, res) =
 // ---------- BLOG / POSTS MANAGER (ADMIN & EDITOR) ----------
 const blogSchema = z.object({
   pageId: z.number().int().nullable().optional(),
+  linkedAppId: z.number().int().positive().nullable().optional(),
   title: z.string().trim().min(2).max(180),
   slug: z
     .string()
@@ -2214,6 +2803,13 @@ app.post('/api/admin/blog', requireAuth, async (req, res) => {
           return;
         }
       }
+      if (parsed.data.linkedAppId !== undefined && parsed.data.linkedAppId !== null) {
+        const appExists = mockStore.apps.some((a) => a.id === parsed.data.linkedAppId);
+        if (!appExists) {
+          res.status(400).json({ error: 'Selected linked app does not exist' });
+          return;
+        }
+      }
       if (mockStore.blogPosts.some((p) => p.slug === parsed.data.slug)) {
         res.status(409).json({ error: 'Failed to create post (ensure slug is unique)' });
         return;
@@ -2222,6 +2818,7 @@ app.post('/api/admin/blog', requireAuth, async (req, res) => {
         id: nextMockId(),
         ...parsed.data,
         pageId: parsed.data.pageId ?? null,
+        linkedAppId: parsed.data.linkedAppId ?? null,
         authorAvatar: parsed.data.authorAvatar || null,
         publishedAt: resolvedPubDate,
         createdAt: new Date(),
@@ -2243,11 +2840,23 @@ app.post('/api/admin/blog', requireAuth, async (req, res) => {
         return;
       }
     }
+    if (parsed.data.linkedAppId !== undefined && parsed.data.linkedAppId !== null) {
+      const [appExists] = await db
+        .select({ id: apps.id })
+        .from(apps)
+        .where(eq(apps.id, parsed.data.linkedAppId))
+        .limit(1);
+      if (!appExists) {
+        res.status(400).json({ error: 'Selected linked app does not exist' });
+        return;
+      }
+    }
     const [created] = await db
       .insert(blogPosts)
       .values({
         ...parsed.data,
         pageId: parsed.data.pageId ?? null,
+        linkedAppId: parsed.data.linkedAppId ?? null,
         authorAvatar: parsed.data.authorAvatar || null,
         publishedAt: resolvedPubDate,
       })
@@ -2282,6 +2891,13 @@ app.put('/api/admin/blog/:id', requireAuth, async (req, res) => {
           return;
         }
       }
+      if (parsed.data.linkedAppId !== undefined && parsed.data.linkedAppId !== null) {
+        const appExists = mockStore.apps.some((a) => a.id === parsed.data.linkedAppId);
+        if (!appExists) {
+          res.status(400).json({ error: 'Selected linked app does not exist' });
+          return;
+        }
+      }
       const idx = mockStore.blogPosts.findIndex((p) => p.id === id);
       if (idx === -1) {
         res.status(404).json({ error: 'Post not found' });
@@ -2295,6 +2911,7 @@ app.put('/api/admin/blog/:id', requireAuth, async (req, res) => {
         ...mockStore.blogPosts[idx],
         ...parsed.data,
         pageId: parsed.data.pageId ?? null,
+        linkedAppId: parsed.data.linkedAppId ?? null,
         authorAvatar: parsed.data.authorAvatar || null,
         publishedAt: resolvedPubDate,
         updatedAt: new Date(),
@@ -2315,11 +2932,23 @@ app.put('/api/admin/blog/:id', requireAuth, async (req, res) => {
         return;
       }
     }
+    if (parsed.data.linkedAppId !== undefined && parsed.data.linkedAppId !== null) {
+      const [appExists] = await db
+        .select({ id: apps.id })
+        .from(apps)
+        .where(eq(apps.id, parsed.data.linkedAppId))
+        .limit(1);
+      if (!appExists) {
+        res.status(400).json({ error: 'Selected linked app does not exist' });
+        return;
+      }
+    }
     const [updated] = await db
       .update(blogPosts)
       .set({
         ...parsed.data,
         pageId: parsed.data.pageId ?? null,
+        linkedAppId: parsed.data.linkedAppId ?? null,
         authorAvatar: parsed.data.authorAvatar || null,
         publishedAt: resolvedPubDate,
         updatedAt: new Date(),
@@ -2801,23 +3430,750 @@ app.delete('/api/admin/users/:id', requireAuth, requireAdmin, async (req: AuthRe
   }
 });
 
+// ---------- BETA WAITLIST (ADMIN) ----------
+app.get('/api/admin/waitlist', requireAuth, requireAdmin, async (_req, res) => {
+  if (!isDbConfigured) {
+    res.json(
+      [...mockStore.betaSubscribers].sort(
+        (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+      ),
+    );
+    return;
+  }
+  await ensureSeeded();
+  const rows = await db
+    .select()
+    .from(betaSubscribers)
+    .orderBy(desc(betaSubscribers.createdAt));
+  res.json(rows);
+});
+
+app.get('/api/admin/waitlist/export', requireAuth, requireAdmin, async (_req, res) => {
+  try {
+    if (isDbConfigured) await ensureSeeded();
+    const rows = !isDbConfigured
+      ? [...mockStore.betaSubscribers].sort(
+          (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+        )
+      : await db.select().from(betaSubscribers).orderBy(desc(betaSubscribers.createdAt));
+    const header = ['ID', 'Email', 'Name', 'App', 'Platform', 'Signed Up At']
+      .map(escapeCsvCell)
+      .join(',');
+    const lines = rows.map((r) =>
+      [r.id, r.email, r.name, r.appName, r.platform, r.createdAt.toISOString()]
+        .map(escapeCsvCell)
+        .join(','),
+    );
+    res
+      .header('Content-Type', 'text/csv; charset=utf-8')
+      .header('Content-Disposition', 'attachment; filename="thard-studio-beta-testers.csv"')
+      .send([header, ...lines].join('\n'));
+  } catch {
+    res.status(500).json({ error: 'Failed to export waitlist CSV' });
+  }
+});
+
+app.delete('/api/admin/waitlist/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid subscriber ID' });
+      return;
+    }
+    if (!isDbConfigured) {
+      mockStore.betaSubscribers = mockStore.betaSubscribers.filter((s) => s.id !== id);
+      res.status(204).end();
+      return;
+    }
+    await db.delete(betaSubscribers).where(eq(betaSubscribers.id, id));
+    res.status(204).end();
+  } catch {
+    res.status(500).json({ error: 'Failed to delete subscriber' });
+  }
+});
+
+// ---------- URL REDIRECTS MANAGER (ADMIN) ----------
+const redirectSchema = z.object({
+  fromPath: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .transform((v) => {
+      const withSlash = v.startsWith('/') ? v : `/${v}`;
+      return withSlash.length > 1 ? withSlash.replace(/\/+$/, '') : withSlash;
+    })
+    .refine((v) => !v.startsWith('//') && !v.startsWith('/api/') && !v.startsWith('/admin'), {
+      message: 'Redirect source path cannot target /api or /admin routes',
+    }),
+  toPath: safeUrlSchema.refine((u) => u.length > 0, { message: 'Destination URL is required' }),
+  statusCode: z.union([z.literal(301), z.literal(302)]).default(301),
+});
+
+app.get('/api/admin/redirects', requireAuth, requireAdmin, async (_req, res) => {
+  if (!isDbConfigured) {
+    res.json([...mockStore.urlRedirects].sort((a, b) => b.id - a.id));
+    return;
+  }
+  await ensureSeeded();
+  const rows = await db.select().from(urlRedirects).orderBy(desc(urlRedirects.id));
+  res.json(rows);
+});
+
+app.post('/api/admin/redirects', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const parsed = redirectSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid redirect payload' });
+      return;
+    }
+    if (parsed.data.fromPath === parsed.data.toPath) {
+      res.status(400).json({ error: 'Source and destination paths cannot be identical' });
+      return;
+    }
+    if (!isDbConfigured) {
+      if (mockStore.urlRedirects.some((r) => r.fromPath === parsed.data.fromPath)) {
+        res.status(409).json({ error: 'A redirect from that path already exists' });
+        return;
+      }
+      const created = {
+        id: nextMockId(),
+        ...parsed.data,
+        hits: 0,
+        createdAt: new Date(),
+      };
+      mockStore.urlRedirects.unshift(created);
+      res.status(201).json(created);
+      return;
+    }
+    await ensureSeeded();
+    const [created] = await db.insert(urlRedirects).values(parsed.data).returning();
+    res.status(201).json(created);
+  } catch (error) {
+    console.error('Create redirect failed:', error);
+    res.status(500).json({ error: 'Failed to create redirect (ensure source path is unique)' });
+  }
+});
+
+app.delete('/api/admin/redirects/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid redirect ID' });
+      return;
+    }
+    if (!isDbConfigured) {
+      mockStore.urlRedirects = mockStore.urlRedirects.filter((r) => r.id !== id);
+      res.status(204).end();
+      return;
+    }
+    await db.delete(urlRedirects).where(eq(urlRedirects.id, id));
+    res.status(204).end();
+  } catch {
+    res.status(500).json({ error: 'Failed to delete redirect' });
+  }
+});
+
+// ---------- SITE BACKUP EXPORT (ADMIN) ----------
+app.get('/api/admin/backup/export', requireAuth, requireAdmin, async (_req, res) => {
+  try {
+    const exportedAt = new Date().toISOString();
+    const dateStamp = exportedAt.slice(0, 10);
+    if (!isDbConfigured) {
+      const payload = {
+        exportedAt,
+        version: 1,
+        siteSettings: mockStore.siteSettings,
+        heroSettings: mockStore.heroSettings,
+        offerSettings: mockStore.offerSettings,
+        apps: mockStore.apps,
+        upcomingApps: mockStore.upcomingApps,
+        sectionsItems: mockStore.sectionsItems,
+        pricingPlans: mockStore.pricingPlans,
+        customPages: mockStore.customPages,
+        blogPosts: mockStore.blogPosts,
+        contactMessages: mockStore.contactMessages,
+        betaSubscribers: mockStore.betaSubscribers,
+        urlRedirects: mockStore.urlRedirects,
+        mediaItems: mockStore.mediaItems,
+        users: mockStore.users.map((u) => ({
+          id: u.id,
+          name: u.name,
+          email: u.email,
+          role: u.role,
+          avatarUrl: u.avatarUrl,
+          createdAt: u.createdAt,
+        })),
+      };
+      res
+        .header('Content-Type', 'application/json; charset=utf-8')
+        .header('Content-Disposition', `attachment; filename="thard-studio-backup-${dateStamp}.json"`)
+        .send(JSON.stringify(payload, null, 2));
+      return;
+    }
+
+    await ensureSeeded();
+    const [
+      [site],
+      [hero],
+      [offer],
+      appRows,
+      upcomingRows,
+      sectionRows,
+      planRows,
+      pageRows,
+      postRows,
+      msgRows,
+      subRows,
+      redirectRows,
+      mediaRows,
+      userRows,
+    ] = await Promise.all([
+      db.select().from(siteSettings).limit(1),
+      db.select().from(heroSettings).limit(1),
+      db.select().from(offerSettings).limit(1),
+      db.select().from(apps).orderBy(asc(apps.sortOrder)),
+      db.select().from(upcomingApps).orderBy(asc(upcomingApps.sortOrder)),
+      db.select().from(sectionsItems).orderBy(asc(sectionsItems.sortOrder)),
+      db.select().from(pricingPlans).orderBy(asc(pricingPlans.sortOrder)),
+      db.select().from(customPages).orderBy(asc(customPages.sortOrder)),
+      db.select().from(blogPosts).orderBy(desc(blogPosts.updatedAt)),
+      db.select().from(contactMessages).orderBy(desc(contactMessages.createdAt)),
+      db.select().from(betaSubscribers).orderBy(desc(betaSubscribers.createdAt)),
+      db.select().from(urlRedirects).orderBy(desc(urlRedirects.id)),
+      db.select().from(mediaItems).orderBy(desc(mediaItems.createdAt)),
+      db
+        .select({
+          id: users.id,
+          name: users.name,
+          email: users.email,
+          role: users.role,
+          avatarUrl: users.avatarUrl,
+          createdAt: users.createdAt,
+        })
+        .from(users)
+        .orderBy(asc(users.id)),
+    ]);
+
+    const payload = {
+      exportedAt,
+      version: 1,
+      siteSettings: site,
+      heroSettings: hero,
+      offerSettings: offer,
+      apps: appRows,
+      upcomingApps: upcomingRows,
+      sectionsItems: sectionRows,
+      pricingPlans: planRows,
+      customPages: pageRows,
+      blogPosts: postRows,
+      contactMessages: msgRows,
+      betaSubscribers: subRows,
+      urlRedirects: redirectRows,
+      mediaItems: mediaRows,
+      users: userRows,
+    };
+    res
+      .header('Content-Type', 'application/json; charset=utf-8')
+      .header('Content-Disposition', `attachment; filename="thard-studio-backup-${dateStamp}.json"`)
+      .send(JSON.stringify(payload, null, 2));
+  } catch (error) {
+    console.error('Backup export failed:', error);
+    res.status(500).json({ error: 'Failed to export backup' });
+  }
+});
+
 app.all('/api/*', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found' });
+});
+
+// ---------- REDIRECT MIDDLEWARE & SSR OPENGRAPH INJECTION ----------
+interface SsrSeoMeta {
+  title: string;
+  description: string;
+  image: string;
+  url: string;
+  type: 'website' | 'article';
+  siteName: string;
+}
+
+async function resolveSeoPayload(req: express.Request): Promise<SsrSeoMeta> {
+  const origin = (process.env['APP_URL'] || `${req.protocol}://${req.get('host')}`).replace(
+    /\/$/,
+    '',
+  );
+  const reqPath = req.path === '/' ? '/' : req.path.replace(/\/+$/, '');
+  const fullUrl = `${origin}${reqPath === '/' ? '' : reqPath}`;
+
+  let siteName = 'Thard Studio';
+  let defaultTitle = 'Thard Studio — Apps That Make Everyday Life Smarter and Easier';
+  let defaultDesc =
+    'Thard Studio creates innovative, user-friendly apps that make everyday life smarter, easier, and enjoyable. Discover, explore & enjoy daily!';
+  let defaultImage = '';
+
+  try {
+    if (!isDbConfigured) {
+      const site = mockStore.siteSettings;
+      siteName = site.brandName || siteName;
+      defaultTitle = site.seoTitle || site.brandName || defaultTitle;
+      defaultDesc = site.seoDescription || site.description || defaultDesc;
+      defaultImage = toAbsoluteSeoUrl(origin, site.logoUrl);
+
+      if (reqPath === '/apps') {
+        return {
+          title: `Apps — ${siteName}`,
+          description: `Explore every mobile app crafted by ${siteName}.`,
+          image: defaultImage,
+          url: fullUrl,
+          type: 'website',
+          siteName,
+        };
+      }
+      if (reqPath === '/changelog') {
+        return {
+          title: `Changelog & Releases — ${siteName}`,
+          description: `Latest release notes and updates across ${siteName} apps.`,
+          image: defaultImage,
+          url: fullUrl,
+          type: 'website',
+          siteName,
+        };
+      }
+      if (reqPath === '/blog') {
+        return {
+          title: `Blog — ${siteName}`,
+          description: 'Stories on mobile product design, everyday software craft, and studio updates.',
+          image: defaultImage,
+          url: fullUrl,
+          type: 'website',
+          siteName,
+        };
+      }
+      if (reqPath === '/privacy-policy') {
+        const pp = site.privacyPolicyJson;
+        return {
+          title: pp?.seoTitle || `${pp?.title || 'Privacy Policy'} — ${siteName}`,
+          description: pp?.seoDescription || pp?.subtitle || defaultDesc,
+          image: defaultImage,
+          url: fullUrl,
+          type: 'website',
+          siteName,
+        };
+      }
+      const appSubMatch = /^\/apps\/([^/]+)(?:\/(privacy|delete-account))?$/.exec(reqPath);
+      if (appSubMatch) {
+        const appSlug = decodeURIComponent(appSubMatch[1]).toLowerCase();
+        const subRoute = appSubMatch[2];
+        const foundApp = mockStore.apps.find((a) => a.slug.toLowerCase() === appSlug);
+        if (foundApp) {
+          const appImg = toAbsoluteSeoUrl(origin, foundApp.screenshotsJson?.[0] || foundApp.iconUrl);
+          if (subRoute === 'privacy') {
+            return {
+              title: `${foundApp.name || foundApp.slug} Privacy Policy — ${siteName}`,
+              description: `Privacy Policy and data handling practices for ${foundApp.name || foundApp.slug}.`,
+              image: appImg || defaultImage,
+              url: fullUrl,
+              type: 'website',
+              siteName,
+            };
+          }
+          if (subRoute === 'delete-account') {
+            return {
+              title: `${foundApp.name || foundApp.slug} Data & Account Deletion — ${siteName}`,
+              description: `How to request account or personal data deletion for ${foundApp.name || foundApp.slug}.`,
+              image: appImg || defaultImage,
+              url: fullUrl,
+              type: 'website',
+              siteName,
+            };
+          }
+          return {
+            title: `${foundApp.name || foundApp.slug}${foundApp.category ? ` — ${foundApp.category}` : ''} | ${siteName}`,
+            description: foundApp.shortDescription || defaultDesc,
+            image: appImg || defaultImage,
+            url: fullUrl,
+            type: 'website',
+            siteName,
+          };
+        }
+      }
+      const blogMatch = /^\/blog\/([^/]+)$/.exec(reqPath);
+      if (blogMatch) {
+        const postSlug = decodeURIComponent(blogMatch[1]);
+        const post = mockStore.blogPosts.find((p) => p.slug === postSlug);
+        if (post) {
+          return {
+            title: post.seoTitle || post.title,
+            description: post.seoDescription || post.excerpt,
+            image: toAbsoluteSeoUrl(origin, post.coverImage) || defaultImage,
+            url: fullUrl,
+            type: 'article',
+            siteName,
+          };
+        }
+      }
+      const segments = reqPath.split('/').filter(Boolean);
+      if (segments.length === 1) {
+        const pg = mockStore.customPages.find((p) => p.slug === segments[0] && p.status === 'published');
+        if (pg) {
+          return {
+            title: pg.seoTitle || pg.title,
+            description: pg.seoDescription || pg.subtitle,
+            image: toAbsoluteSeoUrl(origin, pg.coverImage) || defaultImage,
+            url: fullUrl,
+            type: 'website',
+            siteName,
+          };
+        }
+      } else if (segments.length === 2) {
+        const post = mockStore.blogPosts.find((p) => p.slug === segments[1]);
+        if (post) {
+          return {
+            title: post.seoTitle || post.title,
+            description: post.seoDescription || post.excerpt,
+            image: toAbsoluteSeoUrl(origin, post.coverImage) || defaultImage,
+            url: fullUrl,
+            type: 'article',
+            siteName,
+          };
+        }
+      }
+    } else {
+      await ensureSeeded();
+      const [site] = await db.select().from(siteSettings).limit(1);
+      if (site) {
+        siteName = site.brandName || siteName;
+        defaultTitle = site.seoTitle || site.brandName || defaultTitle;
+        defaultDesc = site.seoDescription || site.description || defaultDesc;
+        defaultImage = toAbsoluteSeoUrl(origin, site.logoUrl);
+      }
+
+      if (reqPath === '/apps') {
+        return {
+          title: `Apps — ${siteName}`,
+          description: `Explore every mobile app crafted by ${siteName}.`,
+          image: defaultImage,
+          url: fullUrl,
+          type: 'website',
+          siteName,
+        };
+      }
+      if (reqPath === '/changelog') {
+        return {
+          title: `Changelog & Releases — ${siteName}`,
+          description: `Latest release notes and updates across ${siteName} apps.`,
+          image: defaultImage,
+          url: fullUrl,
+          type: 'website',
+          siteName,
+        };
+      }
+      if (reqPath === '/blog') {
+        return {
+          title: `Blog — ${siteName}`,
+          description: 'Stories on mobile product design, everyday software craft, and studio updates.',
+          image: defaultImage,
+          url: fullUrl,
+          type: 'website',
+          siteName,
+        };
+      }
+      if (reqPath === '/privacy-policy') {
+        const pp = site?.privacyPolicyJson;
+        return {
+          title: pp?.seoTitle || `${pp?.title || 'Privacy Policy'} — ${siteName}`,
+          description: pp?.seoDescription || pp?.subtitle || defaultDesc,
+          image: defaultImage,
+          url: fullUrl,
+          type: 'website',
+          siteName,
+        };
+      }
+
+      const appSubMatch = /^\/apps\/([^/]+)(?:\/(privacy|delete-account))?$/.exec(reqPath);
+      if (appSubMatch) {
+        const appSlug = decodeURIComponent(appSubMatch[1]).toLowerCase();
+        const subRoute = appSubMatch[2];
+        const [foundApp] = await db.select().from(apps).where(eq(apps.slug, appSlug)).limit(1);
+        if (foundApp) {
+          const appImg = toAbsoluteSeoUrl(origin, foundApp.screenshotsJson?.[0] || foundApp.iconUrl);
+          if (subRoute === 'privacy') {
+            return {
+              title: `${foundApp.name || foundApp.slug} Privacy Policy — ${siteName}`,
+              description: `Privacy Policy and data handling practices for ${foundApp.name || foundApp.slug}.`,
+              image: appImg || defaultImage,
+              url: fullUrl,
+              type: 'website',
+              siteName,
+            };
+          }
+          if (subRoute === 'delete-account') {
+            return {
+              title: `${foundApp.name || foundApp.slug} Data & Account Deletion — ${siteName}`,
+              description: `How to request account or personal data deletion for ${foundApp.name || foundApp.slug}.`,
+              image: appImg || defaultImage,
+              url: fullUrl,
+              type: 'website',
+              siteName,
+            };
+          }
+          return {
+            title: `${foundApp.name || foundApp.slug}${foundApp.category ? ` — ${foundApp.category}` : ''} | ${siteName}`,
+            description: foundApp.shortDescription || defaultDesc,
+            image: appImg || defaultImage,
+            url: fullUrl,
+            type: 'website',
+            siteName,
+          };
+        }
+      }
+
+      const blogMatch = /^\/blog\/([^/]+)$/.exec(reqPath);
+      if (blogMatch) {
+        const postSlug = decodeURIComponent(blogMatch[1]);
+        const [post] = await db
+          .select()
+          .from(blogPosts)
+          .where(and(eq(blogPosts.slug, postSlug), publishedFilter()))
+          .limit(1);
+        if (post) {
+          return {
+            title: post.seoTitle || post.title,
+            description: post.seoDescription || post.excerpt,
+            image: toAbsoluteSeoUrl(origin, post.coverImage) || defaultImage,
+            url: fullUrl,
+            type: 'article',
+            siteName,
+          };
+        }
+      }
+
+      const segments = reqPath.split('/').filter(Boolean);
+      if (segments.length === 1) {
+        const [pg] = await db
+          .select()
+          .from(customPages)
+          .where(and(eq(customPages.slug, segments[0]), eq(customPages.status, 'published')))
+          .limit(1);
+        if (pg) {
+          return {
+            title: pg.seoTitle || pg.title,
+            description: pg.seoDescription || pg.subtitle,
+            image: toAbsoluteSeoUrl(origin, pg.coverImage) || defaultImage,
+            url: fullUrl,
+            type: 'website',
+            siteName,
+          };
+        }
+      } else if (segments.length === 2) {
+        const [post] = await db
+          .select()
+          .from(blogPosts)
+          .where(and(eq(blogPosts.slug, segments[1]), publishedFilter()))
+          .limit(1);
+        if (post) {
+          return {
+            title: post.seoTitle || post.title,
+            description: post.seoDescription || post.excerpt,
+            image: toAbsoluteSeoUrl(origin, post.coverImage) || defaultImage,
+            url: fullUrl,
+            type: 'article',
+            siteName,
+          };
+        }
+      }
+    }
+  } catch {
+    // Fallback to studio defaults
+  }
+
+  return {
+    title: defaultTitle,
+    description: defaultDesc,
+    image: defaultImage,
+    url: fullUrl,
+    type: 'website',
+    siteName,
+  };
+}
+
+function injectSeoMeta(html: string, seo: SsrSeoMeta): string {
+  const t = escapeHtmlAttr(seo.title);
+  const d = escapeHtmlAttr(seo.description);
+  const s = escapeHtmlAttr(seo.siteName);
+  const u = escapeHtmlAttr(seo.url);
+  const img = escapeHtmlAttr(seo.image);
+
+  let out = html
+    .replace(/<title>[\s\S]*?<\/title>/i, `<title>${t}</title>`)
+    .replace(
+      /<meta\s+name="description"[\s\S]*?\/>/i,
+      `<meta name="description" content="${d}" />`,
+    )
+    .replace(
+      /<meta\s+property="og:type"[\s\S]*?\/>/i,
+      `<meta property="og:type" content="${seo.type}" />`,
+    )
+    .replace(
+      /<meta\s+property="og:site_name"[\s\S]*?\/>/i,
+      `<meta property="og:site_name" content="${s}" />`,
+    )
+    .replace(
+      /<meta[\s\S]*?property="og:title"[\s\S]*?\/>/i,
+      `<meta property="og:title" content="${t}" />`,
+    )
+    .replace(
+      /<meta[\s\S]*?property="og:description"[\s\S]*?\/>/i,
+      `<meta property="og:description" content="${d}" />`,
+    )
+    .replace(
+      /<meta[\s\S]*?name="twitter:title"[\s\S]*?\/>/i,
+      `<meta name="twitter:title" content="${t}" />`,
+    )
+    .replace(
+      /<meta[\s\S]*?name="twitter:description"[\s\S]*?\/>/i,
+      `<meta name="twitter:description" content="${d}" />`,
+    );
+
+  const extraTags: string[] = [];
+  if (u) {
+    extraTags.push(`<link rel="canonical" href="${u}" />`);
+    extraTags.push(`<meta property="og:url" content="${u}" />`);
+  }
+  if (img) {
+    extraTags.push(`<meta property="og:image" content="${img}" />`);
+    extraTags.push(`<meta name="twitter:image" content="${img}" />`);
+  }
+  if (extraTags.length > 0) {
+    out = out.replace('</head>', `    ${extraTags.join('\n    ')}\n  </head>`);
+  }
+  return out;
+}
+
+// URL Redirect middleware before Vite/static SPA handlers
+app.get('*', async (req, res, next) => {
+  const p = req.path || '/';
+  if (
+    p.startsWith('/api/') ||
+    p.startsWith('/uploads/') ||
+    p.startsWith('/assets/') ||
+    p.startsWith('/@') ||
+    p.startsWith('/src/') ||
+    p.startsWith('/node_modules/') ||
+    /\.(js|mjs|ts|tsx|css|png|jpg|jpeg|webp|gif|svg|ico|xml|txt|woff2?|map)$/i.test(p)
+  ) {
+    next();
+    return;
+  }
+
+  const normalized = p.length > 1 ? p.replace(/\/+$/, '') : p;
+  try {
+    if (!isDbConfigured) {
+      const match = mockStore.urlRedirects.find((r) => r.fromPath === normalized);
+      if (match && isSafeUrl(match.toPath) && match.toPath !== match.fromPath) {
+        match.hits += 1;
+        res.redirect(match.statusCode === 302 ? 302 : 301, match.toPath);
+        return;
+      }
+    } else {
+      await ensureSeeded();
+      const [match] = await db
+        .select()
+        .from(urlRedirects)
+        .where(eq(urlRedirects.fromPath, normalized))
+        .limit(1);
+      if (match && isSafeUrl(match.toPath) && match.toPath !== match.fromPath) {
+        db.update(urlRedirects)
+          .set({ hits: match.hits + 1 })
+          .where(eq(urlRedirects.id, match.id))
+          .catch(() => {});
+        res.redirect(match.statusCode === 302 ? 302 : 301, match.toPath);
+        return;
+      }
+    }
+  } catch {
+    // Continue to SPA handler if redirect lookup fails
+  }
+  next();
 });
 
 // ---------- VITE DEV OR STATIC PRODUCTION ----------
 async function startServer() {
   if (process.env['NODE_ENV'] !== 'production') {
+    const enableHmr = process.env['ENABLE_HMR'] === 'true';
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
+      server: {
+        middlewareMode: true,
+        ...(enableHmr
+          ? {}
+          : {
+              hmr: false,
+              ws: false,
+            }),
+      },
+      appType: 'custom',
     });
+
+    if (!enableHmr) {
+      let cachedClientCode: string | null = null;
+      app.use(async (req, res, next) => {
+        const reqPath = req.path;
+        if (req.method !== 'GET' || reqPath !== '/@vite/client') {
+          next();
+          return;
+        }
+        try {
+          if (cachedClientCode === null) {
+            const transformed = await vite.transformRequest('/@vite/client');
+            if (!transformed?.code) {
+              next();
+              return;
+            }
+            cachedClientCode = transformed.code
+              .replace('console.debug("[vite] connecting...");', '/* [vite] HMR disabled */')
+              .replace(
+                'transport.connect(createHMRHandler(handleMessage));',
+                '/* [vite] HMR WebSocket disabled in middleware mode */'
+              );
+          }
+          res
+            .status(200)
+            .set('Content-Type', 'application/javascript; charset=utf-8')
+            .set('Cache-Control', 'no-cache')
+            .end(cachedClientCode);
+        } catch {
+          next();
+        }
+      });
+    }
+
     app.use(vite.middlewares);
+    app.use('*', async (req, res, next) => {
+      try {
+        const templatePath = path.resolve(process.cwd(), 'index.html');
+        let html = fs.readFileSync(templatePath, 'utf-8');
+        html = await vite.transformIndexHtml(req.originalUrl, html);
+        const seo = await resolveSeoPayload(req);
+        res.status(200).set('Content-Type', 'text/html').end(injectSeoMeta(html, seo));
+      } catch (e) {
+        if (e instanceof Error) {
+          vite.ssrFixStacktrace(e);
+        }
+        next(e);
+      }
+    });
   } else {
-    app.use(express.static(DIST_DIR));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(DIST_DIR, 'index.html'));
+    app.use(express.static(DIST_DIR, { index: false }));
+    app.get('*', async (req, res) => {
+      try {
+        const templatePath = path.join(DIST_DIR, 'index.html');
+        const html = fs.readFileSync(templatePath, 'utf-8');
+        const seo = await resolveSeoPayload(req);
+        res.status(200).set('Content-Type', 'text/html').end(injectSeoMeta(html, seo));
+      } catch {
+        res.sendFile(path.join(DIST_DIR, 'index.html'));
+      }
     });
   }
 

@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Check, Plus, Sparkles, Star } from 'lucide-react';
-import type { AppItem, HeroSettings } from '../types/cms.ts';
+import type { AppItem, CustomPage, HeroSettings } from '../types/cms.ts';
+import { resolveAppDetailHref } from './AppsShowcaseSection.tsx';
 import { DynamicIcon, PlayStoreIcon } from './Icons.tsx';
 
 export function HeroSection({
   hero,
   featuredApps,
+  customPages = [],
 }: {
   hero: HeroSettings;
   featuredApps: AppItem[];
+  customPages?: CustomPage[];
 }) {
   const navigate = useNavigate();
   const [typedText, setTypedText] = useState('');
@@ -85,6 +88,16 @@ export function HeroSection({
   const isPlayStoreSecondary =
     hero.secondaryBtnLabel.toLowerCase().includes('play store') ||
     secondaryHref.toLowerCase().includes('play.google.com');
+
+  const ratingMatch = /(\d+(?:\.\d+)?)(?:\s*\/\s*(\d+(?:\.\d+)?))?/.exec(
+    (hero.ratingScore || '').trim(),
+  );
+  const rawRatingVal = ratingMatch ? Number(ratingMatch[1]) : 5;
+  const rawRatingMax = ratingMatch && ratingMatch[2] ? Number(ratingMatch[2]) : 5;
+  const normalizedRating =
+    rawRatingMax > 0
+      ? Math.max(0, Math.min(5, (rawRatingVal / rawRatingMax) * 5))
+      : 5;
 
   return (
     <section className="w-full bg-[#fff0ea] pt-5 pb-10 sm:pt-7 sm:pb-12 relative overflow-hidden">
@@ -171,10 +184,23 @@ export function HeroSection({
             className="animate-hero-up mb-3.5 inline-flex items-center gap-3 px-3.5 py-1.5 rounded-2xl bg-white border border-neutral-200/80 shadow-sm z-20"
             style={{ animationDelay: '90ms' }}
           >
-            <div className="flex items-center gap-0.5 text-amber-500" aria-hidden="true">
-              {[0, 1, 2, 3, 4].map((i) => (
-                <Star key={i} className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-              ))}
+            <div className="flex items-center gap-0.5" aria-hidden="true">
+              {[0, 1, 2, 3, 4].map((i) => {
+                const fillPct = Math.max(0, Math.min(100, (normalizedRating - i) * 100));
+                return (
+                  <span key={i} className="relative inline-block w-3.5 h-3.5 shrink-0">
+                    <Star className="w-3.5 h-3.5 fill-neutral-200 text-neutral-200" />
+                    {fillPct > 0 && (
+                      <span
+                        className="absolute inset-y-0 left-0 overflow-hidden"
+                        style={{ width: `${fillPct}%` }}
+                      >
+                        <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
+                      </span>
+                    )}
+                  </span>
+                );
+              })}
             </div>
             <span className="font-mono text-xs font-semibold text-neutral-950 tabular-nums">
               {hero.ratingScore}
@@ -226,9 +252,9 @@ export function HeroSection({
               if (!tile) return null;
               const tileLabel = tile.heroTitle?.trim() || (!tile.iconOnly ? tile.name : '');
               return (
-                <a
+                <Link
                   key={tile.id}
-                  href="#apps"
+                  to={resolveAppDetailHref(tile, customPages)}
                   className={`hidden sm:flex absolute z-20 items-center gap-2.5 px-3 py-2.5 rounded-2xl bg-white border border-neutral-200/80 shadow-md hover:shadow-lg transition-shadow ${pos}`}
                 >
                   {tile.iconUrl ? (
@@ -251,7 +277,7 @@ export function HeroSection({
                       {tileLabel}
                     </span>
                   )}
-                </a>
+                </Link>
               );
             })}
 

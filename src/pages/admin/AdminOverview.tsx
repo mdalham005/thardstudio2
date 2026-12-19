@@ -1,5 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Eye, FileText, Mail, Smartphone } from 'lucide-react';
+import {
+  DatabaseBackup,
+  ExternalLink,
+  Eye,
+  FileText,
+  Loader2,
+  Mail,
+  Route as RouteIcon,
+  Smartphone,
+  Users,
+} from 'lucide-react';
 import { useAuth } from '../../lib/authContext.tsx';
 import type { BlogPost, ContactMessage } from '../../types/cms.ts';
 
@@ -12,6 +22,8 @@ interface DashboardData {
     totalVisits: number;
     totalApps: number;
     totalMedia: number;
+    totalBetaSubscribers?: number;
+    totalRedirects?: number;
   };
   recentMessages: ContactMessage[];
   recentPosts: BlogPost[];
@@ -26,6 +38,28 @@ export function AdminOverview({
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [exportingBackup, setExportingBackup] = useState(false);
+
+  const handleBackupExport = async () => {
+    setExportingBackup(true);
+    try {
+      const res = await authFetch('/api/admin/backup/export');
+      if (!res.ok) throw new Error('Failed to export site backup');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `thard-studio-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Backup export failed');
+    } finally {
+      setExportingBackup(false);
+    }
+  };
 
   useEffect(() => {
     setLoading(true);
@@ -190,6 +224,126 @@ export function AdminOverview({
           </div>
         )}
       </div>
+
+      {/* Growth & Production Tools (Admin only) */}
+      {user?.role === 'admin' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-5 grid grid-cols-2 gap-4">
+            <button
+              type="button"
+              onClick={() => onNavigate('growth')}
+              className="text-left rounded-2xl border border-neutral-200 bg-white p-5 hover:border-neutral-300 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center justify-between mb-3">
+                <span className="text-xs font-medium text-neutral-500">Beta Waitlist</span>
+                <Users className="w-4 h-4 text-[#7c3aed]" />
+              </div>
+              <div className="font-display text-2xl font-bold text-neutral-950 tabular-nums">
+                {data.counts.totalBetaSubscribers ?? 0}
+              </div>
+              <div className="mt-1 text-xs text-neutral-500">Manage &amp; export CSV</div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('growth')}
+              className="text-left rounded-2xl border border-neutral-200 bg-white p-5 hover:border-neutral-300 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center justify-between mb-3">
+                <span className="text-xs font-medium text-neutral-500">URL Redirects</span>
+                <RouteIcon className="w-4 h-4 text-[#f58a4f]" />
+              </div>
+              <div className="font-display text-2xl font-bold text-neutral-950 tabular-nums">
+                {data.counts.totalRedirects ?? 0}
+              </div>
+              <div className="mt-1 text-xs text-neutral-500">Active 301/302 rules</div>
+            </button>
+          </div>
+
+          <div className="lg:col-span-7 rounded-2xl border border-neutral-200 bg-white p-5 sm:p-6 flex flex-col justify-between gap-4">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <h2 className="font-display text-sm font-bold text-neutral-950">
+                  Production Tools &amp; Site Backup
+                </h2>
+                <p className="text-xs text-neutral-500 mt-1">
+                  Download a complete JSON snapshot of all apps, pages, posts, waitlist signups, redirects, and site settings.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={exportingBackup}
+                onClick={handleBackupExport}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {exportingBackup ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <DatabaseBackup className="w-3.5 h-3.5" />
+                )}
+                <span>Download Full JSON Backup</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-neutral-100 text-xs font-semibold">
+              <a
+                href="/sitemap.xml"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-neutral-600 hover:text-[#7c3aed]"
+              >
+                <span>/sitemap.xml</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+              <a
+                href="/rss.xml"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-neutral-600 hover:text-[#7c3aed]"
+              >
+                <span>/rss.xml</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+              <a
+                href="/app-ads.txt"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-neutral-600 hover:text-[#7c3aed]"
+              >
+                <span>/app-ads.txt</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+              <a
+                href="/ads.txt"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-neutral-600 hover:text-[#7c3aed]"
+              >
+                <span>/ads.txt</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+              <a
+                href="/robots.txt"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-neutral-600 hover:text-[#7c3aed]"
+              >
+                <span>/robots.txt</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+              <a
+                href="/changelog"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-neutral-600 hover:text-[#7c3aed]"
+              >
+                <span>/changelog</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

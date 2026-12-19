@@ -79,6 +79,7 @@ export interface SiteSettings {
   logoStripVisible: boolean;
   appsVisible: boolean;
   upcomingAppsVisible: boolean;
+  waitlistVisible?: boolean;
   howWeWorkVisible: boolean;
   servicesVisible: boolean;
   pricingVisible: boolean;
@@ -88,6 +89,9 @@ export interface SiteSettings {
   headerConfigJson?: HeaderConfig | null;
   footerConfigJson?: FooterConfig | null;
   privacyPolicyJson?: PrivacyPolicyConfig | null;
+  appAdsTxt?: string;
+  adsTxt?: string;
+  robotsTxt?: string;
 }
 
 export interface PhoneMockupItem {
@@ -133,6 +137,12 @@ export interface AppDownloadLink {
   iconOnly?: boolean;
 }
 
+export interface AppChangelogItem {
+  version: string;
+  releaseDate: string;
+  notes: string;
+}
+
 export interface AppItem {
   id: number;
   name: string;
@@ -140,14 +150,20 @@ export interface AppItem {
   slug: string;
   category: string;
   shortDescription: string;
+  fullDescription?: string;
   iconKey: string;
   iconUrl: string | null;
   iconOnly?: boolean;
   accentColor: string;
   screenshotsJson: string[];
+  changelogsJson?: AppChangelogItem[];
   appStoreUrl: string;
   playStoreUrl: string;
   downloadLinksJson?: AppDownloadLink[];
+  privacyPolicy?: string;
+  dataDeletionInfo?: string;
+  supportEmail?: string;
+  linkedPageSlug?: string;
   featuredInHero: boolean;
   visible?: boolean;
   sortOrder: number;
@@ -208,6 +224,7 @@ export interface CustomPage {
   body: string;
   coverImage: string | null;
   coverSize?: 'sm' | 'md' | 'lg' | 'full';
+  linkedAppId?: number | null;
   showInNav: boolean;
   status: 'draft' | 'published';
   seoTitle: string;
@@ -220,6 +237,7 @@ export interface CustomPage {
 export interface BlogPost {
   id: number;
   pageId: number | null;
+  linkedAppId?: number | null;
   title: string;
   slug: string;
   category: string;
@@ -278,6 +296,25 @@ export interface PublicSiteData {
   pricingPlans: PricingPlan[];
   customPages: CustomPage[];
   latestPosts: BlogPost[];
+}
+
+export interface BetaSubscriber {
+  id: number;
+  email: string;
+  name: string;
+  upcomingAppId: number | null;
+  appName: string;
+  platform: string;
+  createdAt: string;
+}
+
+export interface UrlRedirect {
+  id: number;
+  fromPath: string;
+  toPath: string;
+  statusCode: number;
+  hits: number;
+  createdAt: string;
 }
 
 export interface AuthUser {

@@ -763,3 +763,89 @@ export function extractPlainSummary(rawContent: string): string {
     .join(' ')
     .trim();
 }
+
+export interface HeadingOutlineItem {
+  id: string;
+  text: string;
+  level: 2 | 3;
+}
+
+export function createHeadingIdFactory() {
+  const counts = new Map<string, number>();
+  return (rawText: string): string => {
+    const clean = rawText
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/[*_`~]/g, '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    const base = clean || 'section';
+    const next = (counts.get(base) || 0) + 1;
+    counts.set(base, next);
+    return next === 1 ? base : `${base}-${next}`;
+  };
+}
+
+function collectMarkdownHeadings(
+  markdown: string,
+  nextId: (text: string) => string,
+  out: HeadingOutlineItem[],
+) {
+  const lines = (markdown || '').split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (line.startsWith('### ')) {
+      const text = line
+        .slice(4)
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/[*_`]/g, '')
+        .trim();
+      if (text) out.push({ id: nextId(text), text, level: 3 });
+    } else if (line.startsWith('## ') || line.startsWith('# ')) {
+      const text = (line.startsWith('## ') ? line.slice(3) : line.slice(2))
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/[*_`]/g, '')
+        .trim();
+      if (text) out.push({ id: nextId(text), text, level: 2 });
+    }
+  }
+}
+
+export function extractContentHeadings(rawContent: string): HeadingOutlineItem[] {
+  const out: HeadingOutlineItem[] = [];
+  const nextId = createHeadingIdFactory();
+  const doc = parsePostDocument(rawContent);
+
+  if (!doc) {
+    collectMarkdownHeadings(rawContent, nextId, out);
+    return out;
+  }
+
+  for (const block of doc.blocks) {
+    if (block.type === 'text') {
+      if (block.heading.trim()) {
+        const text = block.heading.trim();
+        out.push({ id: nextId(text), text, level: 2 });
+      }
+      if (block.body.trim()) {
+        collectMarkdownHeadings(block.body, nextId, out);
+      }
+    } else if (block.type === 'image_text') {
+      if (block.heading.trim()) {
+        const text = block.heading.trim();
+        out.push({ id: nextId(text), text, level: 3 });
+      }
+      if (block.body.trim()) {
+        collectMarkdownHeadings(block.body, nextId, out);
+      }
+    } else if (block.type === 'columns') {
+      if (block.heading.trim()) {
+        const text = block.heading.trim();
+        out.push({ id: nextId(text), text, level: 2 });
+      }
+    }
+  }
+
+  return out;
+}
