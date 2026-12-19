@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   CreditCard,
@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { ThardLogoMark } from '../../components/Icons.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
+import { applySiteFavicon } from '../../lib/seoHead.ts';
 import { AdminLogin } from './AdminLogin.tsx';
 import { AdminOverview } from './AdminOverview.tsx';
 import { AppsModule } from './AppsModule.tsx';
@@ -44,6 +45,39 @@ export function AdminLayout() {
   const [activeTab, setActiveTab] = useState('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [pendingPostPageId, setPendingPostPageId] = useState<number | null>(null);
+  const [branding, setBranding] = useState<{ brandName: string; logoUrl: string | null }>({
+    brandName: 'Thard Studio',
+    logoUrl: null,
+  });
+
+  useEffect(() => {
+    fetch('/api/public/site')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.siteSettings) {
+          setBranding({
+            brandName: d.siteSettings.brandName || 'Thard Studio',
+            logoUrl: d.siteSettings.logoUrl || null,
+          });
+          applySiteFavicon(d.siteSettings.logoUrl);
+        }
+      })
+      .catch(() => {});
+
+    const handleBrandingUpdate = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ brandName?: string; logoUrl?: string | null }>).detail;
+      if (!detail) return;
+      setBranding((prev) => ({
+        brandName: detail.brandName || prev.brandName,
+        logoUrl: detail.logoUrl !== undefined ? detail.logoUrl : prev.logoUrl,
+      }));
+    };
+
+    window.addEventListener('thard-branding-updated', handleBrandingUpdate);
+    return () => {
+      window.removeEventListener('thard-branding-updated', handleBrandingUpdate);
+    };
+  }, []);
 
   if (loading) {
     return (
@@ -54,7 +88,7 @@ export function AdminLayout() {
   }
 
   if (!user) {
-    return <AdminLogin />;
+    return <AdminLogin brandName={branding.brandName} logoUrl={branding.logoUrl} />;
   }
 
   const allNavItems = [
@@ -133,10 +167,10 @@ export function AdminLayout() {
   const sidebarContent = (
     <div className="flex flex-col h-full">
       <div className="px-5 py-5 border-b border-neutral-200 flex items-center gap-3">
-        <ThardLogoMark brandName="Thard Studio" size="sm" />
+        <ThardLogoMark logoUrl={branding.logoUrl} brandName={branding.brandName} size="sm" />
         <div className="min-w-0">
           <div className="font-display text-sm font-bold text-neutral-950 truncate">
-            Thard Studio
+            {branding.brandName}
           </div>
           <div className="text-[11px] text-neutral-500 capitalize">{user.role} Portal</div>
         </div>

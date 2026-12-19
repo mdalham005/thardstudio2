@@ -101,6 +101,30 @@ app.get('/robots.txt', (req, res) => {
   );
 });
 
+const DEFAULT_FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="g" x1="14.8" y1="13.8" x2="19.2" y2="18.2" gradientUnits="userSpaceOnUse"><stop stop-color="#8b5cf6"/><stop offset="1" stop-color="#f58a4f"/></linearGradient></defs><path d="M5 7.5C5 6.67 5.67 6 6.5 6H17.5C18.33 6 19 6.67 19 7.5C19 8.33 18.33 9 17.5 9H13.5V17.5C13.5 18.33 12.83 19 12 19C11.17 19 10.5 18.33 10.5 17.5V9H6.5C5.67 9 5 8.33 5 7.5Z" fill="#0a0a0a"/><circle cx="17" cy="16" r="2.2" fill="url(#g)"/></svg>`;
+
+app.get('/favicon.ico', async (_req, res) => {
+  try {
+    let logoUrl = '';
+    if (!isDbConfigured) {
+      logoUrl = (mockStore.siteSettings.logoUrl || '').trim();
+    } else {
+      const [site] = await db
+        .select({ logoUrl: siteSettings.logoUrl })
+        .from(siteSettings)
+        .limit(1);
+      logoUrl = (site?.logoUrl || '').trim();
+    }
+    if (logoUrl && (logoUrl.startsWith('/') && !logoUrl.startsWith('//') || /^https?:\/\//i.test(logoUrl))) {
+      res.redirect(302, logoUrl);
+      return;
+    }
+    res.type('image/svg+xml').set('Cache-Control', 'public, max-age=3600').send(DEFAULT_FAVICON_SVG);
+  } catch {
+    res.type('image/svg+xml').send(DEFAULT_FAVICON_SVG);
+  }
+});
+
 app.get('/sitemap.xml', async (req, res) => {
   try {
     const origin = (process.env['APP_URL'] || `${req.protocol}://${req.get('host')}`).replace(
@@ -216,7 +240,7 @@ app.get('/api/public/site', async (_req, res) => {
             (p.status === 'published' || (p.status === 'scheduled' && p.publishedAt.getTime() <= nowTime)),
         )
         .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime())
-        .slice(0, 5);
+        .slice(0, 16);
       res.json({
         siteSettings: mockStore.siteSettings,
         heroSettings: mockStore.heroSettings,
@@ -281,7 +305,7 @@ app.get('/api/public/site', async (_req, res) => {
         .from(blogPosts)
         .where(and(publishedFilter(), isNull(blogPosts.pageId)))
         .orderBy(desc(blogPosts.publishedAt))
-        .limit(5),
+        .limit(16),
     ]);
 
     res.json({

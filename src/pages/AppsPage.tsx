@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, Smartphone } from 'lucide-react';
 import { AppCard } from '../components/AppsShowcaseSection.tsx';
+import { HorizontalScrollStrip } from '../components/HorizontalScrollStrip.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import { UpcomingAppsSection } from '../components/UpcomingAppsSection.tsx';
 import type {
@@ -147,7 +148,13 @@ export function AppsPage() {
         </div>
 
         {categories.length > 1 && (
-          <div className="mt-8 inline-flex flex-wrap items-center gap-1.5 p-1.5 bg-white/90 border border-neutral-200/80 rounded-xl">
+          <HorizontalScrollStrip
+            pill
+            fadeColor="#ffffff"
+            className="mt-8"
+            innerClassName="gap-1.5"
+            ariaLabel="App categories"
+          >
             {['All', ...categories].map((cat) => {
               const active = activeCategory === cat;
               return (
@@ -155,7 +162,7 @@ export function AppsPage() {
                   key={cat}
                   type="button"
                   onClick={() => setActiveCategory(cat)}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     active
                       ? 'bg-neutral-950 text-white shadow-xs'
                       : 'text-neutral-600 hover:text-neutral-950'
@@ -165,7 +172,7 @@ export function AppsPage() {
                 </button>
               );
             })}
-          </div>
+          </HorizontalScrollStrip>
         )}
         </div>
       </section>

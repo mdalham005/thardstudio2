@@ -46,6 +46,67 @@ function toAbsoluteUrl(rawUrl: string): string {
   return new URL(val.startsWith('/') ? val : `/${val}`, window.location.origin).toString();
 }
 
+export const DEFAULT_FAVICON_DATA_URI =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='14.8' y1='13.8' x2='19.2' y2='18.2' gradientUnits='userSpaceOnUse'%3E%3Cstop stop-color='%238b5cf6'/%3E%3Cstop offset='1' stop-color='%23f58a4f'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M5 7.5C5 6.67 5.67 6 6.5 6H17.5C18.33 6 19 6.67 19 7.5C19 8.33 18.33 9 17.5 9H13.5V17.5C13.5 18.33 12.83 19 12 19C11.17 19 10.5 18.33 10.5 17.5V9H6.5C5.67 9 5 8.33 5 7.5Z' fill='%230a0a0a'/%3E%3Ccircle cx='17' cy='16' r='2.2' fill='url(%23g)'/%3E%3C/svg%3E";
+
+function isSafeFaviconUrl(rawUrl: string): boolean {
+  const val = rawUrl.trim();
+  if (!val) return false;
+  if (val.startsWith('/') && !val.startsWith('//')) return true;
+  if (/^data:image\/(png|jpeg|jpg|gif|webp|x-icon|svg\+xml);/i.test(val)) return true;
+  try {
+    const parsed = new URL(val);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function guessIconMimeType(href: string): string | null {
+  if (href.startsWith('data:image/svg+xml')) return 'image/svg+xml';
+  if (href.startsWith('data:image/png')) return 'image/png';
+  if (href.startsWith('data:image/webp')) return 'image/webp';
+  if (href.startsWith('data:image/jpeg') || href.startsWith('data:image/jpg')) return 'image/jpeg';
+  const clean = href.split(/[?#]/)[0].toLowerCase();
+  if (clean.endsWith('.svg')) return 'image/svg+xml';
+  if (clean.endsWith('.png')) return 'image/png';
+  if (clean.endsWith('.webp')) return 'image/webp';
+  if (clean.endsWith('.jpg') || clean.endsWith('.jpeg')) return 'image/jpeg';
+  if (clean.endsWith('.ico')) return 'image/x-icon';
+  if (clean.endsWith('.gif')) return 'image/gif';
+  return null;
+}
+
+function upsertIconLink(rel: 'icon' | 'shortcut icon' | 'apple-touch-icon', href: string, mimeType: string | null) {
+  let link = document.head.querySelector(`link[rel="${rel}"]`) as HTMLLinkElement | null;
+  if (!link) {
+    link = document.createElement('link');
+    link.setAttribute('rel', rel);
+    document.head.appendChild(link);
+  }
+  link.setAttribute('href', href);
+  if (mimeType && rel !== 'apple-touch-icon') {
+    link.setAttribute('type', mimeType);
+  } else {
+    link.removeAttribute('type');
+  }
+}
+
+export function applySiteFavicon(logoUrl?: string | null) {
+  if (typeof document === 'undefined') return;
+  const candidate = (logoUrl || '').trim();
+  const href = candidate && isSafeFaviconUrl(candidate)
+    ? candidate.startsWith('data:')
+      ? candidate
+      : toAbsoluteUrl(candidate)
+    : DEFAULT_FAVICON_DATA_URI;
+  const mimeType = guessIconMimeType(href);
+
+  upsertIconLink('icon', href, mimeType);
+  upsertIconLink('shortcut icon', href, mimeType);
+  upsertIconLink('apple-touch-icon', href, null);
+}
+
 export function applySeoHead(input: SeoHeadInput) {
   if (typeof document === 'undefined') return;
 

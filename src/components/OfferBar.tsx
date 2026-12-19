@@ -48,32 +48,40 @@ export function OfferBar({ offer }: { offer: OfferSettings }) {
 
   const isInternalRoute = offer.linkHref.startsWith('/') && !offer.linkHref.startsWith('//');
 
+  const ctaClasses =
+    'group inline-flex items-center gap-1 font-display text-xs sm:text-sm font-semibold text-[#7c3aed] hover:text-[#f58a4f] transition-colors whitespace-nowrap shrink-0';
+
   return (
-    <div className="bg-white border-b border-neutral-100 px-4 sm:px-6 py-2.5">
-      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-center text-sm">
-        <span className="text-neutral-700">{offer.text}</span>
-        {countdown && (
-          <span className="font-mono text-xs font-medium text-neutral-500 tabular-nums">
-            · Ends in {countdown}
-          </span>
-        )}
-        {isInternalRoute ? (
-          <Link
-            to={offer.linkHref}
-            className="group inline-flex items-center gap-1 font-display font-semibold text-[#7c3aed] hover:text-[#f58a4f] transition-colors whitespace-nowrap shrink-0"
-          >
-            <span>{offer.linkLabel}</span>
-            <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform duration-200" />
-          </Link>
-        ) : (
-          <a
-            href={offer.linkHref}
-            onClick={handleClick}
-            className="group inline-flex items-center gap-1 font-display font-semibold text-[#7c3aed] hover:text-[#f58a4f] transition-colors whitespace-nowrap shrink-0"
-          >
-            <span>{offer.linkLabel}</span>
-            <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform duration-200" />
-          </a>
+    <div className="w-full bg-[#faf8ff] border-b border-[#ece7f7] px-4 sm:px-6 py-2.5 sm:py-3">
+      <div className="max-w-[1400px] mx-auto flex flex-col sm:flex-row sm:flex-wrap items-center justify-center gap-1.5 sm:gap-x-3 sm:gap-y-1 text-center">
+        <p className="text-[13px] sm:text-sm font-medium text-neutral-800 leading-snug text-balance max-w-[42ch] sm:max-w-none">
+          {offer.text}
+        </p>
+
+        {(countdown || offer.linkLabel) && (
+          <div className="flex items-center justify-center gap-2.5 sm:gap-3 shrink-0">
+            {countdown && (
+              <>
+                <span aria-hidden="true" className="hidden sm:inline-block w-1 h-1 rounded-full bg-neutral-300" />
+                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] sm:text-xs font-medium text-neutral-600 tabular-nums whitespace-nowrap bg-white border border-[#e5def5] rounded-lg px-2 py-0.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#f58a4f] shrink-0" aria-hidden="true" />
+                  <span>Ends in {countdown}</span>
+                </span>
+              </>
+            )}
+
+            {isInternalRoute ? (
+              <Link to={offer.linkHref} className={ctaClasses}>
+                <span>{offer.linkLabel}</span>
+                <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform duration-200" />
+              </Link>
+            ) : (
+              <a href={offer.linkHref} onClick={handleClick} className={ctaClasses}>
+                <span>{offer.linkLabel}</span>
+                <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform duration-200" />
+              </a>
+            )}
+          </div>
         )}
       </div>
     </div>

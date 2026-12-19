@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Image as ImageIcon, Loader2, Plus, Save, Trash2 } from 'lucide-react';
 import { useAuth } from '../../lib/authContext.tsx';
+import { applySiteFavicon } from '../../lib/seoHead.ts';
 import type { SiteSettings } from '../../types/cms.ts';
 import { MediaPickerModal } from './MediaModule.tsx';
 
@@ -35,6 +36,12 @@ export function SiteSettingsModule() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Save failed');
       setForm(json);
+      applySiteFavicon(json.logoUrl);
+      window.dispatchEvent(
+        new CustomEvent('thard-branding-updated', {
+          detail: { brandName: json.brandName, logoUrl: json.logoUrl },
+        }),
+      );
       setStatus('Site settings saved.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Save failed');
@@ -105,7 +112,7 @@ export function SiteSettingsModule() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
-              Logo URL (leave blank for geometric mark)
+              Brand Logo &amp; Favicon URL (leave blank for default mark)
             </label>
             <div className="flex gap-2">
               <input

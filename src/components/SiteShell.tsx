@@ -7,6 +7,7 @@ import {
   normalizeHeaderConfig,
   normalizePrivacyPolicy,
 } from '../lib/siteDefaults.ts';
+import { applySiteFavicon } from '../lib/seoHead.ts';
 import { ThardLogoMark } from './Icons.tsx';
 
 function SocialIcon({ platform }: { platform: string }) {
@@ -66,6 +67,10 @@ export function SiteShell({
     setMobileOpen(false);
     setMobileMoreOpen(false);
   }, [location.pathname, location.hash]);
+
+  useEffect(() => {
+    applySiteFavicon(siteSettings.logoUrl);
+  }, [siteSettings.logoUrl]);
 
   useEffect(() => {
     if (!moreOpen) return;

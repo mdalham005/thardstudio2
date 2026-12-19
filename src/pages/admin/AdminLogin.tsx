@@ -4,7 +4,13 @@ import { ArrowLeft, KeyRound, Loader2, Lock } from 'lucide-react';
 import { ThardLogoMark } from '../../components/Icons.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 
-export function AdminLogin() {
+export function AdminLogin({
+  brandName = 'Thard Studio',
+  logoUrl = null,
+}: {
+  brandName?: string;
+  logoUrl?: string | null;
+}) {
   const { loginWithPassword } = useAuth();
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
@@ -30,10 +36,10 @@ export function AdminLogin() {
       <div className="w-full max-w-md bg-white rounded-[28px] shadow-[0_32px_80px_-20px_rgba(20,10,45,0.45)] p-7 sm:p-9">
         <div className="flex items-center justify-between mb-7">
           <div className="flex items-center gap-3">
-            <ThardLogoMark brandName="Thard Studio" size="sm" />
+            <ThardLogoMark logoUrl={logoUrl} brandName={brandName} size="sm" />
             <div>
               <h1 className="font-display text-lg font-bold tracking-tight text-neutral-950">
-                Thard Studio Admin
+                {brandName} Admin
               </h1>
               <p className="text-xs text-neutral-500">Protected Console Login</p>
             </div>

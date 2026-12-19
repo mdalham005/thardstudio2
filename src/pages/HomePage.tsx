@@ -10,24 +10,16 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { AppsShowcaseSection } from '../components/AppsShowcaseSection.tsx';
+import { BlogPostCard } from '../components/BlogPostCard.tsx';
 import { HeroSection } from '../components/HeroSection.tsx';
+import { HorizontalScrollStrip } from '../components/HorizontalScrollStrip.tsx';
 import { DynamicIcon } from '../components/Icons.tsx';
 import { OfferBar } from '../components/OfferBar.tsx';
-import { ResilientImage } from '../components/ResilientImage.tsx';
 import { Reveal } from '../components/Reveal.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import { UpcomingAppsSection } from '../components/UpcomingAppsSection.tsx';
-import { extractPostMeta } from '../lib/postBlocks.ts';
 import { applySeoHead } from '../lib/seoHead.ts';
 import type { PublicSiteData } from '../types/cms.ts';
-
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
 
 export function HomePage() {
   const location = useLocation();
@@ -205,22 +197,30 @@ export function HomePage() {
       {siteSettings.logoStripVisible !== false && apps.length > 0 && (
         <section aria-label="Our application suite" className="w-full bg-white py-5 border-b border-neutral-100">
           <Reveal>
-          <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 flex flex-wrap items-center justify-center gap-x-8 gap-y-4">
+          <div className="max-w-[1400px] mx-auto">
+            <HorizontalScrollStrip
+              centerWhenFits
+              fadeColor="#ffffff"
+              innerClassName="gap-x-8 px-4 sm:px-6 lg:px-8"
+              ariaLabel="Our application suite"
+            >
             {apps.map((app) => (
               <a
                 key={app.id}
                 href={siteSettings.appsVisible !== false ? '#apps' : '#upcoming'}
-                className="inline-flex items-center gap-2.5 grayscale opacity-65 hover:grayscale-0 hover:opacity-100 hover:-translate-y-0.5 transition-all duration-200"
+                draggable={false}
+                className="inline-flex items-center gap-2.5 shrink-0 whitespace-nowrap grayscale opacity-65 hover:grayscale-0 hover:opacity-100 hover:-translate-y-0.5 transition-all duration-200"
               >
                 {app.iconUrl ? (
                   <img
                     src={app.iconUrl}
                     alt={app.name || app.slug}
                     referrerPolicy="no-referrer"
+                    draggable={false}
                     className="w-8 h-8 rounded-lg object-cover shrink-0"
                   />
                 ) : (
-                  <span className="w-8 h-8 rounded-lg bg-neutral-900 text-white inline-flex items-center justify-center">
+                  <span className="w-8 h-8 rounded-lg bg-neutral-900 text-white inline-flex items-center justify-center shrink-0">
                     <DynamicIcon name={app.iconKey} className="w-4 h-4" />
                   </span>
                 )}
@@ -231,6 +231,7 @@ export function HomePage() {
                 )}
               </a>
             ))}
+            </HorizontalScrollStrip>
           </div>
           </Reveal>
         </section>
@@ -465,50 +466,17 @@ export function HomePage() {
         </div>
         </Reveal>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 sm:gap-3">
-          {latestPosts.slice(0, 5).map((post, idx) => {
-            const postMeta = extractPostMeta(post.content);
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+          {latestPosts.slice(0, 4).map((post, idx) => {
+            const visibilityClass =
+              idx === 3 ? 'hidden lg:flex' : idx === 2 ? 'hidden md:flex' : 'flex';
             return (
-              <Reveal key={post.id} delay={idx * 65} className="flex">
-              <Link
-                to={`/blog/${post.slug}`}
-                className="group w-full rounded-[14px] bg-white border border-neutral-200/90 overflow-hidden hover:-translate-y-1 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.16)] transition-all duration-200 flex flex-col"
+              <Reveal
+                key={post.id}
+                delay={Math.min(idx * 45, 180)}
+                className={visibilityClass}
               >
-                <div className="aspect-square w-full overflow-hidden bg-neutral-100 shrink-0">
-                  <ResilientImage
-                    src={post.coverImage}
-                    alt={postMeta.coverAlt || post.title}
-                    className="w-full h-full object-cover object-center group-hover:scale-[1.04] transition-transform duration-300"
-                    fallbackClassName="w-full h-full"
-                  />
-                </div>
-                <div className="p-2 sm:p-2.5 flex flex-col flex-1 bg-white">
-                  <h3 className="font-display text-xs sm:text-[13px] font-bold tracking-tight text-neutral-950 group-hover:text-[#7c3aed] transition-colors mb-1 line-clamp-2 leading-snug">
-                    {post.title}
-                  </h3>
-                  <div className="flex flex-wrap items-center gap-1 text-[10px] sm:text-[11px] text-neutral-500">
-                    <span className="font-medium text-neutral-700 truncate max-w-[82px]">
-                      {post.category}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <time dateTime={post.publishedAt}>{formatDate(post.publishedAt)}</time>
-                    {postMeta.showLabelsPublic &&
-                      postMeta.labels.slice(0, 1).map((label) => (
-                        <span
-                          key={label}
-                          className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#7c3aed]/10 text-[#7c3aed] text-[10px] font-semibold"
-                        >
-                          {label}
-                        </span>
-                      ))}
-                  </div>
-                  {postMeta.showExcerptPublic !== false && post.excerpt?.trim() && (
-                    <p className="mt-1 text-[11px] text-neutral-600 leading-snug line-clamp-1">
-                      {post.excerpt}
-                    </p>
-                  )}
-                </div>
-              </Link>
+                <BlogPostCard post={post} to={`/blog/${post.slug}`} headingTag="h3" />
               </Reveal>
             );
           })}

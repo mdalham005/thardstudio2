@@ -1,19 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
-import { ResilientImage } from '../components/ResilientImage.tsx';
+import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
+import { BlogPostCard } from '../components/BlogPostCard.tsx';
+import { HorizontalScrollStrip } from '../components/HorizontalScrollStrip.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
-import { extractPostMeta } from '../lib/postBlocks.ts';
 import { applySeoHead } from '../lib/seoHead.ts';
 import type { AppItem, BlogPost, CustomPage, PublicSiteData, SiteSettings } from '../types/cms.ts';
-
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
 
 export function BlogListPage() {
   const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(null);
@@ -55,7 +47,7 @@ export function BlogListPage() {
     setLoading(true);
     const params = new URLSearchParams({
       page: String(page),
-      limit: '10',
+      limit: '16',
     });
     if (activeCategory !== 'All') params.set('category', activeCategory);
 
@@ -100,7 +92,13 @@ export function BlogListPage() {
         </p>
 
         {/* Interactive Category Filter Tabs */}
-        <div className="mt-8 inline-flex flex-wrap items-center gap-1.5 p-1.5 bg-white/90 border border-neutral-200/80 rounded-xl">
+        <HorizontalScrollStrip
+          pill
+          fadeColor="#ffffff"
+          className="mt-8"
+          innerClassName="gap-1.5"
+          ariaLabel="Blog categories"
+        >
           {['All', ...categories].map((cat) => {
             const active = activeCategory === cat;
             return (
@@ -111,7 +109,7 @@ export function BlogListPage() {
                   setActiveCategory(cat);
                   setPage(1);
                 }}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
                     ? 'bg-neutral-950 text-white shadow-xs'
                     : 'text-neutral-600 hover:text-neutral-950'
@@ -121,7 +119,7 @@ export function BlogListPage() {
               </button>
             );
           })}
-        </div>
+        </HorizontalScrollStrip>
         </div>
       </section>
 
@@ -147,52 +145,10 @@ export function BlogListPage() {
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 sm:gap-3">
-            {posts.map((post) => {
-              const postMeta = extractPostMeta(post.content);
-              return (
-                <Link
-                  key={post.id}
-                  to={`/blog/${post.slug}`}
-                  className="group rounded-[14px] border border-neutral-200/90 bg-white overflow-hidden hover:-translate-y-1 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.16)] transition-all flex flex-col"
-                >
-                  <div className="aspect-square w-full overflow-hidden bg-neutral-100 shrink-0">
-                    <ResilientImage
-                      src={post.coverImage}
-                      alt={postMeta.coverAlt || post.title}
-                      className="w-full h-full object-cover object-center group-hover:scale-[1.04] transition-transform duration-300"
-                      fallbackClassName="w-full h-full"
-                    />
-                  </div>
-                  <div className="p-2 sm:p-2.5 flex flex-col flex-1 bg-white">
-                    <h2 className="font-display text-xs sm:text-[13px] font-bold tracking-tight text-neutral-950 group-hover:text-[#7c3aed] transition-colors mb-1 line-clamp-2 leading-snug">
-                      {post.title}
-                    </h2>
-                    <div className="flex flex-wrap items-center gap-1 text-[10px] sm:text-[11px] text-neutral-500">
-                      <span className="font-medium text-neutral-700 truncate max-w-[82px]">
-                        {post.category}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <time dateTime={post.publishedAt}>{formatDate(post.publishedAt)}</time>
-                      {postMeta.showLabelsPublic &&
-                        postMeta.labels.slice(0, 1).map((label) => (
-                          <span
-                            key={label}
-                            className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#7c3aed]/10 text-[#7c3aed] text-[10px] font-semibold"
-                          >
-                            {label}
-                          </span>
-                        ))}
-                    </div>
-                    {postMeta.showExcerptPublic !== false && post.excerpt?.trim() && (
-                      <p className="mt-1 text-[11px] text-neutral-600 leading-snug line-clamp-1">
-                        {post.excerpt}
-                      </p>
-                    )}
-                  </div>
-                </Link>
-              );
-            })}
+          <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+            {posts.map((post) => (
+              <BlogPostCard key={post.id} post={post} to={`/blog/${post.slug}`} headingTag="h2" />
+            ))}
           </div>
         )}
 

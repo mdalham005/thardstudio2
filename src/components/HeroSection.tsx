@@ -111,16 +111,16 @@ export function HeroSection({
           </p>
 
           <div
-            className="animate-hero-up flex flex-wrap items-center gap-3.5 pt-1"
+            className="animate-hero-up grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:items-center sm:gap-3.5 pt-1"
             style={{ animationDelay: '180ms' }}
           >
             <button
               type="button"
               onClick={() => scrollToHref(hero.primaryBtnHref)}
-              className="group inline-flex items-center gap-2.5 px-6 py-3.5 rounded-2xl font-display text-sm font-semibold text-white bg-gradient-to-r from-[#7c3aed] via-[#c026d3] to-[#f58a4f] shadow-[0_12px_28px_-8px_rgba(124,58,237,0.45)] hover:opacity-95 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.99] transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer"
+              className="group inline-flex items-center justify-center gap-1.5 sm:gap-2.5 px-3 sm:px-6 py-3 sm:py-3.5 rounded-2xl font-display text-xs sm:text-sm font-semibold text-white bg-gradient-to-r from-[#7c3aed] via-[#c026d3] to-[#f58a4f] shadow-[0_12px_28px_-8px_rgba(124,58,237,0.45)] hover:opacity-95 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.99] transition-all duration-200 whitespace-nowrap cursor-pointer min-w-0"
             >
-              <span>{hero.primaryBtnLabel}</span>
-              <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform duration-200" />
+              <span className="truncate">{hero.primaryBtnLabel}</span>
+              <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 group-hover:translate-x-0.5 transition-transform duration-200" />
             </button>
 
             {isExternalSecondary ? (
@@ -128,44 +128,44 @@ export function HeroSection({
                 href={secondaryHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl font-display text-sm font-semibold text-neutral-900 bg-white/85 border border-neutral-300 hover:bg-white hover:border-neutral-400 hover:-translate-y-0.5 active:translate-y-0 transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-6 py-3 sm:py-3.5 rounded-2xl font-display text-xs sm:text-sm font-semibold text-neutral-900 bg-white/85 border border-neutral-300 hover:bg-white hover:border-neutral-400 hover:-translate-y-0.5 active:translate-y-0 transition-all duration-200 whitespace-nowrap cursor-pointer min-w-0"
               >
-                {isPlayStoreSecondary && <PlayStoreIcon className="w-4 h-4 text-[#01875f] shrink-0" />}
-                <span>{hero.secondaryBtnLabel}</span>
+                {isPlayStoreSecondary && <PlayStoreIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#01875f] shrink-0" />}
+                <span className="truncate">{hero.secondaryBtnLabel}</span>
               </a>
             ) : (
               <button
                 type="button"
                 onClick={() => scrollToHref(secondaryHref)}
-                className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl font-display text-sm font-semibold text-neutral-900 bg-white/85 border border-neutral-300 hover:bg-white hover:border-neutral-400 hover:-translate-y-0.5 active:translate-y-0 transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-6 py-3 sm:py-3.5 rounded-2xl font-display text-xs sm:text-sm font-semibold text-neutral-900 bg-white/85 border border-neutral-300 hover:bg-white hover:border-neutral-400 hover:-translate-y-0.5 active:translate-y-0 transition-all duration-200 whitespace-nowrap cursor-pointer min-w-0"
               >
-                {isPlayStoreSecondary && <PlayStoreIcon className="w-4 h-4 text-[#01875f] shrink-0" />}
-                <span>{hero.secondaryBtnLabel}</span>
+                {isPlayStoreSecondary && <PlayStoreIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#01875f] shrink-0" />}
+                <span className="truncate">{hero.secondaryBtnLabel}</span>
               </button>
             )}
           </div>
 
           <div
-            className="animate-hero-up flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 text-xs sm:text-sm font-medium text-neutral-600"
+            className="animate-hero-up flex flex-nowrap items-center justify-start gap-x-2.5 sm:gap-x-5 pt-2 text-[10.5px] sm:text-sm font-medium text-neutral-600 overflow-x-auto no-scrollbar"
             style={{ animationDelay: '240ms' }}
           >
             {hero.perksJson.map((perk, index) => (
-              <div key={perk} className="inline-flex items-center gap-2">
+              <div key={perk} className="inline-flex items-center gap-1 sm:gap-2 whitespace-nowrap shrink-0">
                 {index > 0 && (
                   <span
                     aria-hidden="true"
                     className="w-1 h-1 rounded-full bg-neutral-400 hidden sm:inline-block mr-2"
                   />
                 )}
-                <span className="w-1.5 h-1.5 rounded-full bg-neutral-800 sm:hidden" aria-hidden="true" />
+                <span className="w-1 h-1 rounded-full bg-neutral-700 sm:hidden shrink-0" aria-hidden="true" />
                 <span>{perk}</span>
               </div>
             ))}
           </div>
         </div>
 
-        {/* Right Column: Product Visual */}
-        <div className="lg:col-span-6 relative flex flex-col items-center justify-center pt-2 pb-4 sm:py-2">
+        {/* Right Column: Product Visual (desktop only) */}
+        <div className="hidden lg:flex lg:col-span-6 relative flex-col items-center justify-center py-2">
           {/* Rating Badge above phone */}
           <div
             className="animate-hero-up mb-3.5 inline-flex items-center gap-3 px-3.5 py-1.5 rounded-2xl bg-white border border-neutral-200/80 shadow-sm z-20"
