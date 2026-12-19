@@ -81,6 +81,15 @@ export const mockStore = {
     adsTxt: '',
     robotsTxt: '',
     adminIpsJson: [] as string[],
+    notificationSettingsJson: {
+      enabled: false,
+      notifyEmail: '',
+      notifyOnContact: true,
+      notifyOnWaitlist: true,
+      sendTesterConfirmation: true,
+      fromName: 'Thard Studio',
+      fromEmail: 'notifications@thardstudio.com',
+    },
     updatedAt: new Date(now),
   },
   heroSettings: {
@@ -1188,7 +1197,25 @@ export const mockStore = {
     path: string;
     referrer: string | null;
     ipAddress: string | null;
+    deviceType: string | null;
+    browser: string | null;
+    country: string | null;
     visitedAt: Date;
+  }>,
+  appDownloadClicks: [] as Array<{
+    id: number;
+    appId: number;
+    appSlug: string;
+    appName: string;
+    storeLabel: string;
+    storeKey: string;
+    targetUrl: string;
+    sourcePath: string;
+    ipAddress: string | null;
+    deviceType: string | null;
+    browser: string | null;
+    country: string | null;
+    clickedAt: Date;
   }>,
   betaSubscribers: [] as Array<{
     id: number;

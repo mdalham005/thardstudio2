@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowRight, ChevronDown, Mail, Menu, X, Globe, Github, Linkedin, Instagram } from 'lucide-react';
+import { ArrowRight, ChevronDown, Mail, Menu, Search, X, Globe, Github, Linkedin, Instagram } from 'lucide-react';
 import type { AppItem, CustomPage, SiteSettings } from '../types/cms.ts';
 import {
   normalizeFooterConfig,
@@ -10,6 +10,7 @@ import {
 import { applySiteFavicon } from '../lib/seoHead.ts';
 import { resolveAppDetailHref } from './AppsShowcaseSection.tsx';
 import { ThardLogoMark } from './Icons.tsx';
+import { SiteSearchModal } from './SiteSearchModal.tsx';
 
 function SocialIcon({ platform }: { platform: string }) {
   const key = platform.toLowerCase();
@@ -59,6 +60,7 @@ export function SiteShell({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const location = useLocation();
   const navigate = useNavigate();
@@ -67,7 +69,19 @@ export function SiteShell({
     setMoreOpen(false);
     setMobileOpen(false);
     setMobileMoreOpen(false);
+    setSearchOpen(false);
   }, [location.pathname, location.hash]);
+
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, []);
 
   useEffect(() => {
     applySiteFavicon(siteSettings.logoUrl);
@@ -369,6 +383,20 @@ export function SiteShell({
           </a>
         );
       })()}
+
+      <button
+        type="button"
+        onClick={() => setSearchOpen(true)}
+        aria-label="Search site"
+        title="Search site (Ctrl+K)"
+        className={`w-10 h-10 rounded-full inline-flex items-center justify-center transition-colors shadow-xs cursor-pointer ${
+          isHeaderDark
+            ? 'bg-white/10 border border-white/15 text-white hover:bg-white/20'
+            : 'bg-white border border-neutral-200/90 text-neutral-800 hover:border-neutral-300 hover:bg-neutral-50'
+        }`}
+      >
+        <Search className="w-4 h-4" />
+      </button>
 
       {headerCfg.showContactButton && siteSettings.contactVisible !== false && (
         <a
@@ -778,6 +806,14 @@ export function SiteShell({
           </div>
         </div>
       </footer>
+
+      <SiteSearchModal
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        brandName={siteSettings.brandName}
+        appsVisible={siteSettings.appsVisible !== false}
+        blogVisible={siteSettings.blogVisible !== false}
+      />
     </div>
   );
 }

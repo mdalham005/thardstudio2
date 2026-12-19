@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
+import { getActiveSessionToken } from '../lib/authContext.tsx';
 import type { AppDownloadLink, AppItem, CustomPage } from '../types/cms.ts';
 import { DownloadButtonIcon, DynamicIcon } from './Icons.tsx';
 import { Reveal } from './Reveal.tsx';
@@ -83,12 +84,37 @@ export function AppDownloadButtons({
           ? 'bg-neutral-950 text-white hover:bg-neutral-800'
           : 'bg-neutral-100 text-neutral-900 border border-neutral-200 hover:bg-neutral-200/70';
 
+        const handleDownloadClick = () => {
+          try {
+            const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+            const token = getActiveSessionToken();
+            if (token) headers['Authorization'] = `Bearer ${token}`;
+            fetch('/api/public/download-click', {
+              method: 'POST',
+              headers,
+              keepalive: true,
+              body: JSON.stringify({
+                appId: app.id,
+                appSlug: app.slug,
+                appName: accessibleName,
+                storeKey: btn.iconKey || 'download',
+                storeLabel: btn.label?.trim() || '',
+                targetUrl: btn.url,
+                sourcePath: typeof window !== 'undefined' ? window.location.pathname : '/',
+              }),
+            }).catch(() => {});
+          } catch {
+            // Non-blocking
+          }
+        };
+
         return (
           <a
             key={`${btn.iconKey}-${btn.label}-${btnIdx}`}
             href={btn.url}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={handleDownloadClick}
             aria-label={btn.label?.trim() || `Download ${accessibleName}`}
             title={btn.label?.trim() || undefined}
             className={

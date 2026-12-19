@@ -102,6 +102,35 @@ async function runSeed(): Promise<void> {
     sql`ALTER TABLE site_visits ADD COLUMN IF NOT EXISTS ip_address text`,
   );
   await db.execute(
+    sql`ALTER TABLE site_visits ADD COLUMN IF NOT EXISTS device_type text`,
+  );
+  await db.execute(
+    sql`ALTER TABLE site_visits ADD COLUMN IF NOT EXISTS browser text`,
+  );
+  await db.execute(
+    sql`ALTER TABLE site_visits ADD COLUMN IF NOT EXISTS country text`,
+  );
+  await db.execute(
+    sql`ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS notification_settings_json jsonb`,
+  );
+  await db.execute(
+    sql`CREATE TABLE IF NOT EXISTS app_download_clicks (
+      id serial PRIMARY KEY,
+      app_id integer NOT NULL,
+      app_slug text NOT NULL,
+      app_name text NOT NULL,
+      store_label text NOT NULL,
+      store_key text NOT NULL,
+      target_url text NOT NULL,
+      source_path text NOT NULL DEFAULT '/',
+      ip_address text,
+      device_type text,
+      browser text,
+      country text,
+      clicked_at timestamp NOT NULL DEFAULT now()
+    )`,
+  );
+  await db.execute(
     sql`CREATE TABLE IF NOT EXISTS beta_subscribers (
       id serial PRIMARY KEY,
       email text NOT NULL,

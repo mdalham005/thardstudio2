@@ -1,33 +1,62 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
+import { resolveAppDetailHref } from '../components/AppsShowcaseSection.tsx';
 import { BlogPostCard } from '../components/BlogPostCard.tsx';
 import { HorizontalScrollStrip } from '../components/HorizontalScrollStrip.tsx';
+import { DynamicIcon } from '../components/Icons.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import { applySeoHead } from '../lib/seoHead.ts';
 import { trackPublicVisit } from '../lib/trackVisit.ts';
 import type { AppItem, BlogPost, CustomPage, PublicSiteData, SiteSettings } from '../types/cms.ts';
 
 export function BlogListPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlQuery = searchParams.get('q') || '';
+  const urlTag = searchParams.get('tag') || '';
+  const urlCategory = searchParams.get('category') || 'All';
+
   const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(null);
   const [customPages, setCustomPages] = useState<CustomPage[]>([]);
   const [apps, setApps] = useState<AppItem[]>([]);
   const [posts, setPosts] = useState<BlogPost[]>([]);
+  const [matchedApps, setMatchedApps] = useState<AppItem[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
-  const [activeCategory, setActiveCategory] = useState('All');
-  const [searchInput, setSearchInput] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [activeCategory, setActiveCategory] = useState(urlCategory);
+  const [activeTag, setActiveTag] = useState(urlTag);
+  const [searchInput, setSearchInput] = useState(urlQuery);
+  const [debouncedSearch, setDebouncedSearch] = useState(urlQuery.trim());
   const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    setSearchInput(urlQuery);
+    setDebouncedSearch(urlQuery.trim());
+    setActiveTag(urlTag);
+    setActiveCategory(urlCategory);
+  }, [urlQuery, urlTag, urlCategory]);
+
+  useEffect(() => {
     const t = window.setTimeout(() => {
-      setDebouncedSearch(searchInput.trim());
+      const next = searchInput.trim();
+      setDebouncedSearch(next);
       setPage(1);
+      const nextParams = new URLSearchParams(searchParams);
+      if (next) nextParams.set('q', next);
+      else nextParams.delete('q');
+      if (activeTag) nextParams.set('tag', activeTag);
+      else nextParams.delete('tag');
+      if (activeCategory && activeCategory !== 'All') nextParams.set('category', activeCategory);
+      else nextParams.delete('category');
+      if (nextParams.toString() !== searchParams.toString()) {
+        setSearchParams(nextParams, { replace: true });
+      }
     }, 220);
     return () => window.clearTimeout(t);
-  }, [searchInput]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchInput, activeTag, activeCategory]);
 
   useEffect(() => {
     let active = true;
@@ -64,6 +93,7 @@ export function BlogListPage() {
       limit: '16',
     });
     if (activeCategory !== 'All') params.set('category', activeCategory);
+    if (activeTag) params.set('tag', activeTag);
     if (debouncedSearch) params.set('q', debouncedSearch);
 
     fetch(`/api/public/blog?${params.toString()}`)
@@ -71,7 +101,9 @@ export function BlogListPage() {
       .then((d) => {
         if (!active) return;
         setPosts(d.posts || []);
+        setMatchedApps(d.matchedApps || []);
         setCategories(d.categories || []);
+        setTotal(Number(d.total || 0));
         setTotalPages(d.totalPages || 1);
       })
       .catch(() => {})
@@ -82,7 +114,7 @@ export function BlogListPage() {
     return () => {
       active = false;
     };
-  }, [activeCategory, debouncedSearch, page]);
+  }, [activeCategory, activeTag, debouncedSearch, page]);
 
   if (!siteSettings) {
     return (
@@ -95,150 +127,240 @@ export function BlogListPage() {
     );
   }
 
+  const isFiltered = Boolean(debouncedSearch) || Boolean(activeTag) || activeCategory !== 'All';
+
   return (
     <SiteShell siteSettings={siteSettings} customPages={customPages} apps={apps}>
       <section className="w-full py-8 sm:py-10 bg-[#fff0ea]/70 border-b border-neutral-100">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
-        <Link
-          to="/"
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-600 hover:text-neutral-950 mb-4"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back to home</span>
-        </Link>
-        <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-neutral-950">
-          Thard Studio Blog
-        </h1>
-        <p className="mt-3 text-base text-neutral-600 max-w-2xl leading-relaxed">
-          Stories on mobile product design, everyday software craft, and updates across our app suite.
-        </p>
-
-        {/* Search + Interactive Category Filter Tabs */}
-        <div className="mt-7 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="relative w-full md:max-w-sm shrink-0">
-            <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="search"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search articles..."
-              aria-label="Search blog articles"
-              className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-white border border-neutral-200/90 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-[#7c3aed] outline-none"
-            />
-            {searchInput && (
-              <button
-                type="button"
-                onClick={() => setSearchInput('')}
-                aria-label="Clear search"
-                className="p-1 rounded-lg text-neutral-400 hover:text-neutral-800 absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          <HorizontalScrollStrip
-            pill
-            fadeColor="#ffffff"
-            className="min-w-0 flex-1"
-            innerClassName="gap-1.5"
-            ariaLabel="Blog categories"
+          <Link
+            to="/"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-600 hover:text-neutral-950 mb-4"
           >
-            {['All', ...categories].map((cat) => {
-              const active = activeCategory === cat;
-              return (
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to home</span>
+          </Link>
+          <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-neutral-950">
+            {siteSettings.brandName} Blog
+          </h1>
+          <p className="mt-3 text-base text-neutral-600 max-w-2xl leading-relaxed">
+            Stories on mobile product design, everyday software craft, and updates across our app suite.
+          </p>
+
+          {/* Search + Interactive Category Filter Tabs */}
+          <div className="mt-7 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="relative w-full md:max-w-sm shrink-0">
+              <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                role="searchbox"
+                enterKeyHint="search"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search articles, topics, or apps..."
+                aria-label="Search blog articles"
+                className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-white border border-neutral-200/90 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-[#7c3aed] outline-none"
+              />
+              {searchInput && (
                 <button
-                  key={cat}
                   type="button"
-                  onClick={() => {
-                    setActiveCategory(cat);
-                    setPage(1);
-                  }}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    active
-                      ? 'bg-neutral-950 text-white shadow-xs'
-                      : 'text-neutral-600 hover:text-neutral-950'
-                  }`}
+                  onClick={() => setSearchInput('')}
+                  aria-label="Clear search"
+                  className="p-1 rounded-lg text-neutral-400 hover:text-neutral-800 absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
                 >
-                  {cat}
+                  <X className="w-3.5 h-3.5" />
                 </button>
-              );
-            })}
-          </HorizontalScrollStrip>
-        </div>
+              )}
+            </div>
+
+            <HorizontalScrollStrip
+              pill
+              fadeColor="#ffffff"
+              className="min-w-0 flex-1"
+              innerClassName="gap-1.5"
+              ariaLabel="Blog categories"
+            >
+              {['All', ...categories].map((cat) => {
+                const active = activeCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => {
+                      setActiveCategory(cat);
+                      setPage(1);
+                    }}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? 'bg-neutral-950 text-white shadow-xs'
+                        : 'text-neutral-600 hover:text-neutral-950'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </HorizontalScrollStrip>
+          </div>
         </div>
       </section>
 
       <section className="w-full py-8 sm:py-10 bg-white">
-        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
-        {loading ? (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {[0, 1, 2].map((i) => (
-              <div key={i} className="rounded-[20px] border border-neutral-100 h-80 bg-neutral-50 animate-pulse" />
-            ))}
-          </div>
-        ) : posts.length === 0 ? (
-          <div className="text-center py-16 border border-dashed border-neutral-200 rounded-2xl space-y-2">
-            <p className="font-display text-lg font-semibold text-neutral-900">
-              {debouncedSearch
-                ? `No articles matching “${debouncedSearch}”`
-                : 'No articles in this category yet'}
-            </p>
-            <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
-              {debouncedSearch && (
-                <button
-                  type="button"
-                  onClick={() => setSearchInput('')}
-                  className="px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-800 cursor-pointer"
-                >
-                  Clear search
-                </button>
-              )}
-              {activeCategory !== 'All' && (
-                <button
-                  type="button"
-                  onClick={() => setActiveCategory('All')}
-                  className="px-4 py-2 rounded-xl bg-neutral-950 text-white text-xs font-semibold cursor-pointer"
-                >
-                  Show all articles
-                </button>
-              )}
+        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+          {/* Active Search Result Count */}
+          {!loading && isFiltered && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-600">
+              <span>
+                Found <strong className="text-neutral-950">{total}</strong>{' '}
+                {total === 1 ? 'article' : 'articles'}
+                {debouncedSearch ? ` matching “${debouncedSearch}”` : ''}
+                {activeTag ? ` tagged #${activeTag}` : ''}
+                {activeCategory !== 'All' ? ` in ${activeCategory}` : ''}
+                {matchedApps.length > 0
+                  ? ` and ${matchedApps.length} matching ${matchedApps.length === 1 ? 'app' : 'apps'}`
+                  : ''}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchInput('');
+                  setActiveTag('');
+                  setActiveCategory('All');
+                  setPage(1);
+                }}
+                className="font-semibold text-[#7c3aed] hover:underline cursor-pointer"
+              >
+                Reset filters
+              </button>
             </div>
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-            {posts.map((post) => (
-              <BlogPostCard key={post.id} post={post} to={`/blog/${post.slug}`} headingTag="h2" />
-            ))}
-          </div>
-        )}
+          )}
 
-        {/* Pagination */}
-        {totalPages > 1 && (
-          <div className="mt-12 flex items-center justify-center gap-3">
-            <button
-              type="button"
-              disabled={page <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-800 disabled:opacity-40 cursor-pointer"
-            >
-              <ChevronLeft className="w-4 h-4" />
-              <span>Previous</span>
-            </button>
-            <span className="font-mono text-xs text-neutral-600 tabular-nums">
-              Page {page} of {totalPages}
-            </span>
-            <button
-              type="button"
-              disabled={page >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-800 disabled:opacity-40 cursor-pointer"
-            >
-              <span>Next</span>
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-        )}
+          {/* Matching Apps (when searching) */}
+          {!loading && debouncedSearch && matchedApps.length > 0 && (
+            <div className="space-y-3">
+              <h2 className="font-display text-xs font-bold uppercase tracking-wider text-neutral-400">
+                Matching Apps
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {matchedApps.map((app) => (
+                  <Link
+                    key={app.id}
+                    to={resolveAppDetailHref(app, customPages)}
+                    className="flex items-center gap-3 p-3.5 rounded-2xl border border-neutral-200 bg-white hover:border-[#7c3aed]/50 transition-colors"
+                  >
+                    {app.iconUrl ? (
+                      <img
+                        src={app.iconUrl}
+                        alt={app.name}
+                        className="w-10 h-10 rounded-xl object-cover shrink-0 border border-neutral-100"
+                      />
+                    ) : (
+                      <span
+                        className="w-10 h-10 rounded-xl text-white flex items-center justify-center shrink-0"
+                        style={{ backgroundColor: app.accentColor || '#7c3aed' }}
+                      >
+                        <DynamicIcon name={app.iconKey} className="w-5 h-5" />
+                      </span>
+                    )}
+                    <div className="min-w-0">
+                      <div className="font-display text-sm font-bold text-neutral-950 truncate">
+                        {app.name}
+                      </div>
+                      <div className="text-[11px] text-neutral-500 truncate">{app.category}</div>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {loading ? (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {[0, 1, 2].map((i) => (
+                <div
+                  key={i}
+                  className="rounded-[20px] border border-neutral-100 h-80 bg-neutral-50 animate-pulse"
+                />
+              ))}
+            </div>
+          ) : posts.length === 0 ? (
+            <div className="text-center py-16 border border-dashed border-neutral-200 rounded-2xl space-y-2">
+              <p className="font-display text-lg font-semibold text-neutral-900">
+                {debouncedSearch
+                  ? `No articles matching “${debouncedSearch}”`
+                  : activeTag
+                    ? `No articles tagged #${activeTag}`
+                    : 'No articles in this category yet'}
+              </p>
+              <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
+                {debouncedSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchInput('')}
+                    className="px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-800 cursor-pointer"
+                  >
+                    Clear search
+                  </button>
+                )}
+                {activeTag && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTag('')}
+                    className="px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-800 cursor-pointer"
+                  >
+                    Clear tag
+                  </button>
+                )}
+                {activeCategory !== 'All' && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveCategory('All')}
+                    className="px-4 py-2 rounded-xl bg-neutral-950 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Show all articles
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+              {posts.map((post) => (
+                <BlogPostCard
+                  key={post.id}
+                  post={post}
+                  to={post.parentSlug ? `/${post.parentSlug}/${post.slug}` : `/blog/${post.slug}`}
+                  headingTag="h2"
+                />
+              ))}
+            </div>
+          )}
+
+          {/* Pagination */}
+          {totalPages > 1 && (
+            <div className="mt-12 flex items-center justify-center gap-3">
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-800 disabled:opacity-40 cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                <span>Previous</span>
+              </button>
+              <span className="font-mono text-xs text-neutral-600 tabular-nums">
+                Page {page} of {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-800 disabled:opacity-40 cursor-pointer"
+              >
+                <span>Next</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
         </div>
       </section>
     </SiteShell>

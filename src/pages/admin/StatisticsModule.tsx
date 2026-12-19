@@ -15,11 +15,14 @@ import {
   Globe2,
   Loader2,
   Mail,
+  MonitorSmartphone,
+  MousePointerClick,
   Plus,
   RefreshCw,
   Search,
   ShieldBan,
   Smartphone,
+  Store,
   Trash2,
   Users,
   X,
@@ -28,13 +31,14 @@ import { DynamicIcon } from '../../components/Icons.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 
 type RangeKey = '7d' | '30d' | '90d' | 'all';
-type ChartMetric = 'visits' | 'messages' | 'posts' | 'waitlist';
+type ChartMetric = 'visits' | 'downloads' | 'messages' | 'posts' | 'waitlist';
 type ChartMode = 'single' | 'compare';
 
 interface TimelinePoint {
   key: string;
   label: string;
   visits: number;
+  downloads: number;
   messages: number;
   posts: number;
   waitlist: number;
@@ -56,6 +60,21 @@ interface TopApp {
   accentColor: string;
   visible: boolean;
   views: number;
+  downloads: number;
+  conversionPct: number;
+  sharePct: number;
+}
+
+interface BreakdownItem {
+  label: string;
+  count: number;
+  sharePct: number;
+}
+
+interface TopStore {
+  store: string;
+  storeKey: string;
+  count: number;
   sharePct: number;
 }
 
@@ -88,6 +107,7 @@ interface StatisticsResponse {
   excludedAdminVisits: number;
   today: {
     visits: number;
+    downloads: number;
     messages: number;
     waitlist: number;
     unreadInbox: number;
@@ -98,6 +118,12 @@ interface StatisticsResponse {
       previous: number;
       uniqueVisitors: number;
       excludedAdminVisits: number;
+    };
+    downloads: {
+      total: number;
+      previous: number;
+      uniqueDownloaders: number;
+      conversionRatePct: number;
     };
     blog: {
       total: number;
@@ -136,8 +162,12 @@ interface StatisticsResponse {
   timeline: TimelinePoint[];
   topPages: TopPage[];
   topApps: TopApp[];
+  topStores: TopStore[];
   topPosts: TopPost[];
   topReferrers: { source: string; count: number; sharePct: number }[];
+  devices: BreakdownItem[];
+  browsers: BreakdownItem[];
+  countries: BreakdownItem[];
   blogCategories: { category: string; count: number }[];
   recentMessages: RecentMessage[];
 }
@@ -162,6 +192,13 @@ const CHART_METRICS: {
     barClass: 'bg-[#7c3aed]',
     hoverClass: 'bg-[#6d28d9]',
     dotClass: 'bg-[#7c3aed]',
+  },
+  {
+    id: 'downloads',
+    label: 'Downloads',
+    barClass: 'bg-sky-600',
+    hoverClass: 'bg-sky-700',
+    dotClass: 'bg-sky-600',
   },
   {
     id: 'messages',
@@ -386,6 +423,7 @@ export function StatisticsModule({
       [''],
       ['Today Pulse', 'Value'],
       ['Visits Today', data.today.visits],
+      ['Downloads Today', data.today.downloads ?? 0],
       ['Messages Today', data.today.messages],
       ['Waitlist Today', data.today.waitlist],
       ['Unread Inbox', data.today.unreadInbox],
@@ -393,6 +431,9 @@ export function StatisticsModule({
       ['Summary', 'Value', 'Previous Period'],
       ['Site Visits (Filtered)', data.summary.visits.total, data.summary.visits.previous],
       ['Unique Visitors', data.summary.visits.uniqueVisitors, ''],
+      ['Download Clicks', data.summary.downloads?.total ?? 0, data.summary.downloads?.previous ?? 0],
+      ['Unique Downloaders', data.summary.downloads?.uniqueDownloaders ?? 0, ''],
+      ['App View -> Download CTR', `${data.summary.downloads?.conversionRatePct ?? 0}%`, ''],
       ['Blog Views in Period', data.summary.blog.viewsInPeriod, data.summary.blog.previousViewsInPeriod],
       ['Published Posts', data.summary.blog.published, ''],
       ['Total Posts', data.summary.blog.total, ''],
@@ -404,11 +445,30 @@ export function StatisticsModule({
       ['Total Apps', data.summary.apps.total, ''],
       ['Waitlist Signups in Period', data.summary.apps.waitlistInPeriod, data.summary.apps.previousWaitlistInPeriod],
       [''],
-      ['Period', 'Visits', 'Messages', 'Blog Posts', 'Waitlist'],
-      ...data.timeline.map((pt) => [pt.label, pt.visits, pt.messages, pt.posts, pt.waitlist]),
+      ['Period', 'Visits', 'Downloads', 'Messages', 'Blog Posts', 'Waitlist'],
+      ...data.timeline.map((pt) => [
+        pt.label,
+        pt.visits,
+        pt.downloads ?? 0,
+        pt.messages,
+        pt.posts,
+        pt.waitlist,
+      ]),
       [''],
       ['Day of Week', 'Visits'],
       ...data.dayOfWeek.map((d) => [d.day, d.count]),
+      [''],
+      ['Top Stores', 'Clicks', 'Share %'],
+      ...(data.topStores || []).map((s) => [s.store, s.count, `${s.sharePct}%`]),
+      [''],
+      ['Devices', 'Visits', 'Share %'],
+      ...(data.devices || []).map((d) => [d.label, d.count, `${d.sharePct}%`]),
+      [''],
+      ['Browsers', 'Visits', 'Share %'],
+      ...(data.browsers || []).map((b) => [b.label, b.count, `${b.sharePct}%`]),
+      [''],
+      ['Countries', 'Visits', 'Share %'],
+      ...(data.countries || []).map((c) => [c.label, c.count, `${c.sharePct}%`]),
       [''],
       ['Top Pages', 'Views', 'Share %'],
       ...data.topPages.map((p) => [p.path, p.views, `${p.sharePct}%`]),
@@ -416,8 +476,15 @@ export function StatisticsModule({
       ['Top Referrers', 'Visits', 'Share %'],
       ...data.topReferrers.map((r) => [r.source, r.count, `${r.sharePct}%`]),
       [''],
-      ['Top Apps', 'Category', 'Views', 'Share %'],
-      ...data.topApps.map((a) => [a.name, a.category, a.views, `${a.sharePct}%`]),
+      ['Top Apps', 'Category', 'Views', 'Downloads', 'CTR %', 'Share %'],
+      ...data.topApps.map((a) => [
+        a.name,
+        a.category,
+        a.views,
+        a.downloads ?? 0,
+        `${a.conversionPct ?? 0}%`,
+        `${a.sharePct}%`,
+      ]),
       [''],
       ['Top Blog Posts', 'Category', 'Status', 'Views', 'Share %'],
       ...data.topPosts.map((p) => [p.title, p.category, p.status, p.views, `${p.sharePct}%`]),
@@ -451,10 +518,12 @@ export function StatisticsModule({
 
     const compareMax = Math.max(
       0,
-      ...timeline.map((pt) => Math.max(pt.visits, pt.messages, pt.posts, pt.waitlist)),
+      ...timeline.map((pt) =>
+        Math.max(pt.visits, pt.downloads ?? 0, pt.messages, pt.posts, pt.waitlist),
+      ),
     );
     const combinedTotal = timeline.reduce(
-      (sum, pt) => sum + pt.visits + pt.messages + pt.posts + pt.waitlist,
+      (sum, pt) => sum + pt.visits + (pt.downloads ?? 0) + pt.messages + pt.posts + pt.waitlist,
       0,
     );
 
@@ -509,6 +578,10 @@ export function StatisticsModule({
   const visitsDelta =
     data && !isLifetime
       ? computeDelta(data.summary.visits.total, data.summary.visits.previous)
+      : null;
+  const downloadsDelta =
+    data && !isLifetime
+      ? computeDelta(data.summary.downloads?.total ?? 0, data.summary.downloads?.previous ?? 0)
       : null;
   const blogViewsDelta =
     data && !isLifetime
@@ -674,11 +747,17 @@ export function StatisticsModule({
       </div>
 
       {/* Today's Snapshot Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <div className="rounded-xl border border-neutral-200 bg-white px-4 py-3 flex items-center justify-between gap-2">
           <span className="text-xs text-neutral-500">Visits today</span>
           <span className="font-mono text-sm font-bold text-neutral-950 tabular-nums">
             {data.today.visits.toLocaleString()}
+          </span>
+        </div>
+        <div className="rounded-xl border border-neutral-200 bg-white px-4 py-3 flex items-center justify-between gap-2">
+          <span className="text-xs text-neutral-500">Downloads today</span>
+          <span className="font-mono text-sm font-bold text-sky-700 tabular-nums">
+            {(data.today.downloads ?? 0).toLocaleString()}
           </span>
         </div>
         <div className="rounded-xl border border-neutral-200 bg-white px-4 py-3 flex items-center justify-between gap-2">
@@ -867,7 +946,7 @@ export function StatisticsModule({
       </div>
 
       {/* Primary KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
         {/* Site Visits */}
         <div className="rounded-2xl border border-neutral-200 bg-white p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2 mb-3">
@@ -883,10 +962,32 @@ export function StatisticsModule({
             <DeltaBadge delta={visitsDelta} />
           </div>
           <div className="mt-2 flex items-center justify-between text-xs text-neutral-500">
-            <span>{data.summary.visits.uniqueVisitors.toLocaleString()} unique visitors</span>
+            <span>{data.summary.visits.uniqueVisitors.toLocaleString()} unique</span>
             {data.excludedAdminVisits > 0 && (
               <span className="text-neutral-400">-{data.excludedAdminVisits} self</span>
             )}
+          </div>
+        </div>
+
+        {/* Download Clicks */}
+        <div className="rounded-2xl border border-neutral-200 bg-white p-5 flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <span className="text-xs font-semibold text-neutral-500">Download Clicks</span>
+            <span className="w-8 h-8 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center">
+              <MousePointerClick className="w-4 h-4" />
+            </span>
+          </div>
+          <div className="flex items-baseline gap-2.5">
+            <span className="font-display text-3xl font-bold text-neutral-950 tabular-nums">
+              {(data.summary.downloads?.total ?? 0).toLocaleString()}
+            </span>
+            <DeltaBadge delta={downloadsDelta} />
+          </div>
+          <div className="mt-2 flex items-center justify-between text-xs text-neutral-500">
+            <span>{(data.summary.downloads?.uniqueDownloaders ?? 0).toLocaleString()} clickers</span>
+            <span className="font-semibold text-sky-700 tabular-nums">
+              {data.summary.downloads?.conversionRatePct ?? 0}% CTR
+            </span>
           </div>
         </div>
 
@@ -988,7 +1089,7 @@ export function StatisticsModule({
                 <span className="font-semibold text-neutral-900 tabular-nums">
                   {chartStats.combinedTotal.toLocaleString()}
                 </span>{' '}
-                across visits, messages, blog posts, and waitlist signups
+                across visits, downloads, messages, blog posts, and waitlist signups
               </p>
             ) : (
               <p className="text-xs text-neutral-500 mt-0.5">
@@ -1126,12 +1227,13 @@ export function StatisticsModule({
                           {chartMode === 'compare' ? (
                             <div className="flex items-center gap-2.5 text-[10px]">
                               <span className="text-violet-300">V: {pt.visits}</span>
+                              <span className="text-sky-300">D: {pt.downloads ?? 0}</span>
                               <span className="text-orange-300">M: {pt.messages}</span>
                               <span className="text-neutral-300">P: {pt.posts}</span>
                               <span className="text-emerald-300">W: {pt.waitlist}</span>
                             </div>
                           ) : (
-                            <div className="font-bold">{pt[metric].toLocaleString()}</div>
+                            <div className="font-bold">{(pt[metric] ?? 0).toLocaleString()}</div>
                           )}
                         </div>
                       )}
@@ -1280,12 +1382,17 @@ export function StatisticsModule({
                         </div>
                       </div>
                       <div className="flex items-center gap-2.5 shrink-0">
-                        <span className="font-mono text-xs text-neutral-500 tabular-nums">
-                          <strong className="text-neutral-900">
-                            {appItem.views.toLocaleString()}
-                          </strong>{' '}
-                          <span className="text-[10px]">({appItem.sharePct}%)</span>
-                        </span>
+                        <div className="text-right font-mono tabular-nums">
+                          <div className="text-xs text-neutral-500">
+                            <strong className="text-neutral-900">
+                              {appItem.views.toLocaleString()}
+                            </strong>{' '}
+                            <span className="text-[10px]">views</span>
+                          </div>
+                          <div className="text-[10px] text-sky-700 font-semibold">
+                            {(appItem.downloads ?? 0).toLocaleString()} dl · {appItem.conversionPct ?? 0}% CTR
+                          </div>
+                        </div>
                         <a
                           href={`/apps/${appItem.slug}`}
                           target="_blank"
@@ -1397,6 +1504,162 @@ export function StatisticsModule({
                 );
               })
             )}
+          </div>
+        </div>
+      </div>
+
+      {/* Store Breakdown & Audience Insights */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
+        {/* Top Stores */}
+        <div className="rounded-2xl border border-neutral-200 bg-white overflow-hidden">
+          <div className="px-5 py-4 border-b border-neutral-100 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Store className="w-4 h-4 text-sky-600" />
+              <h3 className="font-display text-sm font-bold text-neutral-950">
+                Top Stores
+              </h3>
+            </div>
+            <span className="font-mono text-[11px] font-semibold text-sky-700 tabular-nums">
+              {(data.summary.downloads?.total ?? 0).toLocaleString()} clicks
+            </span>
+          </div>
+          <div className="p-5 space-y-3.5">
+            {(!data.topStores || data.topStores.length === 0) ? (
+              <div className="py-6 text-center space-y-1">
+                <div className="text-xs font-medium text-neutral-600">
+                  No download clicks tracked yet.
+                </div>
+                <div className="text-[11px] text-neutral-400">
+                  Clicks appear automatically when visitors tap store buttons.
+                </div>
+              </div>
+            ) : (
+              data.topStores.slice(0, 6).map((st) => (
+                <div key={st.storeKey} className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-neutral-800 truncate">{st.store}</span>
+                    <span className="font-mono text-neutral-500 tabular-nums shrink-0">
+                      <strong className="text-neutral-900">{st.count}</strong> ({st.sharePct}%)
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-neutral-100 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-sky-600"
+                      style={{ width: `${Math.max(4, st.sharePct)}%` }}
+                    />
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        {/* Devices */}
+        <div className="rounded-2xl border border-neutral-200 bg-white overflow-hidden">
+          <div className="px-5 py-4 border-b border-neutral-100 flex items-center gap-2">
+            <MonitorSmartphone className="w-4 h-4 text-[#7c3aed]" />
+            <h3 className="font-display text-sm font-bold text-neutral-950">
+              Devices
+            </h3>
+          </div>
+          <div className="p-5 space-y-3.5">
+            {(!data.devices || data.devices.length === 0) ? (
+              <div className="py-6 text-center text-xs text-neutral-500">
+                No device data yet.
+              </div>
+            ) : (
+              data.devices.map((item) => (
+                <div key={item.label} className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-neutral-800 truncate">{item.label}</span>
+                    <span className="font-mono text-neutral-500 tabular-nums shrink-0">
+                      <strong className="text-neutral-900">{item.count}</strong> ({item.sharePct}%)
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-neutral-100 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[#7c3aed]"
+                      style={{ width: `${Math.max(4, item.sharePct)}%` }}
+                    />
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        {/* Browsers */}
+        <div className="rounded-2xl border border-neutral-200 bg-white overflow-hidden">
+          <div className="px-5 py-4 border-b border-neutral-100 flex items-center gap-2">
+            <Globe2 className="w-4 h-4 text-emerald-600" />
+            <h3 className="font-display text-sm font-bold text-neutral-950">
+              Browsers
+            </h3>
+          </div>
+          <div className="p-5 space-y-3.5">
+            {(!data.browsers || data.browsers.length === 0) ? (
+              <div className="py-6 text-center text-xs text-neutral-500">
+                No browser data yet.
+              </div>
+            ) : (
+              data.browsers.slice(0, 6).map((item) => (
+                <div key={item.label} className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-neutral-800 truncate">{item.label}</span>
+                    <span className="font-mono text-neutral-500 tabular-nums shrink-0">
+                      <strong className="text-neutral-900">{item.count}</strong> ({item.sharePct}%)
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-neutral-100 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-emerald-500"
+                      style={{ width: `${Math.max(4, item.sharePct)}%` }}
+                    />
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        {/* Countries */}
+        <div className="rounded-2xl border border-neutral-200 bg-white overflow-hidden">
+          <div className="px-5 py-4 border-b border-neutral-100 flex items-center gap-2">
+            <Globe2 className="w-4 h-4 text-[#f58a4f]" />
+            <h3 className="font-display text-sm font-bold text-neutral-950">
+              Countries
+            </h3>
+          </div>
+          <div className="p-5 space-y-3.5">
+            {(!data.countries || data.countries.length === 0) ? (
+              <div className="py-6 text-center text-xs text-neutral-500">
+                No country data yet.
+              </div>
+            ) : (
+              data.countries.slice(0, 6).map((item) => (
+                <div key={item.label} className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-neutral-800 truncate">{item.label}</span>
+                    <span className="font-mono text-neutral-500 tabular-nums shrink-0">
+                      <strong className="text-neutral-900">{item.count}</strong> ({item.sharePct}%)
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-neutral-100 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[#f58a4f]"
+                      style={{ width: `${Math.max(4, item.sharePct)}%` }}
+                    />
+                  </div>
+                </div>
+              ))
+            )}
+            {data.countries &&
+              data.countries.length > 0 &&
+              data.countries.every((c) => c.label === 'Unknown') && (
+                <p className="text-[11px] text-neutral-400 pt-1 leading-snug">
+                  Countries populate automatically behind Cloudflare, Vercel, or Cloud CDN geo headers.
+                </p>
+              )}
           </div>
         </div>
       </div>

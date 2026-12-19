@@ -153,6 +153,15 @@ export function BlogDetailPage() {
 
     const combinedKeywords = Array.from(new Set([...meta.seoTags, ...meta.labels]));
 
+    const origin = window.location.origin;
+    const breadcrumbItems = [
+      { '@type': 'ListItem', position: 1, name: 'Home', item: origin },
+      parentPage
+        ? { '@type': 'ListItem', position: 2, name: parentPage.title, item: `${origin}/${parentPage.slug}` }
+        : { '@type': 'ListItem', position: 2, name: 'Blog', item: `${origin}/blog` },
+      { '@type': 'ListItem', position: 3, name: post.title, item: `${origin}${articlePath}` },
+    ];
+
     applySeoHead({
       title,
       description,
@@ -168,25 +177,35 @@ export function BlogDetailPage() {
       section: post.category,
       jsonLd: {
         '@context': 'https://schema.org',
-        '@type': 'BlogPosting',
-        headline: title,
-        description,
-        image: post.coverImage ? [post.coverImage] : undefined,
-        keywords: combinedKeywords.length > 0 ? combinedKeywords.join(', ') : undefined,
-        articleSection: post.category,
-        author: {
-          '@type': 'Person',
-          name: post.authorName,
-        },
-        publisher: {
-          '@type': 'Organization',
-          name: brandName,
-        },
-        datePublished: post.publishedAt,
-        dateModified: post.updatedAt || post.publishedAt,
+        '@graph': [
+          {
+            '@type': 'BlogPosting',
+            headline: title,
+            description,
+            url: `${origin}${articlePath}`,
+            image: post.coverImage ? [post.coverImage] : undefined,
+            keywords: combinedKeywords.length > 0 ? combinedKeywords.join(', ') : undefined,
+            articleSection: post.category,
+            author: {
+              '@type': 'Person',
+              name: post.authorName,
+            },
+            publisher: {
+              '@type': 'Organization',
+              name: brandName,
+              url: origin,
+            },
+            datePublished: post.publishedAt,
+            dateModified: post.updatedAt || post.publishedAt,
+          },
+          {
+            '@type': 'BreadcrumbList',
+            itemListElement: breadcrumbItems,
+          },
+        ],
       },
     });
-  }, [post, siteSettings, pageSlug]);
+  }, [post, siteSettings, pageSlug, parentPage]);
 
   if (!siteSettings) {
     return (
@@ -302,7 +321,12 @@ export function BlogDetailPage() {
                 className="animate-hero-up flex flex-wrap items-center justify-start gap-2.5 text-xs text-neutral-500 mb-6"
                 style={{ animationDelay: '120ms' }}
               >
-                <span className="font-semibold text-[#7c3aed]">{post.category}</span>
+                <Link
+                  to={`/blog?category=${encodeURIComponent(post.category)}`}
+                  className="font-semibold text-[#7c3aed] hover:underline underline-offset-4"
+                >
+                  {post.category}
+                </Link>
                 <span aria-hidden="true">·</span>
                 <time dateTime={post.publishedAt}>{formatDate(post.publishedAt)}</time>
                 <span aria-hidden="true">·</span>
@@ -313,12 +337,13 @@ export function BlogDetailPage() {
                 {postMeta &&
                   postMeta.showLabelsPublic &&
                   postMeta.labels.map((label) => (
-                    <span
+                    <Link
                       key={label}
-                      className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-[#7c3aed]/10 text-[#7c3aed] text-[11px] font-semibold"
+                      to={`/blog?tag=${encodeURIComponent(label)}`}
+                      className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-[#7c3aed]/10 hover:bg-[#7c3aed]/20 text-[#7c3aed] text-[11px] font-semibold transition-colors"
                     >
                       {label}
-                    </span>
+                    </Link>
                   ))}
               </div>
 

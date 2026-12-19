@@ -63,6 +63,16 @@ export interface PrivacyPolicyConfig {
   seoDescription: string;
 }
 
+export interface NotificationSettings {
+  enabled: boolean;
+  notifyEmail: string;
+  notifyOnContact: boolean;
+  notifyOnWaitlist: boolean;
+  sendTesterConfirmation: boolean;
+  fromName: string;
+  fromEmail: string;
+}
+
 export interface SiteSettings {
   id: number;
   brandName: string;
@@ -92,6 +102,7 @@ export interface SiteSettings {
   appAdsTxt?: string;
   adsTxt?: string;
   robotsTxt?: string;
+  notificationSettingsJson?: NotificationSettings | null;
 }
 
 export interface PhoneMockupItem {
@@ -258,6 +269,8 @@ export interface BlogPost {
   publishedAt: string;
   createdAt: string;
   updatedAt: string;
+  parentSlug?: string | null;
+  matchedTags?: string[];
 }
 
 export interface ContactMessage {

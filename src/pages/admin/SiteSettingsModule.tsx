@@ -1,9 +1,32 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, ExternalLink, Image as ImageIcon, Loader2, Plus, Save, Trash2 } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  CheckCircle2,
+  ExternalLink,
+  Image as ImageIcon,
+  Loader2,
+  Mail,
+  Plus,
+  Save,
+  Send,
+  Trash2,
+} from 'lucide-react';
 import { useAuth } from '../../lib/authContext.tsx';
 import { applySiteFavicon } from '../../lib/seoHead.ts';
-import type { SiteSettings } from '../../types/cms.ts';
+import type { NotificationSettings, SiteSettings } from '../../types/cms.ts';
 import { MediaPickerModal } from './MediaModule.tsx';
+
+const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
+  enabled: false,
+  notifyEmail: '',
+  notifyOnContact: true,
+  notifyOnWaitlist: true,
+  sendTesterConfirmation: false,
+  fromName: 'Thard Studio',
+  fromEmail: '',
+};
 
 export function SiteSettingsModule() {
   const { authFetch } = useAuth();
@@ -13,6 +36,17 @@ export function SiteSettingsModule() {
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [notifStatus, setNotifStatus] = useState<{
+    provider: string;
+    configured: boolean;
+    hasEnvFrom: boolean;
+    hasEnvTo: boolean;
+  } | null>(null);
+  const [testingEmail, setTestingEmail] = useState(false);
+  const [testEmailFeedback, setTestEmailFeedback] = useState<{
+    text: string;
+    tone: 'ok' | 'err';
+  } | null>(null);
 
   useEffect(() => {
     setError(null);
@@ -24,10 +58,67 @@ export function SiteSettingsModule() {
         }
         return r.json();
       })
-      .then(setForm)
+      .then((d: SiteSettings) => {
+        setForm({
+          ...d,
+          notificationSettingsJson: {
+            ...DEFAULT_NOTIFICATION_SETTINGS,
+            ...(d.notificationSettingsJson || {}),
+          },
+        });
+      })
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load site settings'))
       .finally(() => setLoading(false));
+
+    authFetch('/api/admin/notifications/status')
+      .then(async (r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d) setNotifStatus(d);
+      })
+      .catch(() => {});
   }, [authFetch]);
+
+  const updateNotif = (patch: Partial<NotificationSettings>) => {
+    setForm((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        notificationSettingsJson: {
+          ...DEFAULT_NOTIFICATION_SETTINGS,
+          ...(prev.notificationSettingsJson || {}),
+          ...patch,
+        },
+      };
+    });
+  };
+
+  const handleSendTestEmail = async () => {
+    if (!form) return;
+    setTestingEmail(true);
+    setTestEmailFeedback(null);
+    try {
+      const targetEmail = (form.notificationSettingsJson?.notifyEmail || '').trim();
+      const res = await authFetch('/api/admin/notifications/test', {
+        method: 'POST',
+        body: JSON.stringify(targetEmail ? { to: targetEmail } : {}),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json.error || 'Failed to send test email');
+      }
+      setTestEmailFeedback({
+        text: json.message || `Test email sent to ${targetEmail || 'configured recipient'}.`,
+        tone: 'ok',
+      });
+    } catch (err) {
+      setTestEmailFeedback({
+        text: err instanceof Error ? err.message : 'Failed to send test email',
+        tone: 'err',
+      });
+    } finally {
+      setTestingEmail(false);
+    }
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -530,6 +621,189 @@ export function SiteSettingsModule() {
           />
         </div>
       </div>
+
+      {/* Email Notifications */}
+      {(() => {
+        const notif: NotificationSettings = {
+          ...DEFAULT_NOTIFICATION_SETTINGS,
+          ...(form.notificationSettingsJson || {}),
+        };
+        return (
+          <div className="rounded-2xl border border-neutral-200 bg-white p-6 space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <span className="w-9 h-9 rounded-xl bg-violet-50 text-[#7c3aed] flex items-center justify-center shrink-0">
+                  <Mail className="w-4 h-4" />
+                </span>
+                <div>
+                  <h2 className="font-display text-base font-bold text-neutral-950">
+                    Email Notifications
+                  </h2>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    Get automatic email alerts when visitors submit a contact message or join a beta waitlist.
+                  </p>
+                </div>
+              </div>
+
+              {notifStatus && (
+                <div
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[11px] font-semibold ${
+                    notifStatus.configured
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                      : 'border-amber-200 bg-amber-50 text-amber-800'
+                  }`}
+                >
+                  {notifStatus.configured ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Email service connected</span>
+                    </>
+                  ) : (
+                    <>
+                      <AlertCircle className="w-3.5 h-3.5" />
+                      <span>Server key not configured</span>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {notifStatus && !notifStatus.configured && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-900 leading-relaxed">
+                To send live emails, set <span className="font-mono font-semibold">RESEND_API_KEY</span>{' '}
+                in your server environment (and optionally{' '}
+                <span className="font-mono font-semibold">NOTIFICATION_FROM_EMAIL</span> and{' '}
+                <span className="font-mono font-semibold">NOTIFICATION_TO_EMAIL</span>). You can save
+                your preferences now and send a test email once connected.
+              </div>
+            )}
+
+            <label className="inline-flex items-center gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={notif.enabled}
+                onChange={(e) => updateNotif({ enabled: e.target.checked })}
+                className="w-4 h-4 accent-[#7c3aed]"
+              />
+              <span className="text-sm font-semibold text-neutral-900">
+                Enable email notifications
+              </span>
+            </label>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                  Recipient Email (receives admin alerts)
+                </label>
+                <input
+                  type="email"
+                  value={notif.notifyEmail}
+                  onChange={(e) => updateNotif({ notifyEmail: e.target.value })}
+                  placeholder="you@yourdomain.com"
+                  className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm outline-none focus:border-[#7c3aed]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                  Sender Name
+                </label>
+                <input
+                  type="text"
+                  value={notif.fromName}
+                  onChange={(e) => updateNotif({ fromName: e.target.value })}
+                  placeholder="Thard Studio"
+                  className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm outline-none focus:border-[#7c3aed]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                Sender Email (optional — must be verified with your email provider)
+              </label>
+              <input
+                type="email"
+                value={notif.fromEmail}
+                onChange={(e) => updateNotif({ fromEmail: e.target.value })}
+                placeholder="notifications@yourdomain.com"
+                className="w-full md:max-w-md px-3.5 py-2 rounded-xl border border-neutral-200 text-sm outline-none focus:border-[#7c3aed]"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-neutral-100">
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-neutral-200 hover:bg-neutral-50 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={notif.notifyOnContact}
+                  onChange={(e) => updateNotif({ notifyOnContact: e.target.checked })}
+                  className="w-4 h-4 mt-0.5 accent-[#7c3aed]"
+                />
+                <span className="text-xs leading-snug">
+                  <span className="font-semibold text-neutral-900 block">Contact messages</span>
+                  <span className="text-neutral-500">Alert on every new inquiry</span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-neutral-200 hover:bg-neutral-50 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={notif.notifyOnWaitlist}
+                  onChange={(e) => updateNotif({ notifyOnWaitlist: e.target.checked })}
+                  className="w-4 h-4 mt-0.5 accent-[#7c3aed]"
+                />
+                <span className="text-xs leading-snug">
+                  <span className="font-semibold text-neutral-900 block">Waitlist signups</span>
+                  <span className="text-neutral-500">Alert when a tester joins</span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-neutral-200 hover:bg-neutral-50 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={notif.sendTesterConfirmation}
+                  onChange={(e) => updateNotif({ sendTesterConfirmation: e.target.checked })}
+                  className="w-4 h-4 mt-0.5 accent-[#7c3aed]"
+                />
+                <span className="text-xs leading-snug">
+                  <span className="font-semibold text-neutral-900 block">Tester confirmation</span>
+                  <span className="text-neutral-500">Auto-reply to waitlist email</span>
+                </span>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="button"
+                disabled={testingEmail || !notifStatus?.configured}
+                onClick={handleSendTestEmail}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-semibold text-neutral-800 hover:bg-neutral-50 disabled:opacity-50 cursor-pointer"
+              >
+                {testingEmail ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Send className="w-3.5 h-3.5" />
+                )}
+                <span>Send test email</span>
+              </button>
+              <span className="text-[11px] text-neutral-500">
+                Save your settings first so new preferences apply to incoming form submissions.
+              </span>
+            </div>
+
+            {testEmailFeedback && (
+              <div
+                className={`rounded-xl border px-4 py-2.5 text-xs ${
+                  testEmailFeedback.tone === 'ok'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                    : 'bg-red-50 border-red-200 text-red-700'
+                }`}
+              >
+                {testEmailFeedback.text}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {status && (
         <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-xs text-emerald-700">

@@ -97,6 +97,16 @@ export interface PrivacyPolicyConfig {
   seoDescription: string;
 }
 
+export interface NotificationSettings {
+  enabled: boolean;
+  notifyEmail: string;
+  notifyOnContact: boolean;
+  notifyOnWaitlist: boolean;
+  sendTesterConfirmation: boolean;
+  fromName: string;
+  fromEmail: string;
+}
+
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
   uid: text('uid').unique(),
@@ -139,6 +149,7 @@ export const siteSettings = pgTable('site_settings', {
   adsTxt: text('ads_txt').default('').notNull(),
   robotsTxt: text('robots_txt').default('').notNull(),
   adminIpsJson: jsonb('admin_ips_json').$type<string[]>().default([]).notNull(),
+  notificationSettingsJson: jsonb('notification_settings_json').$type<NotificationSettings>(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
@@ -318,7 +329,26 @@ export const siteVisits = pgTable('site_visits', {
   path: text('path').notNull(),
   referrer: text('referrer'),
   ipAddress: text('ip_address'),
+  deviceType: text('device_type'),
+  browser: text('browser'),
+  country: text('country'),
   visitedAt: timestamp('visited_at').defaultNow().notNull(),
+});
+
+export const appDownloadClicks = pgTable('app_download_clicks', {
+  id: serial('id').primaryKey(),
+  appId: integer('app_id').notNull(),
+  appSlug: text('app_slug').notNull(),
+  appName: text('app_name').notNull(),
+  storeLabel: text('store_label').notNull(),
+  storeKey: text('store_key').notNull(),
+  targetUrl: text('target_url').notNull(),
+  sourcePath: text('source_path').default('/').notNull(),
+  ipAddress: text('ip_address'),
+  deviceType: text('device_type'),
+  browser: text('browser'),
+  country: text('country'),
+  clickedAt: timestamp('clicked_at').defaultNow().notNull(),
 });
 
 export const betaSubscribers = pgTable('beta_subscribers', {

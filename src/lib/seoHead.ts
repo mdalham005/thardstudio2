@@ -183,6 +183,10 @@ export function applySeoHead(input: SeoHeadInput) {
     removeMeta('property', 'article:tag');
   }
 
+  const staleSsrJsonLd = document.getElementById('ssr-seo-jsonld');
+  if (staleSsrJsonLd && input.jsonLd) {
+    staleSsrJsonLd.remove();
+  }
   const existingJsonLd = document.getElementById('dynamic-seo-jsonld');
   if (input.jsonLd) {
     const script =
