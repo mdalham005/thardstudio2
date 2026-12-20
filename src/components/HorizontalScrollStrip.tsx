@@ -29,6 +29,19 @@ export function HorizontalScrollStrip({
     startScrollLeft: number;
     moved: boolean;
   }>({ active: false, startX: 0, startScrollLeft: 0, moved: false });
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const resetMovedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+      if (resetMovedTimerRef.current !== null) {
+        window.clearTimeout(resetMovedTimerRef.current);
+        resetMovedTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const [canLeft, setCanLeft] = useState(false);
   const [canRight, setCanRight] = useState(false);
@@ -113,17 +126,30 @@ export function HorizontalScrollStrip({
       }
     };
 
+    dragCleanupRef.current?.();
+    const cleanupDrag = () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+      if (dragCleanupRef.current === cleanupDrag) {
+        dragCleanupRef.current = null;
+      }
+    };
+
     const handleMouseUp = () => {
       dragState.current.active = false;
       setIsDragging(false);
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
+      cleanupDrag();
       // Reset moved on next tick so click-capture can swallow the accidental click
-      setTimeout(() => {
+      if (resetMovedTimerRef.current !== null) {
+        window.clearTimeout(resetMovedTimerRef.current);
+      }
+      resetMovedTimerRef.current = window.setTimeout(() => {
         dragState.current.moved = false;
+        resetMovedTimerRef.current = null;
       }, 0);
     };
 
+    dragCleanupRef.current = cleanupDrag;
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseup', handleMouseUp);
   };

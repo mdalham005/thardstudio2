@@ -88,7 +88,7 @@ export function HeroSection({
       }
     } else if (target.startsWith('/') && !target.startsWith('//')) {
       navigate(target);
-    } else {
+    } else if (/^https?:\/\//i.test(target)) {
       window.location.href = target;
     }
   };

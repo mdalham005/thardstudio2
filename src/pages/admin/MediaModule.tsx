@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Copy, Loader2, Trash2, Upload, X } from 'lucide-react';
 import { ResilientImage } from '../../components/ResilientImage.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
@@ -16,6 +16,15 @@ export function MediaModule({
   const [altText, setAltText] = useState('');
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const loadMedia = useCallback(async () => {
     setLoading(true);
@@ -88,7 +97,13 @@ export function MediaModule({
     try {
       await navigator.clipboard.writeText(url);
       setCopiedId(id);
-      setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 1500);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedId((curr) => (curr === id ? null : curr));
+        copyTimerRef.current = null;
+      }, 1500);
     } catch {
       setError('Could not copy URL to clipboard.');
     }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowDownRight,
@@ -288,6 +288,15 @@ export function StatisticsModule({
   const [ipFeedback, setIpFeedback] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
   const [copiedIp, setCopiedIp] = useState<string | null>(null);
   const [confirmPurge, setConfirmPurge] = useState(false);
+  const copyIpTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyIpTimerRef.current !== null) {
+        window.clearTimeout(copyIpTimerRef.current);
+      }
+    };
+  }, []);
 
   const loadStats = useCallback(
     async (selectedRange: RangeKey, isRefresh = false) => {
@@ -409,7 +418,13 @@ export function StatisticsModule({
       .writeText(ip)
       .then(() => {
         setCopiedIp(ip);
-        window.setTimeout(() => setCopiedIp((cur) => (cur === ip ? null : cur)), 1500);
+        if (copyIpTimerRef.current !== null) {
+          window.clearTimeout(copyIpTimerRef.current);
+        }
+        copyIpTimerRef.current = window.setTimeout(() => {
+          setCopiedIp((cur) => (cur === ip ? null : cur));
+          copyIpTimerRef.current = null;
+        }, 1500);
       })
       .catch(() => {});
   };

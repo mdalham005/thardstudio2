@@ -193,14 +193,10 @@ function parseSafeStyle(styleAttr: string | null): React.CSSProperties | undefin
     const rawVal = decl.slice(colonIdx + 1).trim();
     if (!rawProp || !rawVal) continue;
 
-    // Block CSS injection vectors
-    const lowerVal = rawVal.toLowerCase();
+    // Block CSS injection vectors (including whitespace/escape obfuscation)
     if (
-      lowerVal.includes('url(') ||
-      lowerVal.includes('expression(') ||
-      lowerVal.includes('javascript:') ||
-      lowerVal.includes('-moz-binding') ||
-      lowerVal.includes('behavior:')
+      /url\s*\(|expression\s*\(|javascript\s*:|@import|-moz-binding|behavior\s*:/i.test(rawVal) ||
+      rawVal.includes('\\')
     ) {
       continue;
     }

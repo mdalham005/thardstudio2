@@ -4,7 +4,7 @@ import net from 'node:net';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import express from 'express';
-import { and, asc, count, desc, eq, ilike, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, inArray, isNull, lte, ne, notInArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, isDbConfigured } from './src/db/index.ts';
 import { mockStore, nextMockId } from './src/db/mockStore.ts';
@@ -76,8 +76,16 @@ app.use(
   }),
 );
 
-// Sliding-window in-memory IP rate limiter
-const rateLimitBuckets = new Map<string, number[]>();
+// Sliding-window in-memory IP rate limiter with per-entry expiry
+const rateLimitBuckets = new Map<string, { timestamps: number[]; expiresAt: number }>();
+const MAX_RATE_LIMIT_KEYS = 10000;
+
+// Short-TTL cache for admin IP exclusions so public traffic skips repeated DB lookups
+const ADMIN_IPS_CACHE_TTL_MS = 10_000;
+let adminIpsCache: { list: string[]; expiresAt: number } | null = null;
+function invalidateAdminIpsCache(): void {
+  adminIpsCache = null;
+}
 
 function normalizeIp(raw: string | undefined | null): string {
   if (!raw) return 'unknown';
@@ -114,12 +122,18 @@ async function getAdminIpsList(): Promise<string[]> {
       : [];
     return Array.from(new Set(arr.map((ip) => normalizeIp(ip)).filter((ip) => ip !== 'unknown')));
   }
+  const now = Date.now();
+  if (adminIpsCache && adminIpsCache.expiresAt > now) {
+    return adminIpsCache.list;
+  }
   const [row] = await db
     .select({ adminIpsJson: siteSettings.adminIpsJson })
     .from(siteSettings)
     .limit(1);
   const arr = Array.isArray(row?.adminIpsJson) ? row.adminIpsJson : [];
-  return Array.from(new Set(arr.map((ip) => normalizeIp(ip)).filter((ip) => ip !== 'unknown')));
+  const list = Array.from(new Set(arr.map((ip) => normalizeIp(ip)).filter((ip) => ip !== 'unknown')));
+  adminIpsCache = { list, expiresAt: now + ADMIN_IPS_CACHE_TTL_MS };
+  return list;
 }
 
 async function recordAdminIp(rawIp: string): Promise<string[]> {
@@ -141,12 +155,16 @@ async function recordAdminIp(rawIp: string): Promise<string[]> {
   const current = Array.isArray(row.adminIpsJson)
     ? row.adminIpsJson.map((x) => normalizeIp(x)).filter((x) => x !== 'unknown')
     : [];
-  if (current[0] === ip) return current;
+  if (current[0] === ip) {
+    adminIpsCache = { list: current, expiresAt: Date.now() + ADMIN_IPS_CACHE_TTL_MS };
+    return current;
+  }
   const next = [ip, ...current.filter((x) => x !== ip)].slice(0, 30);
   await db
     .update(siteSettings)
     .set({ adminIpsJson: next, updatedAt: new Date() })
     .where(eq(siteSettings.id, row.id));
+  adminIpsCache = { list: next, expiresAt: Date.now() + ADMIN_IPS_CACHE_TTL_MS };
   return next;
 }
 
@@ -164,13 +182,17 @@ async function removeAdminIp(rawIp: string): Promise<string[]> {
     .select({ id: siteSettings.id, adminIpsJson: siteSettings.adminIpsJson })
     .from(siteSettings)
     .limit(1);
-  if (!row) return [];
+  if (!row) {
+    invalidateAdminIpsCache();
+    return [];
+  }
   const current = Array.isArray(row.adminIpsJson) ? row.adminIpsJson : [];
   const next = current.filter((x) => normalizeIp(x) !== ip);
   await db
     .update(siteSettings)
     .set({ adminIpsJson: next, updatedAt: new Date() })
     .where(eq(siteSettings.id, row.id));
+  adminIpsCache = { list: next, expiresAt: Date.now() + ADMIN_IPS_CACHE_TTL_MS };
   return next;
 }
 
@@ -244,16 +266,19 @@ async function sendResendEmail(params: {
     return { ok: false, reason: 'RESEND_API_KEY is not configured on the server.' };
   }
   try {
+    const safeFromName = params.fromName.replace(/[\r\n<>]+/g, ' ').trim() || 'Thard Studio';
+    const safeSubject = params.subject.replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
     const resp = await fetch('https://api.resend.com/emails', {
       method: 'POST',
+      signal: AbortSignal.timeout(10000),
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        from: `${params.fromName} <${params.fromEmail}>`,
+        from: `${safeFromName} <${params.fromEmail}>`,
         to: [params.to],
-        subject: params.subject,
+        subject: safeSubject,
         html: params.html,
         text: params.text,
         ...(params.replyTo ? { reply_to: params.replyTo } : {}),
@@ -366,18 +391,27 @@ async function notifyWaitlistJoined(entry: {
 
 function isRateLimited(key: string, maxAttempts: number, windowMs: number): boolean {
   const now = Date.now();
-  const prev = rateLimitBuckets.get(key) || [];
-  const active = prev.filter((ts) => now - ts < windowMs);
+  const entry = rateLimitBuckets.get(key);
+  const active = entry ? entry.timestamps.filter((ts) => now - ts < windowMs) : [];
   if (active.length >= maxAttempts) {
-    rateLimitBuckets.set(key, active);
+    rateLimitBuckets.set(key, { timestamps: active, expiresAt: now + windowMs });
     return true;
   }
   active.push(now);
-  rateLimitBuckets.set(key, active);
+  rateLimitBuckets.set(key, { timestamps: active, expiresAt: now + windowMs });
   if (rateLimitBuckets.size > 5000) {
-    for (const [k, list] of rateLimitBuckets.entries()) {
-      if (list.every((ts) => now - ts >= windowMs)) {
+    for (const [k, bucket] of rateLimitBuckets.entries()) {
+      if (bucket.expiresAt <= now) {
         rateLimitBuckets.delete(k);
+      }
+    }
+    if (rateLimitBuckets.size > MAX_RATE_LIMIT_KEYS) {
+      const overflow = rateLimitBuckets.size - MAX_RATE_LIMIT_KEYS;
+      let removed = 0;
+      for (const k of rateLimitBuckets.keys()) {
+        rateLimitBuckets.delete(k);
+        removed += 1;
+        if (removed >= overflow) break;
       }
     }
   }
@@ -1847,6 +1881,9 @@ app.post('/api/public/visit', async (req, res) => {
         country,
         visitedAt: new Date(),
       });
+      if (mockStore.siteVisits.length > 5000) {
+        mockStore.siteVisits.splice(0, mockStore.siteVisits.length - 5000);
+      }
       res.status(204).end();
       return;
     }
@@ -1919,6 +1956,9 @@ app.post('/api/public/download-click', async (req, res) => {
         country,
         clickedAt: new Date(),
       });
+      if (mockStore.appDownloadClicks.length > 5000) {
+        mockStore.appDownloadClicks.splice(0, mockStore.appDownloadClicks.length - 5000);
+      }
       res.status(204).end();
       return;
     }
@@ -2171,7 +2211,7 @@ app.get('/api/admin/dashboard', requireAuth, async (req: AuthRequest, res) => {
       [{ value: publishedPosts }],
       [{ value: totalMessages }],
       [{ value: unreadMessages }],
-      allVisitIps,
+      [{ value: totalVisits }],
       [{ value: totalApps }],
       [{ value: totalMedia }],
       [{ value: totalBetaSubscribers }],
@@ -2185,7 +2225,17 @@ app.get('/api/admin/dashboard', requireAuth, async (req: AuthRequest, res) => {
       isAdmin
         ? db.select({ value: count() }).from(contactMessages).where(eq(contactMessages.isRead, false))
         : Promise.resolve([{ value: 0 }]),
-      db.select({ ipAddress: siteVisits.ipAddress }).from(siteVisits),
+      adminIpSet.size > 0
+        ? db
+            .select({ value: count() })
+            .from(siteVisits)
+            .where(
+              or(
+                isNull(siteVisits.ipAddress),
+                notInArray(siteVisits.ipAddress, Array.from(adminIpSet)),
+              ),
+            )
+        : db.select({ value: count() }).from(siteVisits),
       db.select({ value: count() }).from(apps),
       db.select({ value: count() }).from(mediaItems),
       isAdmin ? db.select({ value: count() }).from(betaSubscribers) : Promise.resolve([{ value: 0 }]),
@@ -2195,11 +2245,6 @@ app.get('/api/admin/dashboard', requireAuth, async (req: AuthRequest, res) => {
         : Promise.resolve([]),
       db.select().from(blogPosts).orderBy(desc(blogPosts.updatedAt)).limit(5),
     ]);
-
-    const totalVisits = allVisitIps.filter((v) => {
-      const vip = normalizeIp(v.ipAddress);
-      return vip === 'unknown' || !adminIpSet.has(vip);
-    }).length;
 
     res.json({
       counts: {
@@ -5001,6 +5046,7 @@ app.get('/api/admin/media', requireAuth, async (_req, res) => {
 });
 
 app.post('/api/admin/media', requireAuth, async (req, res) => {
+  let writtenPath: string | null = null;
   try {
     const parsed = uploadMediaSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -5033,6 +5079,7 @@ app.post('/api/admin/media', requireAuth, async (req, res) => {
     }
 
     fs.writeFileSync(resolvedPath, buffer);
+    writtenPath = resolvedPath;
     const publicUrl = `/uploads/${safeDiskName}`;
 
     if (!isDbConfigured) {
@@ -5063,6 +5110,13 @@ app.post('/api/admin/media', requireAuth, async (req, res) => {
 
     res.status(201).json(created);
   } catch (error) {
+    if (writtenPath && fs.existsSync(writtenPath)) {
+      try {
+        fs.unlinkSync(writtenPath);
+      } catch {
+        // Best-effort cleanup
+      }
+    }
     console.error('Upload failed:', error);
     res.status(500).json({ error: 'Failed to upload image' });
   }
@@ -5077,6 +5131,7 @@ app.delete('/api/admin/media/:id', requireAuth, requireAdmin, async (req, res) =
     }
     if (!isDbConfigured) {
       const item = mockStore.mediaItems.find((m) => m.id === id);
+      mockStore.mediaItems = mockStore.mediaItems.filter((m) => m.id !== id);
       if (item && item.url.startsWith('/uploads/')) {
         const diskName = path.basename(item.url);
         const resolvedPath = path.resolve(UPLOADS_DIR, diskName);
@@ -5084,19 +5139,20 @@ app.delete('/api/admin/media/:id', requireAuth, requireAdmin, async (req, res) =
           fs.unlinkSync(resolvedPath);
         }
       }
-      mockStore.mediaItems = mockStore.mediaItems.filter((m) => m.id !== id);
       res.status(204).end();
       return;
     }
-    const [item] = await db.select().from(mediaItems).where(eq(mediaItems.id, id)).limit(1);
-    if (item && item.url.startsWith('/uploads/')) {
-      const diskName = path.basename(item.url);
+    const [deleted] = await db
+      .delete(mediaItems)
+      .where(eq(mediaItems.id, id))
+      .returning({ url: mediaItems.url });
+    if (deleted && deleted.url.startsWith('/uploads/')) {
+      const diskName = path.basename(deleted.url);
       const resolvedPath = path.resolve(UPLOADS_DIR, diskName);
       if (resolvedPath.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(resolvedPath)) {
         fs.unlinkSync(resolvedPath);
       }
     }
-    await db.delete(mediaItems).where(eq(mediaItems.id, id));
     res.status(204).end();
   } catch {
     res.status(500).json({ error: 'Failed to delete media item' });
@@ -5209,7 +5265,7 @@ app.post('/api/admin/users', requireAuth, requireAdmin, async (req, res) => {
   }
 });
 
-app.put('/api/admin/users/:id', requireAuth, requireAdmin, async (req, res) => {
+app.put('/api/admin/users/:id', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
   try {
     const id = parseIdParam(req.params['id']);
     if (!id) {
@@ -5219,6 +5275,10 @@ app.put('/api/admin/users/:id', requireAuth, requireAdmin, async (req, res) => {
     const parsed = createUserSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid user data' });
+      return;
+    }
+    if (req.authUser?.id === id && parsed.data.role !== 'admin') {
+      res.status(400).json({ error: 'You cannot remove admin access from your own active account.' });
       return;
     }
 
@@ -5298,6 +5358,16 @@ app.put('/api/admin/users/:id', requireAuth, requireAdmin, async (req, res) => {
       updateFields['passwordHash'] = hashPassword(parsed.data.password);
     }
 
+    const [conflictUser] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(ne(users.id, id), sql`lower(${users.email}) = ${lowerEmail}`))
+      .limit(1);
+    if (conflictUser) {
+      res.status(409).json({ error: 'Unable to update user (email may already exist)' });
+      return;
+    }
+
     const [updated] = await db
       .update(users)
       .set(updateFields)
@@ -5308,6 +5378,7 @@ app.put('/api/admin/users/:id', requireAuth, requireAdmin, async (req, res) => {
         email: users.email,
         role: users.role,
         avatarUrl: users.avatarUrl,
+        hasPassword: sql<boolean>`${users.passwordHash} IS NOT NULL`,
         createdAt: users.createdAt,
       });
 
@@ -7041,7 +7112,7 @@ app.get('*', async (req, res, next) => {
         .limit(1);
       if (match && isSafeUrl(match.toPath) && match.toPath !== match.fromPath) {
         db.update(urlRedirects)
-          .set({ hits: match.hits + 1 })
+          .set({ hits: sql`${urlRedirects.hits} + 1` })
           .where(eq(urlRedirects.id, match.id))
           .catch(() => {});
         res.redirect(match.statusCode === 302 ? 302 : 301, match.toPath);

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, ExternalLink, Eye, EyeOff, ImagePlus, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ExternalLink, Eye, EyeOff, GripVertical, ImagePlus, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { DownloadButtonIcon, DynamicIcon } from '../../components/Icons.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 import { parseVideoEmbed } from '../../lib/videoEmbed.ts';
@@ -118,6 +118,8 @@ export function AppsModule() {
   const [showForm, setShowForm] = useState(false);
   const [mediaTarget, setMediaTarget] = useState<'icon' | 'featureImage' | 'screenshot' | null>(null);
   const [screenshotUrlInput, setScreenshotUrlInput] = useState('');
+  const [dragShotIdx, setDragShotIdx] = useState<number | null>(null);
+  const [dragOverShotIdx, setDragOverShotIdx] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -158,6 +160,24 @@ export function AppsModule() {
       ...prev,
       screenshotsJson: [...(prev.screenshotsJson || []), clean],
     }));
+  };
+
+  const moveScreenshot = (fromIdx: number, toIdx: number) => {
+    setEditing((prev) => {
+      const list = [...(prev.screenshotsJson || [])];
+      if (
+        fromIdx < 0 ||
+        toIdx < 0 ||
+        fromIdx >= list.length ||
+        toIdx >= list.length ||
+        fromIdx === toIdx
+      ) {
+        return prev;
+      }
+      const [moved] = list.splice(fromIdx, 1);
+      list.splice(toIdx, 0, moved);
+      return { ...prev, screenshotsJson: list };
+    });
   };
 
   const addChangelog = () => {
@@ -870,33 +890,119 @@ export function AppsModule() {
               </div>
 
               {screenshots.length > 0 && (
-                <div className="flex flex-wrap gap-2.5">
-                  {screenshots.map((src, sIdx) => (
-                    <div
-                      key={`${src}-${sIdx}`}
-                      className="relative rounded-xl border border-neutral-200 bg-white p-1.5 flex items-center gap-2"
-                    >
-                      <img
-                        src={src}
-                        alt={`Screenshot ${sIdx + 1}`}
-                        referrerPolicy="no-referrer"
-                        className="w-12 h-16 rounded-lg object-cover bg-neutral-100"
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEditing((prev) => ({
-                            ...prev,
-                            screenshotsJson: (prev.screenshotsJson || []).filter((_, i) => i !== sIdx),
-                          }))
-                        }
-                        aria-label="Remove screenshot"
-                        className="p-1 rounded text-neutral-400 hover:text-red-600 cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
+                <div className="space-y-2">
+                  {screenshots.length > 1 && (
+                    <p className="text-[11px] text-neutral-500">
+                      Drag screenshots to reorder their position (or focus a card and press ← / →).
+                    </p>
+                  )}
+                  <div className="flex flex-wrap gap-2.5">
+                    {screenshots.map((src, sIdx) => {
+                      const isDragging = dragShotIdx === sIdx;
+                      const isDropTarget =
+                        dragOverShotIdx === sIdx && dragShotIdx !== null && dragShotIdx !== sIdx;
+                      return (
+                        <div
+                          key={`${src}-${sIdx}`}
+                          draggable={screenshots.length > 1}
+                          tabIndex={screenshots.length > 1 ? 0 : undefined}
+                          aria-label={`Screenshot ${sIdx + 1} of ${screenshots.length}. Drag to reorder.`}
+                          onDragStart={(e) => {
+                            setDragShotIdx(sIdx);
+                            setDragOverShotIdx(sIdx);
+                            e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData('text/plain', String(sIdx));
+                          }}
+                          onDragOver={(e) => {
+                            if (dragShotIdx === null) return;
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = 'move';
+                            if (dragOverShotIdx !== sIdx) setDragOverShotIdx(sIdx);
+                          }}
+                          onDragLeave={(e) => {
+                            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                              setDragOverShotIdx((curr) => (curr === sIdx ? null : curr));
+                            }
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            const rawFrom = e.dataTransfer.getData('text/plain');
+                            const fromIdx =
+                              dragShotIdx !== null
+                                ? dragShotIdx
+                                : /^\d+$/.test(rawFrom)
+                                  ? Number(rawFrom)
+                                  : null;
+                            if (fromIdx !== null && fromIdx !== sIdx) {
+                              moveScreenshot(fromIdx, sIdx);
+                            }
+                            setDragShotIdx(null);
+                            setDragOverShotIdx(null);
+                          }}
+                          onDragEnd={() => {
+                            setDragShotIdx(null);
+                            setDragOverShotIdx(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'ArrowLeft' && sIdx > 0) {
+                              e.preventDefault();
+                              moveScreenshot(sIdx, sIdx - 1);
+                            } else if (e.key === 'ArrowRight' && sIdx < screenshots.length - 1) {
+                              e.preventDefault();
+                              moveScreenshot(sIdx, sIdx + 1);
+                            }
+                          }}
+                          className={`group relative rounded-xl border bg-white p-1.5 flex items-center gap-1.5 select-none transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7c3aed]/50 ${
+                            screenshots.length > 1 ? 'cursor-grab active:cursor-grabbing' : ''
+                          } ${
+                            isDragging
+                              ? 'opacity-40 border-neutral-300 scale-[0.98]'
+                              : isDropTarget
+                                ? 'border-[#7c3aed] ring-2 ring-[#7c3aed]/35 bg-violet-50/50 scale-[1.02]'
+                                : 'border-neutral-200 hover:border-neutral-300'
+                          }`}
+                        >
+                          {screenshots.length > 1 && (
+                            <span
+                              title="Drag to reorder"
+                              className="text-neutral-300 group-hover:text-neutral-500 transition-colors shrink-0"
+                            >
+                              <GripVertical className="w-3.5 h-3.5" />
+                            </span>
+                          )}
+                          <div className="relative shrink-0">
+                            <img
+                              src={src}
+                              alt={`Screenshot ${sIdx + 1}`}
+                              draggable={false}
+                              referrerPolicy="no-referrer"
+                              className="w-12 h-16 rounded-lg object-cover bg-neutral-100 pointer-events-none"
+                            />
+                            <span className="absolute top-1 left-1 min-w-[16px] h-4 px-1 rounded bg-neutral-950/75 text-white text-[10px] font-bold leading-4 text-center tabular-nums">
+                              {sIdx + 1}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDragShotIdx(null);
+                              setDragOverShotIdx(null);
+                              setEditing((prev) => ({
+                                ...prev,
+                                screenshotsJson: (prev.screenshotsJson || []).filter(
+                                  (_, i) => i !== sIdx,
+                                ),
+                              }));
+                            }}
+                            aria-label={`Remove screenshot ${sIdx + 1}`}
+                            className="p-1 rounded text-neutral-400 hover:text-red-600 cursor-pointer shrink-0"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>

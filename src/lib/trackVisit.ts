@@ -29,10 +29,15 @@ export function trackPublicVisit(rawPath: string): void {
   }
   recentPaths.set(path, now);
 
-  // Keep memory map bounded
+  // Keep memory map strictly bounded
   if (recentPaths.size > 40) {
     for (const [k, ts] of recentPaths.entries()) {
       if (now - ts > DEDUPE_WINDOW_MS * 4) recentPaths.delete(k);
+    }
+    while (recentPaths.size > 50) {
+      const oldestKey = recentPaths.keys().next().value;
+      if (oldestKey === undefined) break;
+      recentPaths.delete(oldestKey);
     }
   }
 

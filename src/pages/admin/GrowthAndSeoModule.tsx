@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Check,
@@ -37,6 +37,15 @@ export function GrowthAndSeoModule() {
   const [savingSeoFiles, setSavingSeoFiles] = useState(false);
   const [seoFilesStatus, setSeoFilesStatus] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -167,7 +176,13 @@ export function GrowthAndSeoModule() {
     try {
       await navigator.clipboard.writeText(fullUrl);
       setCopiedPath(relPath);
-      setTimeout(() => setCopiedPath((prev) => (prev === relPath ? null : prev)), 2000);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedPath((prev) => (prev === relPath ? null : prev));
+        copyTimerRef.current = null;
+      }, 2000);
     } catch {
       // Fallback ignored if clipboard blocked
     }

@@ -111,6 +111,14 @@ function renderInline(text: string, onDark = false): React.ReactNode[] {
   return tokens;
 }
 
+const BULLET_LINE_RE = /^(?:[-*][\s\u00A0]+|[•●▪·][\s\u00A0]*)(.+)$/;
+const ORDERED_LINE_RE = /^(\d+)[.)][\s\u00A0]+(.+)$/;
+const BOLD_ONLY_LINE_RE = /^\*\*([^*]+)\*\*$/;
+
+function trimMarkdownLine(raw: string): string {
+  return raw.replace(/^[\s\u00A0]+|[\s\u00A0]+$/g, '');
+}
+
 export function RichMarkdown({
   content,
   fontSize = 'base',
@@ -141,7 +149,7 @@ export function RichMarkdown({
   const headingColor = onDark ? 'text-white' : 'text-neutral-950';
 
   while (i < lines.length) {
-    const line = lines[i].trim();
+    const line = trimMarkdownLine(lines[i]);
     if (!line) {
       i++;
       continue;
@@ -209,8 +217,8 @@ export function RichMarkdown({
 
     if (line.startsWith('> ')) {
       const quoteLines: string[] = [];
-      while (i < lines.length && lines[i].trim().startsWith('> ')) {
-        quoteLines.push(lines[i].trim().slice(2));
+      while (i < lines.length && trimMarkdownLine(lines[i]).startsWith('> ')) {
+        quoteLines.push(trimMarkdownLine(lines[i]).slice(2));
         i++;
       }
       blocks.push(
@@ -224,37 +232,60 @@ export function RichMarkdown({
       continue;
     }
 
-    if (line.startsWith('- ') || line.startsWith('* ')) {
-      const items: string[] = [];
-      while (
-        i < lines.length &&
-        (lines[i].trim().startsWith('- ') || lines[i].trim().startsWith('* '))
-      ) {
-        items.push(lines[i].trim().slice(2));
-        i++;
-      }
+    const boldOnlyMatch = BOLD_ONLY_LINE_RE.exec(line);
+    if (boldOnlyMatch) {
       blocks.push(
-        <ul
+        <p
           key={blockKey++}
-          className={`my-3 space-y-2 pl-5 list-disc text-left ${bodyTextColor} ${textSizeClass}`}
+          className={`font-display font-bold tracking-tight ${headingColor} ${textSizeClass} ${
+            compact ? 'mt-4 mb-1.5 first:mt-0' : 'mt-6 mb-2 first:mt-0'
+          }`}
         >
-          {items.map((item, idx) => (
-            <li key={idx}>{renderInline(item, onDark)}</li>
-          ))}
-        </ul>,
+          {boldOnlyMatch[1]}
+        </p>,
       );
+      i++;
       continue;
     }
 
-    if (/^\d+\.\s/.test(line)) {
+    if (BULLET_LINE_RE.test(line)) {
       const items: string[] = [];
-      while (i < lines.length && /^\d+\.\s/.test(lines[i].trim())) {
-        items.push(lines[i].trim().replace(/^\d+\.\s/, ''));
+      while (i < lines.length) {
+        const m = BULLET_LINE_RE.exec(trimMarkdownLine(lines[i]));
+        if (!m) break;
+        const text = m[1].trim();
+        if (text) items.push(text);
+        i++;
+      }
+      if (items.length > 0) {
+        blocks.push(
+          <ul
+            key={blockKey++}
+            className={`my-3 space-y-2 pl-5 list-disc text-left ${bodyTextColor} ${textSizeClass}`}
+          >
+            {items.map((item, idx) => (
+              <li key={idx}>{renderInline(item, onDark)}</li>
+            ))}
+          </ul>,
+        );
+      }
+      continue;
+    }
+
+    const firstOrderedMatch = ORDERED_LINE_RE.exec(line);
+    if (firstOrderedMatch) {
+      const startNum = parseInt(firstOrderedMatch[1], 10);
+      const items: string[] = [];
+      while (i < lines.length) {
+        const m = ORDERED_LINE_RE.exec(trimMarkdownLine(lines[i]));
+        if (!m) break;
+        items.push(m[2].trim());
         i++;
       }
       blocks.push(
         <ol
           key={blockKey++}
+          start={Number.isFinite(startNum) && startNum > 0 ? startNum : 1}
           className={`my-3 space-y-2 pl-5 list-decimal text-left ${bodyTextColor} ${textSizeClass}`}
         >
           {items.map((item, idx) => (
@@ -267,16 +298,16 @@ export function RichMarkdown({
 
     const paraLines: string[] = [];
     while (i < lines.length) {
-      const current = lines[i].trim();
+      const current = trimMarkdownLine(lines[i]);
       if (
         !current ||
         current.startsWith('# ') ||
         current.startsWith('## ') ||
         current.startsWith('### ') ||
         current.startsWith('> ') ||
-        current.startsWith('- ') ||
-        current.startsWith('* ') ||
-        /^\d+\.\s/.test(current) ||
+        BOLD_ONLY_LINE_RE.test(current) ||
+        BULLET_LINE_RE.test(current) ||
+        ORDERED_LINE_RE.test(current) ||
         /^!\[([^\]]*)\]\(([^)]+)\)$/.test(current)
       ) {
         break;
@@ -293,7 +324,12 @@ export function RichMarkdown({
         key={blockKey++}
         className={`${compact ? 'my-2.5 first:mt-0 last:mb-0' : 'my-4'} ${textSizeClass} ${bodyTextColor}`}
       >
-        {renderInline(paraLines.join(' '), onDark)}
+        {paraLines.map((pl, idx) => (
+          <React.Fragment key={idx}>
+            {idx > 0 && <br />}
+            {renderInline(pl, onDark)}
+          </React.Fragment>
+        ))}
       </p>,
     );
   }
