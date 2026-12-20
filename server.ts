@@ -3759,6 +3759,7 @@ app.post('/api/admin/apps/reorder', requireAuth, requireAdmin, async (req, res) 
 
 // ---------- UPCOMING / CLOSED TESTING APPS (ADMIN) ----------
 const upcomingAppSchema = z.object({
+  linkedAppId: z.number().int().positive().nullable().optional(),
   name: z.string().trim().min(1).max(80),
   slug: z.string().trim().min(1).max(80),
   tagline: z.string().trim().max(300).default(''),
@@ -3808,6 +3809,7 @@ app.post('/api/admin/upcoming-apps', requireAuth, requireAdmin, async (req, res)
       const created = {
         id: nextMockId(),
         ...parsed.data,
+        linkedAppId: parsed.data.linkedAppId ?? null,
         iconUrl: parsed.data.iconUrl || null,
         createdAt: new Date(),
       };
@@ -3819,6 +3821,7 @@ app.post('/api/admin/upcoming-apps', requireAuth, requireAdmin, async (req, res)
       .insert(upcomingApps)
       .values({
         ...parsed.data,
+        linkedAppId: parsed.data.linkedAppId ?? null,
         iconUrl: parsed.data.iconUrl || null,
       })
       .returning();
@@ -3854,6 +3857,7 @@ app.put('/api/admin/upcoming-apps/:id', requireAuth, requireAdmin, async (req, r
       const updated = {
         ...mockStore.upcomingApps[idx],
         ...parsed.data,
+        linkedAppId: parsed.data.linkedAppId ?? null,
         iconUrl: parsed.data.iconUrl || null,
       };
       mockStore.upcomingApps[idx] = updated;
@@ -3864,6 +3868,7 @@ app.put('/api/admin/upcoming-apps/:id', requireAuth, requireAdmin, async (req, r
       .update(upcomingApps)
       .set({
         ...parsed.data,
+        linkedAppId: parsed.data.linkedAppId ?? null,
         iconUrl: parsed.data.iconUrl || null,
       })
       .where(eq(upcomingApps.id, id))

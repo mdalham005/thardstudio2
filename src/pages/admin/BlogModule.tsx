@@ -129,6 +129,9 @@ export function BlogModule({
   const [apps, setApps] = useState<AppItem[]>([]);
   const [authors, setAuthors] = useState<AuthorOption[]>([]);
   const [filterPage, setFilterPage] = useState<string>('all');
+  const [filterStatus, setFilterStatus] = useState<'all' | 'published' | 'draft' | 'scheduled'>('all');
+  const [adminSearch, setAdminSearch] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<Partial<BlogPost> | null>(null);
   const [doc, setDoc] = useState<PostDocumentV2>({
@@ -585,7 +588,47 @@ export function BlogModule({
     }
   };
 
+  useEffect(() => {
+    if (confirmDeleteId === null) return;
+    const t = window.setTimeout(() => setConfirmDeleteId(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [confirmDeleteId]);
+
+  const duplicatePost = (post: BlogPost) => {
+    const parsedDoc = convertContentToDocument(post.content);
+    setDoc({
+      ...parsedDoc,
+      meta: normalizePostMeta(parsedDoc.meta),
+    });
+    setActiveBlockId(parsedDoc.blocks[0]?.id ?? null);
+    setEditorTab('blocks');
+    setLabelInput('');
+    setTagInput('');
+    setError(null);
+    setEditing({
+      pageId: post.pageId,
+      linkedAppId: post.linkedAppId ?? null,
+      title: `${post.title} (Copy)`,
+      slug: `${post.slug}-copy-${Date.now().toString(36).slice(-4)}`,
+      category: post.category,
+      excerpt: post.excerpt,
+      content: post.content,
+      coverImage: post.coverImage,
+      authorName: post.authorName,
+      authorAvatar: resolveAuthorAvatar(post.authorName) ?? post.authorAvatar ?? null,
+      seoTitle: post.seoTitle,
+      seoDescription: post.seoDescription,
+      status: 'draft',
+      publishedAt: new Date().toISOString(),
+    });
+  };
+
   const handleDelete = async (id: number) => {
+    if (confirmDeleteId !== id) {
+      setConfirmDeleteId(id);
+      return;
+    }
+    setConfirmDeleteId(null);
     setError(null);
     try {
       const res = await authFetch(`/api/admin/blog/${id}`, { method: 'DELETE' });
@@ -4294,44 +4337,84 @@ export function BlogModule({
         </div>
       </div>
 
-      {/* Filter Posts by Target Page */}
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setFilterPage('all')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-            filterPage === 'all'
-              ? 'bg-neutral-950 text-white'
-              : 'bg-white border border-neutral-200 text-neutral-700 hover:bg-neutral-50'
-          }`}
-        >
-          All Posts
-        </button>
-        <button
-          type="button"
-          onClick={() => setFilterPage('main')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-            filterPage === 'main'
-              ? 'bg-neutral-950 text-white'
-              : 'bg-white border border-neutral-200 text-neutral-700 hover:bg-neutral-50'
-          }`}
-        >
-          Main Blog (/blog)
-        </button>
-        {pages.map((p) => (
+      {/* Filter Posts by Target Page, Search & Status */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
           <button
-            key={p.id}
             type="button"
-            onClick={() => setFilterPage(String(p.id))}
+            onClick={() => setFilterPage('all')}
             className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              filterPage === String(p.id)
+              filterPage === 'all'
                 ? 'bg-neutral-950 text-white'
                 : 'bg-white border border-neutral-200 text-neutral-700 hover:bg-neutral-50'
             }`}
           >
-            {p.title} (/{p.slug})
+            All Posts
           </button>
-        ))}
+          <button
+            type="button"
+            onClick={() => setFilterPage('main')}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              filterPage === 'main'
+                ? 'bg-neutral-950 text-white'
+                : 'bg-white border border-neutral-200 text-neutral-700 hover:bg-neutral-50'
+            }`}
+          >
+            Main Blog (/blog)
+          </button>
+          {pages.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => setFilterPage(String(p.id))}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                filterPage === String(p.id)
+                  ? 'bg-neutral-950 text-white'
+                  : 'bg-white border border-neutral-200 text-neutral-700 hover:bg-neutral-50'
+              }`}
+            >
+              {p.title} (/{p.slug})
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={adminSearch}
+              onChange={(e) => setAdminSearch(e.target.value)}
+              placeholder="Filter posts by title, slug, category, tag, or author..."
+              aria-label="Filter admin posts"
+              className="w-full pl-9 pr-8 py-2 rounded-xl border border-neutral-200 bg-white text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-[#7c3aed] outline-none"
+            />
+            {adminSearch && (
+              <button
+                type="button"
+                onClick={() => setAdminSearch('')}
+                aria-label="Clear post filter"
+                className="p-1 rounded-md text-neutral-400 hover:text-neutral-800 absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <select
+            aria-label="Filter posts by status"
+            value={filterStatus}
+            onChange={(e) =>
+              setFilterStatus(e.target.value as 'all' | 'published' | 'draft' | 'scheduled')
+            }
+            className="px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-semibold text-neutral-700 shrink-0"
+          >
+            <option value="all">All statuses</option>
+            <option value="published">Published</option>
+            <option value="draft">Draft</option>
+            <option value="scheduled">Scheduled</option>
+          </select>
+        </div>
       </div>
 
       {importBanner && importBanner.length > 0 && (
@@ -4373,92 +4456,158 @@ export function BlogModule({
         </div>
       )}
 
-      <div className="rounded-2xl border border-neutral-200 bg-white divide-y divide-neutral-100">
-        {loading ? (
-          <div className="p-8 text-center text-xs text-neutral-500">Loading posts...</div>
-        ) : posts.length === 0 ? (
-          <div className="p-8 text-center text-xs text-neutral-500">
-            No posts found for this selection yet. Click &quot;New Custom Post&quot; to design one.
-          </div>
-        ) : (
-          posts.map((post) => (
-            <div key={post.id} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
-              <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
-                <div className="w-16 h-12 rounded-xl overflow-hidden bg-neutral-100 shrink-0">
-                  <ResilientImage
-                    src={post.coverImage}
-                    alt={post.title}
-                    className="w-full h-full object-cover"
-                    fallbackClassName="w-full h-full"
-                  />
+      {(() => {
+        const qLower = adminSearch.trim().toLowerCase();
+        const visiblePosts = posts.filter((post) => {
+          if (filterStatus !== 'all' && post.status !== filterStatus) return false;
+          if (!qLower) return true;
+          const meta = extractPostMeta(post.content);
+          return (
+            post.title.toLowerCase().includes(qLower) ||
+            post.slug.toLowerCase().includes(qLower) ||
+            post.category.toLowerCase().includes(qLower) ||
+            post.authorName.toLowerCase().includes(qLower) ||
+            post.excerpt.toLowerCase().includes(qLower) ||
+            meta.labels.some((l) => l.toLowerCase().includes(qLower)) ||
+            meta.seoTags.some((t) => t.toLowerCase().includes(qLower))
+          );
+        });
+
+        return (
+          <div className="rounded-2xl border border-neutral-200 bg-white divide-y divide-neutral-100">
+            {loading ? (
+              <div className="p-8 text-center text-xs text-neutral-500">Loading posts...</div>
+            ) : visiblePosts.length === 0 ? (
+              <div className="p-8 text-center text-xs text-neutral-500 space-y-2">
+                <div>
+                  {posts.length === 0
+                    ? 'No posts found for this selection yet. Click "New Custom Post" to design one.'
+                    : 'No posts match the current search or status filter.'}
                 </div>
-                <div className="min-w-0">
-                  <div className="font-display text-sm font-bold text-neutral-950 truncate">
-                    {post.title}
-                  </div>
-                  <div className="text-xs text-neutral-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                    <span className="font-medium text-[#7c3aed]">{pageLabel(post.pageId)}</span>
-                    {post.linkedAppId && (() => {
-                      const linked = apps.find((a) => a.id === post.linkedAppId);
-                      return linked ? (
-                        <span className="px-1.5 py-0.5 rounded bg-violet-50 border border-violet-200/70 text-[10px] font-semibold text-[#7c3aed]">
-                          App: {linked.name || linked.slug}
-                        </span>
-                      ) : null;
-                    })()}
-                    <span>·</span>
-                    <span>{post.category}</span>
-                    <span>·</span>
-                    <span>{post.status}</span>
-                    <span>·</span>
-                    <span className="font-mono tabular-nums">
-                      {new Date(post.publishedAt).toLocaleDateString()}
-                    </span>
-                    {extractPostMeta(post.content).labels.map((lbl) => (
-                      <span
-                        key={lbl}
-                        className="px-1.5 py-0.5 rounded bg-[#fff0ea] text-[10px] font-semibold text-neutral-800"
-                      >
-                        {lbl}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              </div>
-              <div className="flex items-center gap-1 shrink-0 self-end sm:self-center">
-                {post.status === 'published' && (
-                  <a
-                    href={getPublicPostUrl(post)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={`View ${post.title}`}
-                    title="Open post page"
-                    className="p-2 rounded-lg text-neutral-500 hover:text-[#7c3aed] hover:bg-neutral-100"
+                {(adminSearch || filterStatus !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdminSearch('');
+                      setFilterStatus('all');
+                    }}
+                    className="px-3 py-1.5 rounded-lg border border-neutral-200 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
                   >
-                    <ExternalLink className="w-4 h-4" />
-                  </a>
+                    Reset search &amp; status filter
+                  </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => openExistingPost(post)}
-                  aria-label={`Edit ${post.title}`}
-                  className="p-2 rounded-lg text-neutral-600 hover:bg-neutral-100 cursor-pointer"
-                >
-                  <Pencil className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDelete(post.id)}
-                  aria-label={`Delete ${post.title}`}
-                  className="p-2 rounded-lg text-neutral-400 hover:text-red-600 cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
               </div>
-            </div>
-          ))
-        )}
-      </div>
+            ) : (
+              visiblePosts.map((post) => (
+                <div key={post.id} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+                  <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
+                    <div className="w-16 h-12 rounded-xl overflow-hidden bg-neutral-100 shrink-0">
+                      <ResilientImage
+                        src={post.coverImage}
+                        alt={post.title}
+                        className="w-full h-full object-cover"
+                        fallbackClassName="w-full h-full"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-display text-sm font-bold text-neutral-950 truncate">
+                        {post.title}
+                      </div>
+                      <div className="text-xs text-neutral-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                        <span className="font-medium text-[#7c3aed]">{pageLabel(post.pageId)}</span>
+                        {post.linkedAppId && (() => {
+                          const linked = apps.find((a) => a.id === post.linkedAppId);
+                          return linked ? (
+                            <span className="px-1.5 py-0.5 rounded bg-violet-50 border border-violet-200/70 text-[10px] font-semibold text-[#7c3aed]">
+                              App: {linked.name || linked.slug}
+                            </span>
+                          ) : null;
+                        })()}
+                        <span>·</span>
+                        <span>{post.category}</span>
+                        <span>·</span>
+                        <span>{post.status}</span>
+                        <span>·</span>
+                        <span className="font-mono tabular-nums">
+                          {new Date(post.publishedAt).toLocaleDateString()}
+                        </span>
+                        {extractPostMeta(post.content).labels.map((lbl) => (
+                          <span
+                            key={lbl}
+                            className="px-1.5 py-0.5 rounded bg-[#fff0ea] text-[10px] font-semibold text-neutral-800"
+                          >
+                            {lbl}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0 self-end sm:self-center">
+                    {post.status === 'published' && (
+                      <a
+                        href={getPublicPostUrl(post)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`View ${post.title}`}
+                        title="Open post page"
+                        className="p-2 rounded-lg text-neutral-500 hover:text-[#7c3aed] hover:bg-neutral-100"
+                      >
+                        <ExternalLink className="w-4 h-4" />
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => duplicatePost(post)}
+                      aria-label={`Duplicate ${post.title}`}
+                      title="Duplicate as draft"
+                      className="p-2 rounded-lg text-neutral-500 hover:text-neutral-900 hover:bg-neutral-100 cursor-pointer"
+                    >
+                      <Copy className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openExistingPost(post)}
+                      aria-label={`Edit ${post.title}`}
+                      title="Edit post"
+                      className="p-2 rounded-lg text-neutral-600 hover:bg-neutral-100 cursor-pointer"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    {confirmDeleteId === post.id ? (
+                      <div className="inline-flex items-center gap-1 ml-1">
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(post.id)}
+                          className="px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-[11px] font-semibold hover:bg-red-700 cursor-pointer"
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="px-2 py-1.5 rounded-lg border border-neutral-200 bg-white text-neutral-600 text-[11px] font-semibold hover:bg-neutral-50 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(post.id)}
+                        aria-label={`Delete ${post.title}`}
+                        title="Delete post"
+                        className="p-2 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        );
+      })()}
 
       <BlogImportModal
         open={importModalOpen}

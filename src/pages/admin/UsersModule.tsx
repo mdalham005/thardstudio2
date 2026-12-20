@@ -32,6 +32,7 @@ export function UsersModule() {
 
   // Media picker target ('create' | 'edit' | null)
   const [pickerTarget, setPickerTarget] = useState<'create' | 'edit' | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -51,6 +52,12 @@ export function UsersModule() {
   useEffect(() => {
     loadUsers();
   }, [loadUsers]);
+
+  useEffect(() => {
+    if (confirmDeleteId === null) return;
+    const t = window.setTimeout(() => setConfirmDeleteId(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [confirmDeleteId]);
 
   const uploadAvatarFile = async (
     file: File,
@@ -180,6 +187,11 @@ export function UsersModule() {
   };
 
   const handleDelete = async (id: number) => {
+    if (confirmDeleteId !== id) {
+      setConfirmDeleteId(id);
+      return;
+    }
+    setConfirmDeleteId(null);
     setError(null);
     try {
       const res = await authFetch(`/api/admin/users/${id}`, { method: 'DELETE' });
@@ -399,17 +411,35 @@ export function UsersModule() {
                         >
                           <Pencil className="w-4 h-4" />
                         </button>
-                        {currentUser?.id !== u.id && (
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(u.id)}
-                            aria-label={`Remove ${u.email}`}
-                            title="Delete user"
-                            className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
+                        {currentUser?.id !== u.id &&
+                          (confirmDeleteId === u.id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(u.id)}
+                                className="px-2 py-1 rounded-lg bg-red-600 text-white text-[11px] font-semibold hover:bg-red-700 cursor-pointer"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="px-2 py-1 rounded-lg border border-neutral-200 bg-white text-neutral-600 text-[11px] font-semibold hover:bg-neutral-50 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(u.id)}
+                              aria-label={`Remove ${u.email}`}
+                              title="Delete user"
+                              className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          ))}
                       </div>
                     </td>
                   </tr>

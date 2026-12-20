@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   BarChart3,
   CreditCard,
@@ -46,7 +46,17 @@ import { VisibilityModule } from './VisibilityModule.tsx';
 
 export function AdminLayout() {
   const { user, loading, logout } = useAuth();
-  const [activeTab, setActiveTab] = useState('overview');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = searchParams.get('tab') || 'overview';
+  const setActiveTab = useCallback(
+    (tab: string) => {
+      const next = new URLSearchParams(searchParams);
+      if (tab === 'overview') next.delete('tab');
+      else next.set('tab', tab);
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams],
+  );
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [pendingPostPageId, setPendingPostPageId] = useState<number | null>(null);
   const [branding, setBranding] = useState<{ brandName: string; logoUrl: string | null }>({
@@ -182,7 +192,9 @@ export function AdminLayout() {
           <div className="font-display text-sm font-bold text-neutral-950 truncate">
             {branding.brandName}
           </div>
-          <div className="text-[11px] text-neutral-500 capitalize">{user.role} Portal</div>
+          <div className="text-[11px] text-neutral-500 capitalize">
+            {user.role} Portal · <span className="font-mono">v1.7.0</span>
+          </div>
         </div>
       </div>
 
@@ -212,10 +224,31 @@ export function AdminLayout() {
       </nav>
 
       <div className="p-4 border-t border-neutral-200 space-y-2">
-        <div className="px-2">
-          <div className="text-xs font-semibold text-neutral-950 truncate">{user.name}</div>
-          <div className="text-[11px] text-neutral-500 truncate">{user.email}</div>
-        </div>
+        <button
+          type="button"
+          disabled={user.role !== 'admin'}
+          onClick={() => {
+            if (user.role === 'admin') {
+              setActiveTab('users');
+              setMobileNavOpen(false);
+            }
+          }}
+          title={user.role === 'admin' ? 'Manage profile & author icon in Users & Roles' : undefined}
+          className="w-full px-2 py-1 rounded-xl flex items-center gap-2.5 text-left hover:bg-neutral-50 disabled:hover:bg-transparent cursor-pointer disabled:cursor-default transition-colors"
+        >
+          {user.avatarUrl?.trim() ? (
+            <img
+              src={user.avatarUrl.trim()}
+              alt={user.name}
+              referrerPolicy="no-referrer"
+              className="w-8 h-8 rounded-full object-cover border border-neutral-200 shrink-0"
+            />
+          ) : null}
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-semibold text-neutral-950 truncate">{user.name}</div>
+            <div className="text-[11px] text-neutral-500 truncate">{user.email}</div>
+          </div>
+        </button>
         <button
           type="button"
           onClick={() => logout()}

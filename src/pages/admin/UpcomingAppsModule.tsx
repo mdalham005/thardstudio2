@@ -8,15 +8,17 @@ import {
   Loader2,
   Pencil,
   Plus,
+  RefreshCw,
   Trash2,
   X,
 } from 'lucide-react';
 import { DynamicIcon } from '../../components/Icons.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
-import type { UpcomingAppItem } from '../../types/cms.ts';
+import type { AppItem, UpcomingAppItem } from '../../types/cms.ts';
 import { MediaPickerModal } from './MediaModule.tsx';
 
 const EMPTY_UPCOMING: Omit<UpcomingAppItem, 'id'> = {
+  linkedAppId: null,
   name: '',
   slug: '',
   tagline: '',
@@ -65,6 +67,7 @@ const STAGE_OPTIONS = [
 export function UpcomingAppsModule() {
   const { authFetch } = useAuth();
   const [items, setItems] = useState<UpcomingAppItem[]>([]);
+  const [managerApps, setManagerApps] = useState<AppItem[]>([]);
   const [editing, setEditing] = useState<Omit<UpcomingAppItem, 'id'> & { id?: number }>(EMPTY_UPCOMING);
   const [showForm, setShowForm] = useState(false);
   const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
@@ -79,9 +82,10 @@ export function UpcomingAppsModule() {
     setLoading(true);
     setError(null);
     try {
-      const [appsRes, siteRes] = await Promise.all([
+      const [appsRes, siteRes, managerRes] = await Promise.all([
         authFetch('/api/admin/upcoming-apps'),
         authFetch('/api/admin/site'),
+        authFetch('/api/admin/apps'),
       ]);
       if (!appsRes.ok) throw new Error('Failed to load upcoming apps');
       const data = await appsRes.json();
@@ -90,6 +94,10 @@ export function UpcomingAppsModule() {
         const site = await siteRes.json();
         setHomeWaitlistVisible(site.waitlistVisible !== false);
         setAppsWaitlistVisible(site.appsWaitlistVisible !== false);
+      }
+      if (managerRes.ok) {
+        const allApps = await managerRes.json();
+        setManagerApps(Array.isArray(allApps) ? allApps : []);
       }
     } catch {
       setError('Failed to load upcoming apps');
@@ -101,6 +109,85 @@ export function UpcomingAppsModule() {
   useEffect(() => {
     loadItems();
   }, [loadItems]);
+
+  const applyManagerApp = (app: AppItem, forceSync = false) => {
+    setEditing((prev) => {
+      const linkUrls = [
+        app.playStoreUrl,
+        app.appStoreUrl,
+        ...(app.downloadLinksJson || []).map((l) => l.url),
+      ]
+        .filter((u): u is string => Boolean(u && u.trim()))
+        .join(' ');
+      const hasAndroid =
+        Boolean(app.playStoreUrl?.trim()) ||
+        (app.downloadLinksJson || []).some((l) =>
+          /playstore|apkpure|uptodown|aptoide|softonic/i.test(l.iconKey || ''),
+        ) ||
+        /play\.google\.com/i.test(linkUrls);
+      const hasIos =
+        Boolean(app.appStoreUrl?.trim()) ||
+        (app.downloadLinksJson || []).some((l) => l.iconKey === 'apple') ||
+        /apps\.apple\.com/i.test(linkUrls);
+      const inferredPlatform =
+        hasAndroid && hasIos
+          ? 'Android & iOS'
+          : hasAndroid
+            ? 'Android · Google Play'
+            : hasIos
+              ? 'iOS · App Store'
+              : prev.platform;
+
+      const playLink =
+        app.playStoreUrl?.trim() ||
+        (app.downloadLinksJson || []).find((l) => l.iconKey === 'playstore')?.url?.trim() ||
+        '';
+      let nextPlayTestingUrl = prev.playStoreUrl;
+      if (
+        playLink &&
+        (forceSync ||
+          !prev.playStoreUrl?.trim() ||
+          prev.playStoreUrl.trim() === 'https://play.google.com/apps/testing')
+      ) {
+        if (/play\.google\.com\/apps\/testing/i.test(playLink)) {
+          nextPlayTestingUrl = playLink;
+        } else {
+          const pkgMatch = playLink.match(/[?&]id=([a-zA-Z0-9._]+)/);
+          if (pkgMatch?.[1]) {
+            nextPlayTestingUrl = `https://play.google.com/apps/testing/${pkgMatch[1]}`;
+          }
+        }
+      }
+
+      const rawBaseSlug = (app.slug || app.name || 'app')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
+      let uniqueSlug = prev.slug;
+      if (!prev.id || !prev.slug?.trim()) {
+        uniqueSlug = rawBaseSlug;
+        if (items.some((item) => item.id !== prev.id && item.slug === uniqueSlug)) {
+          uniqueSlug = `${rawBaseSlug}-testing`;
+        }
+        if (items.some((item) => item.id !== prev.id && item.slug === uniqueSlug)) {
+          uniqueSlug = `${rawBaseSlug}-${app.id}`;
+        }
+      }
+
+      return {
+        ...prev,
+        linkedAppId: app.id,
+        name: app.name?.trim() || app.slug,
+        slug: uniqueSlug,
+        tagline: app.shortDescription?.trim() || (forceSync ? prev.tagline : ''),
+        iconKey: app.iconKey || prev.iconKey,
+        iconUrl: app.iconUrl || null,
+        accentColor: app.accentColor || prev.accentColor,
+        platform: inferredPlatform,
+        playStoreUrl: nextPlayTestingUrl,
+      };
+    });
+  };
 
   const toggleWaitlistVisibility = async (target: 'home' | 'apps') => {
     const nextValue = target === 'home' ? !homeWaitlistVisible : !appsWaitlistVisible;
@@ -145,6 +232,7 @@ export function UpcomingAppsModule() {
         method,
         body: JSON.stringify({
           ...editing,
+          linkedAppId: editing.linkedAppId ?? null,
           iconUrl: editing.iconUrl?.trim() || null,
           googleGroupUrl: editing.googleGroupUrl?.trim() || '',
           playStoreUrl: editing.playStoreUrl?.trim() || '',
@@ -309,6 +397,60 @@ export function UpcomingAppsModule() {
               />
               <span>Show on public page</span>
             </label>
+          </div>
+
+          <div className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-4 space-y-2">
+            <label
+              htmlFor="upcoming-manager-app-select"
+              className="block text-xs font-semibold text-neutral-800"
+            >
+              App from Apps Manager (optional)
+            </label>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <select
+                id="upcoming-manager-app-select"
+                value={editing.linkedAppId ?? ''}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (!val) {
+                    setEditing((prev) => ({ ...prev, linkedAppId: null }));
+                    return;
+                  }
+                  const chosen = managerApps.find((a) => a.id === Number(val));
+                  if (chosen) {
+                    applyManagerApp(chosen, false);
+                  }
+                }}
+                className="w-full sm:max-w-md px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+              >
+                <option value="">Custom / Manual entry</option>
+                {managerApps.map((app) => (
+                  <option key={app.id} value={app.id}>
+                    {(app.name?.trim() || app.slug) + (app.visible === false ? ' (hidden)' : '')}
+                  </option>
+                ))}
+              </select>
+
+              {editing.linkedAppId && (() => {
+                const selectedApp = managerApps.find((a) => a.id === editing.linkedAppId);
+                if (!selectedApp) return null;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => applyManagerApp(selectedApp, true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-semibold text-neutral-800 hover:bg-neutral-100 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 text-[#7c3aed]" />
+                    <span>Re-sync from app</span>
+                  </button>
+                );
+              })()}
+            </div>
+            <p className="text-[11px] text-neutral-500">
+              {editing.linkedAppId
+                ? 'Prefilled from Apps Manager. You can still customize any field below for closed testing.'
+                : 'Pick an existing app (even a hidden one) from Apps Manager to autofill icon, name, platform, and summary.'}
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -683,6 +825,14 @@ export function UpcomingAppsModule() {
                       <span className="font-normal text-xs text-neutral-400">
                         · {linkCount} popup {linkCount === 1 ? 'link' : 'links'}
                       </span>
+                      {item.linkedAppId && (() => {
+                        const linked = managerApps.find((a) => a.id === item.linkedAppId);
+                        return linked ? (
+                          <span className="font-normal text-xs text-neutral-500">
+                            · Apps Manager: {linked.name}
+                          </span>
+                        ) : null;
+                      })()}
                       {!item.visible && (
                         <span className="text-xs font-normal text-neutral-400">· Hidden</span>
                       )}
@@ -728,6 +878,7 @@ export function UpcomingAppsModule() {
                     onClick={() => {
                       setEditing({
                         ...item,
+                        linkedAppId: item.linkedAppId ?? null,
                         googleGroupLabel: item.googleGroupLabel || '1. Join Google Group',
                         googleGroupUrl: item.googleGroupUrl || '',
                         playStoreLabel: item.playStoreLabel || '2. Open Play Store Link',

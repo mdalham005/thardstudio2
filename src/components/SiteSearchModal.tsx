@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, FileText, Globe, Loader2, Search, Smartphone, X } from 'lucide-react';
 import { DynamicIcon } from './Icons.tsx';
@@ -134,11 +134,16 @@ export function SiteSearchModal({
     return items;
   }, [results]);
 
-  const goTo = (href: string) => {
-    onClose();
-    setQuery('');
-    navigate(href);
-  };
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const goTo = useCallback(
+    (href: string) => {
+      onClose();
+      setQuery('');
+      navigate(href);
+    },
+    [onClose, navigate],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -169,7 +174,15 @@ export function SiteSearchModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  });
+  }, [open, flatItems, activeIndex, query, blogVisible, onClose, goTo]);
+
+  useEffect(() => {
+    if (!open) return;
+    const el = listContainerRef.current?.querySelector(`[data-search-idx="${activeIndex}"]`);
+    if (el instanceof HTMLElement) {
+      el.scrollIntoView({ block: 'nearest' });
+    }
+  }, [open, activeIndex]);
 
   if (!open) return null;
 
@@ -229,7 +242,7 @@ export function SiteSearchModal({
         </div>
 
         {/* Results Body */}
-        <div className="overflow-y-auto flex-1 p-3 sm:p-4 space-y-4">
+        <div ref={listContainerRef} className="overflow-y-auto flex-1 p-3 sm:p-4 space-y-4">
           {!trimmed ? (
             <div className="py-4 px-2 space-y-4">
               <div className="text-xs text-neutral-500">
@@ -310,6 +323,7 @@ export function SiteSearchModal({
                     return (
                       <button
                         key={`app-${appItem.id}`}
+                        data-search-idx={idx}
                         type="button"
                         onMouseEnter={() => setActiveIndex(idx)}
                         onClick={() => goTo(`/apps/${appItem.slug}`)}
@@ -372,6 +386,7 @@ export function SiteSearchModal({
                     return (
                       <button
                         key={`post-${post.id}`}
+                        data-search-idx={idx}
                         type="button"
                         onMouseEnter={() => setActiveIndex(idx)}
                         onClick={() => goTo(href)}
@@ -416,6 +431,7 @@ export function SiteSearchModal({
                     return (
                       <button
                         key={`page-${pg.id}`}
+                        data-search-idx={idx}
                         type="button"
                         onMouseEnter={() => setActiveIndex(idx)}
                         onClick={() => goTo(`/${pg.slug}`)}

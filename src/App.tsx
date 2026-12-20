@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider } from './lib/authContext.tsx';
 import { AppDetailPage } from './pages/AppDetailPage.tsx';
@@ -11,7 +11,18 @@ import { CustomPageView } from './pages/CustomPageView.tsx';
 import { HomePage } from './pages/HomePage.tsx';
 import { NotFoundPage } from './pages/NotFoundPage.tsx';
 import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage.tsx';
-import { AdminLayout } from './pages/admin/AdminLayout.tsx';
+
+const AdminLayout = lazy(() =>
+  import('./pages/admin/AdminLayout.tsx').then((m) => ({ default: m.AdminLayout })),
+);
+
+function AdminLoadingFallback() {
+  return (
+    <div className="min-h-dvh bg-neutral-50 flex items-center justify-center">
+      <div className="w-8 h-8 rounded-full border-2 border-[#7c3aed] border-t-transparent animate-spin" />
+    </div>
+  );
+}
 
 function ScrollToTop() {
   const { pathname, hash } = useLocation();
@@ -38,7 +49,14 @@ export default function App() {
           <Route path="/privacy" element={<Navigate to="/privacy-policy" replace />} />
           <Route path="/blog" element={<BlogListPage />} />
           <Route path="/blog/:slug" element={<BlogDetailPage />} />
-          <Route path="/admin" element={<AdminLayout />} />
+          <Route
+            path="/admin"
+            element={
+              <Suspense fallback={<AdminLoadingFallback />}>
+                <AdminLayout />
+              </Suspense>
+            }
+          />
           <Route path="/404" element={<NotFoundPage />} />
           <Route path="/:slug" element={<CustomPageView />} />
           <Route path="/:pageSlug/:slug" element={<BlogDetailPage />} />

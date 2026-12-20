@@ -274,6 +274,7 @@ export const mockStore = {
   upcomingApps: [
     {
       id: 1,
+      linkedAppId: null as number | null,
       name: 'FocusLoop',
       slug: 'focusloop',
       tagline:
@@ -299,6 +300,7 @@ export const mockStore = {
     },
     {
       id: 2,
+      linkedAppId: null as number | null,
       name: 'DayBrief',
       slug: 'daybrief',
       tagline:

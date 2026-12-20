@@ -123,6 +123,9 @@ async function runSeed(): Promise<void> {
     sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url text`,
   );
   await db.execute(
+    sql`ALTER TABLE upcoming_apps ADD COLUMN IF NOT EXISTS linked_app_id integer`,
+  );
+  await db.execute(
     sql`CREATE TABLE IF NOT EXISTS app_download_clicks (
       id serial PRIMARY KEY,
       app_id integer NOT NULL,
@@ -374,6 +377,7 @@ async function runSeed(): Promise<void> {
   if (upcomingCount === 0) {
     await db.insert(upcomingApps).values([
       {
+        linkedAppId: null,
         name: 'FocusLoop',
         slug: 'focusloop',
         tagline:
@@ -397,6 +401,7 @@ async function runSeed(): Promise<void> {
         sortOrder: 1,
       },
       {
+        linkedAppId: null,
         name: 'DayBrief',
         slug: 'daybrief',
         tagline:

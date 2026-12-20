@@ -190,6 +190,7 @@ export interface AppItem {
 
 export interface UpcomingAppItem {
   id: number;
+  linkedAppId?: number | null;
   name: string;
   slug: string;
   tagline: string;

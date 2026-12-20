@@ -13,7 +13,12 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { AppDownloadButtons, resolveAppDetailHref } from '../components/AppsShowcaseSection.tsx';
+import {
+  AppDownloadButtons,
+  getAppDownloadLinks,
+  isSafeLinkHref,
+  resolveAppDetailHref,
+} from '../components/AppsShowcaseSection.tsx';
 import { BlogPostCard } from '../components/BlogPostCard.tsx';
 import { DynamicIcon } from '../components/Icons.tsx';
 import { ResilientImage } from '../components/ResilientImage.tsx';
@@ -326,12 +331,17 @@ export function AppDetailPage() {
                     </span>
                   )}
 
-                  <div className="min-w-0 space-y-2">
-                    <h1 className="font-display text-2xl sm:text-5xl font-extrabold tracking-tight text-neutral-950 leading-[1.08] break-words">
+                  <div className="min-w-0 min-h-20 sm:min-h-24 flex flex-col justify-center gap-1 sm:gap-1.5">
+                    {app.category?.trim() && (
+                      <span className="inline-block text-[11px] sm:text-xs font-semibold uppercase tracking-wide text-[#7c3aed] leading-none">
+                        {app.category}
+                      </span>
+                    )}
+                    <h1 className="font-display text-xl sm:text-[28px] md:text-[32px] font-extrabold tracking-tight text-neutral-950 leading-[1.12] break-words">
                       {appTitle}
                     </h1>
                     {app.shortDescription?.trim() && (
-                      <p className="text-base sm:text-lg text-neutral-600 max-w-2xl leading-relaxed">
+                      <p className="text-xs sm:text-[15px] text-neutral-600 max-w-2xl leading-snug">
                         {app.shortDescription}
                       </p>
                     )}
@@ -349,16 +359,11 @@ export function AppDetailPage() {
                 )}
               </div>
 
-              <div className="mt-6 pt-5 border-t border-black/[0.06] space-y-3">
-                {app.category?.trim() && (
-                  <div>
-                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-white border border-neutral-200/80 text-xs font-semibold text-[#7c3aed]">
-                      {app.category}
-                    </span>
-                  </div>
-                )}
-                <AppDownloadButtons app={app} align="left" />
-              </div>
+              {getAppDownloadLinks(app).some((btn) => isSafeLinkHref(btn.url)) && (
+                <div className="mt-6 pt-5 border-t border-black/[0.06]">
+                  <AppDownloadButtons app={app} align="left" />
+                </div>
+              )}
             </div>
           </section>
 

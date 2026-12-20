@@ -222,6 +222,7 @@ export const apps = pgTable('apps', {
 
 export const upcomingApps = pgTable('upcoming_apps', {
   id: serial('id').primaryKey(),
+  linkedAppId: integer('linked_app_id'),
   name: text('name').notNull(),
   slug: text('slug').notNull().unique(),
   tagline: text('tagline').default('').notNull(),
