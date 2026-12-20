@@ -88,14 +88,17 @@ export function SiteShell({
   }, [siteSettings.logoUrl]);
 
   useEffect(() => {
-    if (!moreOpen) return;
+    if (!moreOpen && !mobileOpen) return;
     const handlePointer = (e: MouseEvent) => {
-      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+      if (moreOpen && moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
         setMoreOpen(false);
       }
     };
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMoreOpen(false);
+      if (e.key === 'Escape') {
+        setMoreOpen(false);
+        setMobileOpen(false);
+      }
     };
     document.addEventListener('mousedown', handlePointer);
     document.addEventListener('keydown', handleKey);
@@ -103,7 +106,7 @@ export function SiteShell({
       document.removeEventListener('mousedown', handlePointer);
       document.removeEventListener('keydown', handleKey);
     };
-  }, [moreOpen]);
+  }, [moreOpen, mobileOpen]);
 
   const headerCfg = normalizeHeaderConfig(siteSettings.headerConfigJson);
   const footerCfg = normalizeFooterConfig(siteSettings.footerConfigJson);
@@ -219,9 +222,20 @@ export function SiteShell({
     ...(headerCfg.textColor?.trim() ? { color: headerCfg.textColor.trim() } : {}),
   };
 
+  const isHrefActive = (href: string) => {
+    if (!href.startsWith('/') || href.startsWith('//')) return false;
+    const cleanHref = href.split('#')[0] || '/';
+    if (cleanHref === '/') return location.pathname === '/';
+    return location.pathname === cleanHref || location.pathname.startsWith(`${cleanHref}/`);
+  };
+
   const navLinkClass = `whitespace-nowrap shrink-0 hover:underline underline-offset-4 transition-colors ${
     isHeaderDark ? 'text-white/85 hover:text-white' : 'text-neutral-700 hover:text-neutral-950'
   }`;
+
+  const activeNavLinkClass = isHeaderDark
+    ? 'text-white underline underline-offset-4 decoration-2 font-semibold'
+    : 'text-neutral-950 underline underline-offset-4 decoration-2 decoration-[#7c3aed] font-semibold';
 
   const renderDesktopNavItems = () => (
     <>
@@ -230,7 +244,8 @@ export function SiteShell({
           <Link
             key={`${item.label}-${item.href}-${idx}`}
             to={item.href}
-            className={navLinkClass}
+            aria-current={isHrefActive(item.href) ? 'page' : undefined}
+            className={`${navLinkClass} ${isHrefActive(item.href) ? activeNavLinkClass : ''}`}
           >
             {item.label}
           </Link>
@@ -475,6 +490,12 @@ export function SiteShell({
 
   return (
     <div className="min-h-dvh w-full bg-white flex flex-col">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[90] focus:px-4 focus:py-2 focus:rounded-xl focus:bg-neutral-950 focus:text-white focus:text-xs focus:font-semibold focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
       {/* Full-width Header with configurable top margin before header */}
       <header
         style={headerTextStyle}
@@ -522,9 +543,18 @@ export function SiteShell({
                   <Link
                     key={`${item.label}-${item.href}-${idx}`}
                     to={item.href}
+                    aria-current={isHrefActive(item.href) ? 'page' : undefined}
                     onClick={() => setMobileOpen(false)}
-                    className={`min-h-[40px] flex items-center text-sm font-medium py-2 ${
-                      isHeaderDark ? 'text-white' : 'text-neutral-800'
+                    className={`min-h-[40px] flex items-center text-sm py-2 ${
+                      isHrefActive(item.href) ? 'font-bold text-[#7c3aed]' : 'font-medium'
+                    } ${
+                      isHeaderDark
+                        ? isHrefActive(item.href)
+                          ? 'text-white'
+                          : 'text-white/85'
+                        : isHrefActive(item.href)
+                          ? 'text-[#7c3aed]'
+                          : 'text-neutral-800'
                     }`}
                   >
                     {item.label}
@@ -641,7 +671,9 @@ export function SiteShell({
         </div>
       </header>
 
-      <main className="flex-1 w-full">{children}</main>
+      <main id="main-content" className="flex-1 w-full">
+        {children}
+      </main>
 
       {/* Full-width Footer */}
       <footer

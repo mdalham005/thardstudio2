@@ -103,6 +103,7 @@ export interface SiteSettings {
   appAdsTxt?: string;
   adsTxt?: string;
   robotsTxt?: string;
+  savedCategoriesJson?: string[];
   notificationSettingsJson?: NotificationSettings | null;
 }
 

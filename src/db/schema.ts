@@ -150,6 +150,7 @@ export const siteSettings = pgTable('site_settings', {
   adsTxt: text('ads_txt').default('').notNull(),
   robotsTxt: text('robots_txt').default('').notNull(),
   adminIpsJson: jsonb('admin_ips_json').$type<string[]>().default([]).notNull(),
+  savedCategoriesJson: jsonb('saved_categories_json').$type<string[]>().default([]).notNull(),
   notificationSettingsJson: jsonb('notification_settings_json').$type<NotificationSettings>(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });

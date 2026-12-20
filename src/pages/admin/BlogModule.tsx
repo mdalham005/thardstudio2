@@ -43,6 +43,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { CategorySelect, emitCategoriesUpdated } from '../../components/CategorySelect.tsx';
 import { ResilientImage } from '../../components/ResilientImage.tsx';
 import { PostBlocksView, RichMarkdown } from '../../components/RichContent.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
@@ -579,6 +580,7 @@ export function BlogModule({
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to save article');
+      emitCategoriesUpdated();
       setEditing(null);
       await loadData();
     } catch (err) {
@@ -881,12 +883,12 @@ export function BlogModule({
                   <label className="block text-xs font-semibold text-neutral-700 mb-1">
                     Category
                   </label>
-                  <input
-                    type="text"
-                    required
+                  <CategorySelect
                     value={editing.category || ''}
-                    onChange={(e) => setEditing({ ...editing, category: e.target.value })}
-                    className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
+                    onChange={(nextCategory) => setEditing({ ...editing, category: nextCategory })}
+                    required
+                    canDelete={user?.role === 'admin'}
+                    ariaLabel="Post category"
                   />
                 </div>
                 <div>

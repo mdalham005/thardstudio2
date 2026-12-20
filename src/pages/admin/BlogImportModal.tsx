@@ -14,6 +14,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { CategorySelect, emitCategoriesUpdated } from '../../components/CategorySelect.tsx';
 import { RichContent } from '../../components/RichContent.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 import {
@@ -277,6 +278,7 @@ export function BlogImportModal({
         throw new Error(json.error || 'Import failed');
       }
       const created: BlogPost[] = Array.isArray(json.created) ? json.created : [];
+      emitCategoriesUpdated();
       clearAll();
       onImported(created);
     } catch (err) {
@@ -522,11 +524,11 @@ export function BlogImportModal({
                 <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
                   Default Category
                 </label>
-                <input
-                  type="text"
+                <CategorySelect
                   value={defaultCategory}
-                  onChange={(e) => setDefaultCategory(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 text-xs"
+                  onChange={setDefaultCategory}
+                  compact
+                  ariaLabel="Default import category"
                 />
               </div>
 

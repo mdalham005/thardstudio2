@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { AuthProvider } from './lib/authContext.tsx';
 import { AppDetailPage } from './pages/AppDetailPage.tsx';
 import { AppLegalPage } from './pages/AppLegalPage.tsx';
@@ -36,8 +37,9 @@ function ScrollToTop() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
+    <ErrorBoundary>
+      <AuthProvider>
+        <BrowserRouter>
         <ScrollToTop />
         <Routes>
           <Route path="/" element={<HomePage />} />
@@ -62,7 +64,8 @@ export default function App() {
           <Route path="/:pageSlug/:slug" element={<BlogDetailPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
-      </BrowserRouter>
-    </AuthProvider>
+        </BrowserRouter>
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }

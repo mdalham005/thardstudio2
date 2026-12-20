@@ -3381,6 +3381,162 @@ app.patch('/api/admin/site/visibility', requireAuth, requireAdmin, async (req, r
   }
 });
 
+// ---------- GLOBAL REUSABLE CATEGORIES (ADMIN) ----------
+const categoryNameSchema = z.object({
+  name: z.string().trim().min(1, 'Category name is required').max(60),
+});
+
+function mergeUniqueCategories(...lists: Array<Array<string | null | undefined>>): string[] {
+  const byKey = new Map<string, string>();
+  for (const list of lists) {
+    for (const raw of list) {
+      const clean = (raw || '').trim().slice(0, 60);
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (!byKey.has(key)) byKey.set(key, clean);
+    }
+  }
+  return Array.from(byKey.values()).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+}
+
+async function getGlobalCategories(): Promise<{ categories: string[]; savedCategories: string[] }> {
+  if (!isDbConfigured) {
+    const saved = Array.isArray(mockStore.siteSettings.savedCategoriesJson)
+      ? mockStore.siteSettings.savedCategoriesJson
+      : [];
+    const merged = mergeUniqueCategories(
+      saved,
+      mockStore.apps.map((a) => a.category),
+      mockStore.blogPosts.map((p) => p.category),
+    );
+    return { categories: merged, savedCategories: mergeUniqueCategories(saved) };
+  }
+  await ensureSeeded();
+  const [siteRows, appRows, postRows] = await Promise.all([
+    db.select({ saved: siteSettings.savedCategoriesJson }).from(siteSettings).limit(1),
+    db.selectDistinct({ category: apps.category }).from(apps),
+    db.selectDistinct({ category: blogPosts.category }).from(blogPosts),
+  ]);
+  const saved = Array.isArray(siteRows[0]?.saved) ? siteRows[0].saved : [];
+  const merged = mergeUniqueCategories(
+    saved,
+    appRows.map((r) => r.category),
+    postRows.map((r) => r.category),
+  );
+  return { categories: merged, savedCategories: mergeUniqueCategories(saved) };
+}
+
+async function rememberGlobalCategories(names: Array<string | null | undefined>): Promise<void> {
+  const incoming = mergeUniqueCategories(names);
+  if (incoming.length === 0) return;
+  try {
+    if (!isDbConfigured) {
+      const current = Array.isArray(mockStore.siteSettings.savedCategoriesJson)
+        ? mockStore.siteSettings.savedCategoriesJson
+        : [];
+      const next = mergeUniqueCategories(current, incoming);
+      if (next.length !== current.length) {
+        mockStore.siteSettings = {
+          ...mockStore.siteSettings,
+          savedCategoriesJson: next,
+          updatedAt: new Date(),
+        };
+      }
+      return;
+    }
+    await ensureSeeded();
+    const [existing] = await db
+      .select({ id: siteSettings.id, saved: siteSettings.savedCategoriesJson })
+      .from(siteSettings)
+      .limit(1);
+    if (!existing) return;
+    const current = Array.isArray(existing.saved) ? existing.saved : [];
+    const next = mergeUniqueCategories(current, incoming);
+    if (next.length === current.length) return;
+    await db
+      .update(siteSettings)
+      .set({ savedCategoriesJson: next, updatedAt: new Date() })
+      .where(eq(siteSettings.id, existing.id));
+  } catch (err) {
+    console.error('Failed to auto-save global category:', err);
+  }
+}
+
+app.get('/api/admin/categories', requireAuth, async (_req, res) => {
+  try {
+    const result = await getGlobalCategories();
+    res.json(result);
+  } catch (error) {
+    console.error('Load categories failed:', error);
+    res.status(500).json({ error: 'Failed to load categories' });
+  }
+});
+
+app.post('/api/admin/categories', requireAuth, async (req, res) => {
+  try {
+    const parsed = categoryNameSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid category name' });
+      return;
+    }
+    const cleanName = parsed.data.name;
+    await rememberGlobalCategories([cleanName]);
+    const result = await getGlobalCategories();
+    const canonical =
+      result.categories.find((c) => c.toLowerCase() === cleanName.toLowerCase()) || cleanName;
+    res.status(201).json({ name: canonical, ...result });
+  } catch (error) {
+    console.error('Save category failed:', error);
+    res.status(500).json({ error: 'Failed to save category' });
+  }
+});
+
+app.delete('/api/admin/categories', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const rawName =
+      typeof req.body?.name === 'string'
+        ? req.body.name
+        : typeof req.query['name'] === 'string'
+          ? req.query['name']
+          : '';
+    const parsed = categoryNameSchema.safeParse({ name: rawName });
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid category name' });
+      return;
+    }
+    const needle = parsed.data.name.toLowerCase();
+    if (!isDbConfigured) {
+      const current = Array.isArray(mockStore.siteSettings.savedCategoriesJson)
+        ? mockStore.siteSettings.savedCategoriesJson
+        : [];
+      mockStore.siteSettings = {
+        ...mockStore.siteSettings,
+        savedCategoriesJson: current.filter((c) => c.trim().toLowerCase() !== needle),
+        updatedAt: new Date(),
+      };
+    } else {
+      await ensureSeeded();
+      const [existing] = await db
+        .select({ id: siteSettings.id, saved: siteSettings.savedCategoriesJson })
+        .from(siteSettings)
+        .limit(1);
+      if (existing) {
+        const current = Array.isArray(existing.saved) ? existing.saved : [];
+        const next = current.filter((c) => c.trim().toLowerCase() !== needle);
+        await db
+          .update(siteSettings)
+          .set({ savedCategoriesJson: next, updatedAt: new Date() })
+          .where(eq(siteSettings.id, existing.id));
+      }
+    }
+    const result = await getGlobalCategories();
+    res.json(result);
+  } catch (error) {
+    console.error('Delete category failed:', error);
+    res.status(500).json({ error: 'Failed to remove category' });
+  }
+});
+
 // ---------- HERO SETTINGS (ADMIN) ----------
 const heroSchema = z
   .object({
@@ -3654,6 +3810,7 @@ app.post('/api/admin/apps', requireAuth, requireAdmin, async (req, res) => {
         createdAt: new Date(),
       };
       mockStore.apps.push(created);
+      await rememberGlobalCategories([parsed.data.category]);
       res.status(201).json(created);
       return;
     }
@@ -3665,6 +3822,7 @@ app.post('/api/admin/apps', requireAuth, requireAdmin, async (req, res) => {
         downloadLinksJson: parsed.data.downloadLinksJson,
       })
       .returning();
+    await rememberGlobalCategories([parsed.data.category]);
     res.status(201).json(created);
   } catch (error) {
     console.error('Create app failed:', error);
@@ -3701,6 +3859,7 @@ app.put('/api/admin/apps/:id', requireAuth, requireAdmin, async (req, res) => {
         downloadLinksJson: parsed.data.downloadLinksJson,
       };
       mockStore.apps[idx] = updated;
+      await rememberGlobalCategories([parsed.data.category]);
       res.json(updated);
       return;
     }
@@ -3717,6 +3876,7 @@ app.put('/api/admin/apps/:id', requireAuth, requireAdmin, async (req, res) => {
       res.status(404).json({ error: 'App not found' });
       return;
     }
+    await rememberGlobalCategories([parsed.data.category]);
     res.json(updated);
   } catch (error) {
     console.error('Update app failed:', error);
@@ -4614,6 +4774,7 @@ app.post('/api/admin/blog', requireAuth, async (req, res) => {
         updatedAt: new Date(),
       };
       mockStore.blogPosts.push(created);
+      await rememberGlobalCategories([parsed.data.category]);
       res.status(201).json(created);
       return;
     }
@@ -4650,6 +4811,7 @@ app.post('/api/admin/blog', requireAuth, async (req, res) => {
         publishedAt: resolvedPubDate,
       })
       .returning();
+    await rememberGlobalCategories([parsed.data.category]);
     res.status(201).json(created);
   } catch (error) {
     console.error('Create blog post failed:', error);
@@ -4722,6 +4884,7 @@ app.post('/api/admin/blog/import', requireAuth, async (req, res) => {
         created.push(row);
       }
 
+      await rememberGlobalCategories(created.map((p) => p.category));
       res.status(201).json({ created, count: created.length });
       return;
     }
@@ -4782,6 +4945,7 @@ app.post('/api/admin/blog/import', requireAuth, async (req, res) => {
     });
 
     const created = await db.insert(blogPosts).values(valuesToInsert).returning();
+    await rememberGlobalCategories(created.map((p) => p.category));
     res.status(201).json({ created, count: created.length });
   } catch (error) {
     console.error('Bulk import blog posts failed:', error);
@@ -4842,6 +5006,7 @@ app.put('/api/admin/blog/:id', requireAuth, async (req, res) => {
         updatedAt: new Date(),
       };
       mockStore.blogPosts[idx] = updated;
+      await rememberGlobalCategories([parsed.data.category]);
       res.json(updated);
       return;
     }
@@ -4884,6 +5049,7 @@ app.put('/api/admin/blog/:id', requireAuth, async (req, res) => {
       res.status(404).json({ error: 'Post not found' });
       return;
     }
+    await rememberGlobalCategories([parsed.data.category]);
     res.json(updated);
   } catch (error) {
     console.error('Update blog post failed:', error);

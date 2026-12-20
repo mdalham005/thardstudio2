@@ -102,6 +102,9 @@ async function runSeed(): Promise<void> {
     sql`ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS admin_ips_json jsonb NOT NULL DEFAULT '[]'::jsonb`,
   );
   await db.execute(
+    sql`ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS saved_categories_json jsonb NOT NULL DEFAULT '[]'::jsonb`,
+  );
+  await db.execute(
     sql`ALTER TABLE site_visits ADD COLUMN IF NOT EXISTS ip_address text`,
   );
   await db.execute(

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, ExternalLink, Eye, EyeOff, GripVertical, ImagePlus, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ExternalLink, Eye, EyeOff, GripVertical, ImagePlus, Loader2, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { CategorySelect, emitCategoriesUpdated } from '../../components/CategorySelect.tsx';
 import { DownloadButtonIcon, DynamicIcon } from '../../components/Icons.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 import { parseVideoEmbed } from '../../lib/videoEmbed.ts';
@@ -120,9 +121,17 @@ export function AppsModule() {
   const [screenshotUrlInput, setScreenshotUrlInput] = useState('');
   const [dragShotIdx, setDragShotIdx] = useState<number | null>(null);
   const [dragOverShotIdx, setDragOverShotIdx] = useState<number | null>(null);
+  const [appSearch, setAppSearch] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (confirmDeleteId === null) return;
+    const t = window.setTimeout(() => setConfirmDeleteId(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [confirmDeleteId]);
 
   const loadApps = useCallback(async () => {
     setLoading(true);
@@ -293,6 +302,7 @@ export function AppsModule() {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Save failed');
+      emitCategoriesUpdated();
       setShowForm(false);
       setEditing(EMPTY_APP);
       await loadApps();
@@ -350,11 +360,22 @@ export function AppsModule() {
         const json = await res.json().catch(() => ({}));
         throw new Error(json.error || 'Failed to delete app');
       }
+      setConfirmDeleteId(null);
       setApps((prev) => prev.filter((a) => a.id !== id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete app');
     }
   };
+
+  const needle = appSearch.trim().toLowerCase();
+  const visibleApps = needle
+    ? apps.filter(
+        (a) =>
+          (a.name || '').toLowerCase().includes(needle) ||
+          (a.slug || '').toLowerCase().includes(needle) ||
+          (a.category || '').toLowerCase().includes(needle),
+      )
+    : apps;
 
   return (
     <div className="space-y-6">
@@ -439,12 +460,12 @@ export function AppsModule() {
               <label className="block text-xs font-semibold text-neutral-700 mb-1">
                 Category (optional)
               </label>
-              <input
-                type="text"
-                placeholder="Category (leave blank to hide)"
+              <CategorySelect
                 value={editing.category}
-                onChange={(e) => setEditing({ ...editing, category: e.target.value })}
-                className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
+                onChange={(nextCategory) => setEditing({ ...editing, category: nextCategory })}
+                allowEmpty
+                canDelete
+                ariaLabel="App category"
               />
             </div>
           </div>
@@ -1258,12 +1279,41 @@ export function AppsModule() {
         </form>
       )}
 
+      {apps.length > 2 && (
+        <div className="relative max-w-sm">
+          <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={appSearch}
+            onChange={(e) => setAppSearch(e.target.value)}
+            placeholder="Filter apps by name, slug, or category..."
+            aria-label="Filter apps"
+            className="w-full pl-9 pr-8 py-2 rounded-xl border border-neutral-200 bg-white text-xs focus:border-[#7c3aed] outline-none"
+          />
+          {appSearch && (
+            <button
+              type="button"
+              onClick={() => setAppSearch('')}
+              aria-label="Clear app filter"
+              className="p-1 rounded-lg text-neutral-400 hover:text-neutral-800 absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="rounded-2xl border border-neutral-200 bg-white divide-y divide-neutral-100">
         {loading ? (
           <div className="p-8 text-center text-xs text-neutral-500">Loading apps...</div>
+        ) : visibleApps.length === 0 ? (
+          <div className="p-8 text-center text-xs text-neutral-500">
+            {apps.length === 0 ? 'No apps created yet.' : 'No apps match your filter.'}
+          </div>
         ) : (
-          apps.map((app, idx) => {
+          visibleApps.map((app, idx) => {
             const btnCount = deriveEditableLinks(app).length;
+            const isFiltered = Boolean(needle);
             return (
               <div key={app.id} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
                 <div className="flex items-center gap-3.5 min-w-0">
@@ -1322,19 +1372,33 @@ export function AppsModule() {
                   >
                     {app.visible === false ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                   </button>
+                  <a
+                    href={`/apps/${encodeURIComponent(app.slug)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Open live app page"
+                    aria-label={`Open ${app.name || app.slug} page`}
+                    className="p-2 rounded-lg border border-neutral-200 text-neutral-600 hover:text-[#7c3aed] hover:bg-neutral-50"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
                   <button
                     type="button"
+                    disabled={isFiltered || idx === 0}
                     onClick={() => moveApp(idx, -1)}
                     aria-label="Move app up"
-                    className="p-2 rounded-lg border border-neutral-200 hover:bg-neutral-50 cursor-pointer"
+                    title={isFiltered ? 'Clear filter to reorder' : 'Move up'}
+                    className="p-2 rounded-lg border border-neutral-200 hover:bg-neutral-50 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                   >
                     <ArrowUp className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
+                    disabled={isFiltered || idx === visibleApps.length - 1}
                     onClick={() => moveApp(idx, 1)}
                     aria-label="Move app down"
-                    className="p-2 rounded-lg border border-neutral-200 hover:bg-neutral-50 cursor-pointer"
+                    title={isFiltered ? 'Clear filter to reorder' : 'Move down'}
+                    className="p-2 rounded-lg border border-neutral-200 hover:bg-neutral-50 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                   >
                     <ArrowDown className="w-3.5 h-3.5" />
                   </button>
@@ -1367,14 +1431,33 @@ export function AppsModule() {
                   >
                     <Pencil className="w-4 h-4" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(app.id)}
-                    aria-label={`Delete ${app.name || app.slug}`}
-                    className="p-2 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {confirmDeleteId === app.id ? (
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(app.id)}
+                        className="px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 cursor-pointer"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-medium text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(app.id)}
+                      aria-label={`Delete ${app.name || app.slug}`}
+                      className="p-2 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
             );

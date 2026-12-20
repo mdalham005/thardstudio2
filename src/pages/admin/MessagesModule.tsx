@@ -6,8 +6,15 @@ import type { ContactMessage } from '../../types/cms.ts';
 export function MessagesModule() {
   const { authFetch } = useAuth();
   const [messages, setMessages] = useState<ContactMessage[]>([]);
+  const [filter, setFilter] = useState<'all' | 'unread' | 'read'>('all');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const emitUnreadCount = useCallback((list: ContactMessage[]) => {
+    const unreadCount = list.filter((m) => !m.isRead).length;
+    window.dispatchEvent(new CustomEvent('thard-messages-updated', { detail: { unreadCount } }));
+  }, []);
 
   const loadMessages = useCallback(async () => {
     setLoading(true);
@@ -16,13 +23,15 @@ export function MessagesModule() {
       const res = await authFetch('/api/admin/messages');
       if (!res.ok) throw new Error('Failed to load contact messages');
       const data = await res.json();
-      setMessages(Array.isArray(data) ? data : []);
+      const list: ContactMessage[] = Array.isArray(data) ? data : [];
+      setMessages(list);
+      emitUnreadCount(list);
     } catch {
       setError('Failed to load contact messages');
     } finally {
       setLoading(false);
     }
-  }, [authFetch]);
+  }, [authFetch, emitUnreadCount]);
 
   useEffect(() => {
     loadMessages();
@@ -39,9 +48,11 @@ export function MessagesModule() {
         const json = await res.json().catch(() => ({}));
         throw new Error(json.error || 'Failed to update message status');
       }
-      setMessages((prev) =>
-        prev.map((m) => (m.id === msg.id ? { ...m, isRead: !m.isRead } : m)),
-      );
+      setMessages((prev) => {
+        const next = prev.map((m) => (m.id === msg.id ? { ...m, isRead: !m.isRead } : m));
+        emitUnreadCount(next);
+        return next;
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update message status');
     }
@@ -55,7 +66,12 @@ export function MessagesModule() {
         const json = await res.json().catch(() => ({}));
         throw new Error(json.error || 'Failed to delete message');
       }
-      setMessages((prev) => prev.filter((m) => m.id !== id));
+      setConfirmDeleteId(null);
+      setMessages((prev) => {
+        const next = prev.filter((m) => m.id !== id);
+        emitUnreadCount(next);
+        return next;
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete message');
     }
@@ -79,12 +95,50 @@ export function MessagesModule() {
     }
   };
 
+  const unreadCount = messages.filter((m) => !m.isRead).length;
+  const readCount = messages.length - unreadCount;
+  const filteredMessages = messages.filter((m) => {
+    if (filter === 'unread') return !m.isRead;
+    if (filter === 'read') return m.isRead;
+    return true;
+  });
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <p className="text-sm text-neutral-600">
-          Review inquiries sent via the public contact form.
-        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <div
+            role="tablist"
+            aria-label="Filter messages"
+            className="inline-flex items-center p-1 rounded-xl bg-neutral-100 border border-neutral-200/80"
+          >
+            {(
+              [
+                { id: 'all', label: `All (${messages.length})` },
+                { id: 'unread', label: `Unread (${unreadCount})` },
+                { id: 'read', label: `Read (${readCount})` },
+              ] as const
+            ).map((tab) => {
+              const active = filter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-white text-neutral-950 shadow-xs'
+                      : 'text-neutral-600 hover:text-neutral-950'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
         <button
           type="button"
           onClick={exportCsv}
@@ -104,12 +158,16 @@ export function MessagesModule() {
       <div className="space-y-3">
         {loading ? (
           <div className="h-40 rounded-2xl bg-neutral-100 animate-pulse" />
-        ) : messages.length === 0 ? (
+        ) : filteredMessages.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-neutral-200 bg-white p-12 text-center text-sm text-neutral-500">
-            No contact messages yet.
+            {messages.length === 0
+              ? 'No contact messages yet.'
+              : filter === 'unread'
+                ? 'You are all caught up — no unread messages.'
+                : 'No read messages yet.'}
           </div>
         ) : (
-          messages.map((msg) => (
+          filteredMessages.map((msg) => (
             <div
               key={msg.id}
               className={`rounded-2xl border p-5 transition-colors ${
@@ -119,16 +177,20 @@ export function MessagesModule() {
               }`}
             >
               <div className="flex flex-wrap items-start justify-between gap-4 mb-2">
-                <div>
+                <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <h3 className="font-display text-sm font-bold text-neutral-950">
                       {msg.subject}
                     </h3>
-                    <span className="text-xs text-neutral-500">
+                    <span
+                      className={`text-xs font-medium ${
+                        msg.isRead ? 'text-neutral-500' : 'text-[#7c3aed]'
+                      }`}
+                    >
                       · {msg.isRead ? 'Read' : 'Unread'}
                     </span>
                   </div>
-                  <div className="text-xs text-neutral-600 mt-0.5">
+                  <div className="text-xs text-neutral-600 mt-0.5 break-words">
                     {msg.name} ({msg.email}) ·{' '}
                     <span className="font-mono">
                       {new Date(msg.createdAt).toLocaleString()}
@@ -136,7 +198,7 @@ export function MessagesModule() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => toggleRead(msg)}
@@ -154,14 +216,33 @@ export function MessagesModule() {
                       </>
                     )}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(msg.id)}
-                    aria-label="Delete message"
-                    className="p-2 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {confirmDeleteId === msg.id ? (
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(msg.id)}
+                        className="px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 cursor-pointer"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-medium text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(msg.id)}
+                      aria-label="Delete message"
+                      className="p-2 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
               <p className="text-sm text-neutral-700 leading-relaxed whitespace-pre-wrap">

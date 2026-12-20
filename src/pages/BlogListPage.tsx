@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ChevronLeft, ChevronRight, RefreshCw, Search, X } from 'lucide-react';
 import { resolveAppDetailHref } from '../components/AppsShowcaseSection.tsx';
 import { BlogPostCard } from '../components/BlogPostCard.tsx';
 import { HorizontalScrollStrip } from '../components/HorizontalScrollStrip.tsx';
@@ -30,6 +30,8 @@ export function BlogListPage() {
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     setSearchInput(urlQuery);
@@ -88,6 +90,7 @@ export function BlogListPage() {
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setLoadError(null);
     const params = new URLSearchParams({
       page: String(page),
       limit: '16',
@@ -97,7 +100,7 @@ export function BlogListPage() {
     if (debouncedSearch) params.set('q', debouncedSearch);
 
     fetch(`/api/public/blog?${params.toString()}`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('Failed to load posts'))))
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('Failed to load articles'))))
       .then((d) => {
         if (!active) return;
         setPosts(d.posts || []);
@@ -106,7 +109,10 @@ export function BlogListPage() {
         setTotal(Number(d.total || 0));
         setTotalPages(d.totalPages || 1);
       })
-      .catch(() => {})
+      .catch((err) => {
+        if (!active) return;
+        setLoadError(err instanceof Error ? err.message : 'Unable to load articles right now.');
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
@@ -114,7 +120,7 @@ export function BlogListPage() {
     return () => {
       active = false;
     };
-  }, [activeCategory, activeTag, debouncedSearch, page]);
+  }, [activeCategory, activeTag, debouncedSearch, page, reloadKey]);
 
   if (!siteSettings) {
     return (
@@ -208,18 +214,33 @@ export function BlogListPage() {
       <section className="w-full py-8 sm:py-10 bg-white">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
           {/* Active Search Result Count */}
-          {!loading && isFiltered && (
+          {!loading && !loadError && isFiltered && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-600">
-              <span>
-                Found <strong className="text-neutral-950">{total}</strong>{' '}
-                {total === 1 ? 'article' : 'articles'}
-                {debouncedSearch ? ` matching “${debouncedSearch}”` : ''}
-                {activeTag ? ` tagged #${activeTag}` : ''}
-                {activeCategory !== 'All' ? ` in ${activeCategory}` : ''}
-                {matchedApps.length > 0
-                  ? ` and ${matchedApps.length} matching ${matchedApps.length === 1 ? 'app' : 'apps'}`
-                  : ''}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span>
+                  Found <strong className="text-neutral-950">{total}</strong>{' '}
+                  {total === 1 ? 'article' : 'articles'}
+                  {debouncedSearch ? ` matching “${debouncedSearch}”` : ''}
+                  {activeCategory !== 'All' ? ` in ${activeCategory}` : ''}
+                  {matchedApps.length > 0
+                    ? ` and ${matchedApps.length} matching ${matchedApps.length === 1 ? 'app' : 'apps'}`
+                    : ''}
+                </span>
+                {activeTag && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTag('');
+                      setPage(1);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#7c3aed]/10 text-[#7c3aed] font-semibold hover:bg-[#7c3aed]/20 transition-colors cursor-pointer"
+                    aria-label={`Remove tag filter ${activeTag}`}
+                  >
+                    <span>#{activeTag}</span>
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => {
@@ -283,6 +304,19 @@ export function BlogListPage() {
                 />
               ))}
             </div>
+          ) : loadError ? (
+            <div className="rounded-2xl border border-red-200 bg-red-50/80 p-8 text-center space-y-3">
+              <AlertCircle className="w-7 h-7 text-red-500 mx-auto" />
+              <p className="text-sm font-semibold text-red-800">{loadError}</p>
+              <button
+                type="button"
+                onClick={() => setReloadKey((k) => k + 1)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white border border-red-200 text-xs font-semibold text-red-700 hover:bg-red-100/60 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry</span>
+              </button>
+            </div>
           ) : posts.length === 0 ? (
             <div className="text-center py-16 border border-dashed border-neutral-200 rounded-2xl space-y-2">
               <p className="font-display text-lg font-semibold text-neutral-900">
@@ -341,7 +375,10 @@ export function BlogListPage() {
               <button
                 type="button"
                 disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                onClick={() => {
+                  setPage((p) => Math.max(1, p - 1));
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-800 disabled:opacity-40 cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" />
@@ -353,7 +390,10 @@ export function BlogListPage() {
               <button
                 type="button"
                 disabled={page >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                onClick={() => {
+                  setPage((p) => Math.min(totalPages, p + 1));
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-800 disabled:opacity-40 cursor-pointer"
               >
                 <span>Next</span>

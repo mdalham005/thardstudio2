@@ -82,6 +82,7 @@ export const mockStore = {
     adsTxt: '',
     robotsTxt: '',
     adminIpsJson: [] as string[],
+    savedCategoriesJson: [] as string[],
     notificationSettingsJson: {
       enabled: false,
       notifyEmail: '',

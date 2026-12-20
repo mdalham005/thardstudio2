@@ -543,9 +543,9 @@ export function BlogDetailPage() {
                     <Link
                       key={rel.id}
                       to={parentPage ? `/${parentPage.slug}/${rel.slug}` : `/blog/${rel.slug}`}
-                      className="group rounded-[20px] border border-neutral-200/90 bg-white overflow-hidden hover:-translate-y-1 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.16)] transition-all duration-200"
+                      className="group flex flex-col h-full rounded-[20px] border border-neutral-200/90 bg-white overflow-hidden hover:-translate-y-1 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.16)] transition-all duration-200"
                     >
-                      <div className="aspect-[16/10] w-full overflow-hidden bg-neutral-950/[0.04]">
+                      <div className="aspect-[16/10] w-full overflow-hidden bg-neutral-950/[0.04] shrink-0">
                         <ResilientImage
                           src={rel.coverImage}
                           alt={relMeta.coverAlt || rel.title}
@@ -553,13 +553,18 @@ export function BlogDetailPage() {
                           fallbackClassName="w-full h-full"
                         />
                       </div>
-                      <div className="p-5">
+                      <div className="p-5 flex flex-col flex-1 min-w-0">
                         <h3 className="font-display text-base font-bold text-neutral-950 group-hover:text-[#7c3aed] transition-colors line-clamp-2 mb-1.5">
                           {rel.title}
                         </h3>
                         <div className="text-xs text-neutral-500">
                           {rel.category} · {formatDate(rel.publishedAt)}
                         </div>
+                        {relMeta.showExcerptPublic !== false && rel.excerpt?.trim() && (
+                          <p className="mt-2 text-xs text-neutral-600 leading-relaxed line-clamp-3">
+                            {rel.excerpt.trim()}
+                          </p>
+                        )}
                       </div>
                     </Link>
                   );

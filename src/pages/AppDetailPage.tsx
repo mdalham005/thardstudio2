@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { trackPublicVisit } from '../lib/trackVisit.ts';
 import {
@@ -53,6 +53,7 @@ export function AppDetailPage() {
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -244,6 +245,21 @@ export function AppDetailPage() {
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [lightboxIdx, mediaItems.length]);
+
+  useEffect(() => {
+    if (lightboxIdx === null || mediaItems.length < 2) return;
+    const neighbors = [
+      mediaItems[(lightboxIdx + 1) % mediaItems.length],
+      mediaItems[(lightboxIdx - 1 + mediaItems.length) % mediaItems.length],
+    ];
+    for (const item of neighbors) {
+      if (item && item.kind !== 'video' && item.src) {
+        const img = new Image();
+        img.referrerPolicy = 'no-referrer';
+        img.src = item.src;
+      }
+    }
+  }, [lightboxIdx, mediaItems]);
 
   if (!siteSettings) {
     return (
@@ -682,6 +698,27 @@ export function AppDetailPage() {
                 aria-modal="true"
                 aria-label={`${appTitle} ${activeItem.label}`}
                 onClick={() => setLightboxIdx(null)}
+                onTouchStart={(e) => {
+                  const t = e.touches[0];
+                  if (t) touchStartRef.current = { x: t.clientX, y: t.clientY };
+                }}
+                onTouchEnd={(e) => {
+                  const start = touchStartRef.current;
+                  touchStartRef.current = null;
+                  const t = e.changedTouches[0];
+                  if (!start || !t || mediaItems.length < 2) return;
+                  const dx = t.clientX - start.x;
+                  const dy = t.clientY - start.y;
+                  if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+                    setLightboxIdx((prev) =>
+                      prev === null
+                        ? 0
+                        : dx < 0
+                          ? (prev + 1) % mediaItems.length
+                          : (prev - 1 + mediaItems.length) % mediaItems.length,
+                    );
+                  }
+                }}
                 className="fixed inset-0 z-[80] bg-black/92 backdrop-blur-sm flex items-center justify-center p-2 sm:p-6 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))]"
               >
                 <button

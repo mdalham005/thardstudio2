@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   BarChart3,
@@ -23,29 +23,84 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { ErrorBoundary } from '../../components/ErrorBoundary.tsx';
 import { ThardLogoMark } from '../../components/Icons.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 import { applySiteFavicon } from '../../lib/seoHead.ts';
 import { AdminLogin } from './AdminLogin.tsx';
-import { AdminOverview } from './AdminOverview.tsx';
-import { AppsModule } from './AppsModule.tsx';
-import { BlogModule } from './BlogModule.tsx';
-import { GrowthAndSeoModule } from './GrowthAndSeoModule.tsx';
-import { HeaderFooterModule } from './HeaderFooterModule.tsx';
-import { HeroAndOfferModule } from './HeroAndOfferModule.tsx';
-import { MediaModule } from './MediaModule.tsx';
-import { MessagesModule } from './MessagesModule.tsx';
-import { PagesModule } from './PagesModule.tsx';
-import { PrivacyPolicyModule } from './PrivacyPolicyModule.tsx';
-import { SectionsAndPricingModule } from './SectionsAndPricingModule.tsx';
-import { SiteSettingsModule } from './SiteSettingsModule.tsx';
-import { StatisticsModule } from './StatisticsModule.tsx';
-import { UpcomingAppsModule } from './UpcomingAppsModule.tsx';
-import { UsersModule } from './UsersModule.tsx';
-import { VisibilityModule } from './VisibilityModule.tsx';
+
+const AdminOverview = lazy(() =>
+  import('./AdminOverview.tsx').then((m) => ({ default: m.AdminOverview })),
+);
+const AppsModule = lazy(() =>
+  import('./AppsModule.tsx').then((m) => ({ default: m.AppsModule })),
+);
+const BlogModule = lazy(() =>
+  import('./BlogModule.tsx').then((m) => ({ default: m.BlogModule })),
+);
+const GrowthAndSeoModule = lazy(() =>
+  import('./GrowthAndSeoModule.tsx').then((m) => ({ default: m.GrowthAndSeoModule })),
+);
+const HeaderFooterModule = lazy(() =>
+  import('./HeaderFooterModule.tsx').then((m) => ({ default: m.HeaderFooterModule })),
+);
+const HeroAndOfferModule = lazy(() =>
+  import('./HeroAndOfferModule.tsx').then((m) => ({ default: m.HeroAndOfferModule })),
+);
+const MediaModule = lazy(() =>
+  import('./MediaModule.tsx').then((m) => ({ default: m.MediaModule })),
+);
+const MessagesModule = lazy(() =>
+  import('./MessagesModule.tsx').then((m) => ({ default: m.MessagesModule })),
+);
+const PagesModule = lazy(() =>
+  import('./PagesModule.tsx').then((m) => ({ default: m.PagesModule })),
+);
+const PrivacyPolicyModule = lazy(() =>
+  import('./PrivacyPolicyModule.tsx').then((m) => ({ default: m.PrivacyPolicyModule })),
+);
+const SectionsAndPricingModule = lazy(() =>
+  import('./SectionsAndPricingModule.tsx').then((m) => ({ default: m.SectionsAndPricingModule })),
+);
+const SiteSettingsModule = lazy(() =>
+  import('./SiteSettingsModule.tsx').then((m) => ({ default: m.SiteSettingsModule })),
+);
+const StatisticsModule = lazy(() =>
+  import('./StatisticsModule.tsx').then((m) => ({ default: m.StatisticsModule })),
+);
+const UpcomingAppsModule = lazy(() =>
+  import('./UpcomingAppsModule.tsx').then((m) => ({ default: m.UpcomingAppsModule })),
+);
+const UsersModule = lazy(() =>
+  import('./UsersModule.tsx').then((m) => ({ default: m.UsersModule })),
+);
+const VisibilityModule = lazy(() =>
+  import('./VisibilityModule.tsx').then((m) => ({ default: m.VisibilityModule })),
+);
+
+function ModuleSkeleton() {
+  return (
+    <div className="space-y-4 animate-pulse" aria-busy="true" aria-label="Loading section">
+      <div className="h-8 w-48 rounded-xl bg-neutral-200/70" />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="h-24 rounded-2xl bg-neutral-200/60" />
+        ))}
+      </div>
+      <div className="h-64 rounded-2xl bg-neutral-200/50" />
+    </div>
+  );
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'A';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
 
 export function AdminLayout() {
-  const { user, loading, logout } = useAuth();
+  const { user, loading, logout, authFetch } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = searchParams.get('tab') || 'overview';
   const setActiveTab = useCallback(
@@ -59,6 +114,7 @@ export function AdminLayout() {
   );
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [pendingPostPageId, setPendingPostPageId] = useState<number | null>(null);
+  const [unreadMessages, setUnreadMessages] = useState<number>(0);
   const [branding, setBranding] = useState<{ brandName: string; logoUrl: string | null }>({
     brandName: 'Thard Studio',
     logoUrl: null,
@@ -92,6 +148,48 @@ export function AdminLayout() {
       window.removeEventListener('thard-branding-updated', handleBrandingUpdate);
     };
   }, []);
+
+  useEffect(() => {
+    if (!user || user.role !== 'admin') {
+      setUnreadMessages(0);
+      return;
+    }
+    let active = true;
+    const fetchUnread = () => {
+      authFetch('/api/admin/dashboard')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (active && typeof d?.counts?.unreadMessages === 'number') {
+            setUnreadMessages(d.counts.unreadMessages);
+          }
+        })
+        .catch(() => {});
+    };
+    fetchUnread();
+
+    const handleMessagesUpdated = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ unreadCount?: number }>).detail;
+      if (typeof detail?.unreadCount === 'number') {
+        setUnreadMessages(detail.unreadCount);
+      } else {
+        fetchUnread();
+      }
+    };
+    window.addEventListener('thard-messages-updated', handleMessagesUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener('thard-messages-updated', handleMessagesUpdated);
+    };
+  }, [user, authFetch]);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileNavOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileNavOpen]);
 
   if (loading) {
     return (
@@ -206,6 +304,7 @@ export function AdminLayout() {
             <button
               key={item.id}
               type="button"
+              aria-current={active ? 'page' : undefined}
               onClick={() => {
                 setActiveTab(item.id);
                 setMobileNavOpen(false);
@@ -217,7 +316,17 @@ export function AdminLayout() {
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" />
-              <span className="truncate">{item.label}</span>
+              <span className="truncate flex-1 text-left">{item.label}</span>
+              {item.id === 'messages' && unreadMessages > 0 && (
+                <span
+                  aria-label={`${unreadMessages} unread`}
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums shrink-0 ${
+                    active ? 'bg-white text-neutral-950' : 'bg-[#7c3aed] text-white'
+                  }`}
+                >
+                  {unreadMessages > 99 ? '99+' : unreadMessages}
+                </span>
+              )}
             </button>
           );
         })}
@@ -243,7 +352,14 @@ export function AdminLayout() {
               referrerPolicy="no-referrer"
               className="w-8 h-8 rounded-full object-cover border border-neutral-200 shrink-0"
             />
-          ) : null}
+          ) : (
+            <span
+              aria-hidden="true"
+              className="w-8 h-8 rounded-full bg-neutral-950 text-white text-[11px] font-bold inline-flex items-center justify-center shrink-0"
+            >
+              {getInitials(user.name)}
+            </span>
+          )}
           <div className="min-w-0 flex-1">
             <div className="text-xs font-semibold text-neutral-950 truncate">{user.name}</div>
             <div className="text-[11px] text-neutral-500 truncate">{user.email}</div>
@@ -318,7 +434,11 @@ export function AdminLayout() {
           </Link>
         </header>
 
-        <main className="p-3.5 sm:p-8 max-w-6xl w-full mx-auto min-w-0">{renderContent()}</main>
+        <main className="p-3.5 sm:p-8 max-w-6xl w-full mx-auto min-w-0">
+          <ErrorBoundary scope="panel" resetKey={currentItem.id}>
+            <Suspense fallback={<ModuleSkeleton />}>{renderContent()}</Suspense>
+          </ErrorBoundary>
+        </main>
       </div>
     </div>
   );

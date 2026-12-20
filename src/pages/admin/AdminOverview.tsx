@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   DatabaseBackup,
   ExternalLink,
@@ -6,6 +6,7 @@ import {
   FileText,
   Loader2,
   Mail,
+  RefreshCw,
   Route as RouteIcon,
   Smartphone,
   Users,
@@ -61,17 +62,31 @@ export function AdminOverview({
     }
   };
 
-  useEffect(() => {
+  const loadOverview = useCallback(() => {
     setLoading(true);
+    setError(null);
     authFetch('/api/admin/dashboard')
       .then(async (res) => {
         if (!res.ok) throw new Error('Failed to load overview');
         return (await res.json()) as DashboardData;
       })
-      .then(setData)
+      .then((payload) => {
+        setData(payload);
+        if (typeof payload.counts?.unreadMessages === 'number') {
+          window.dispatchEvent(
+            new CustomEvent('thard-messages-updated', {
+              detail: { unreadCount: payload.counts.unreadMessages },
+            }),
+          );
+        }
+      })
       .catch((err) => setError(err instanceof Error ? err.message : 'Load error'))
       .finally(() => setLoading(false));
   }, [authFetch]);
+
+  useEffect(() => {
+    loadOverview();
+  }, [loadOverview]);
 
   if (loading) {
     return (
@@ -85,8 +100,16 @@ export function AdminOverview({
 
   if (error || !data) {
     return (
-      <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">
-        {error || 'Unable to load dashboard metrics.'}
+      <div className="rounded-2xl border border-red-200 bg-red-50 p-6 flex flex-wrap items-center justify-between gap-4 text-sm text-red-700">
+        <span>{error || 'Unable to load dashboard metrics.'}</span>
+        <button
+          type="button"
+          onClick={loadOverview}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-red-200 text-xs font-semibold text-red-700 hover:bg-red-100/60 cursor-pointer"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          <span>Retry</span>
+        </button>
       </div>
     );
   }
@@ -124,6 +147,19 @@ export function AdminOverview({
 
   return (
     <div className="space-y-8">
+      <div className="flex items-center justify-between gap-4">
+        <p className="text-xs text-neutral-500">
+          Live snapshot across posts, messages, studio apps, and traffic.
+        </p>
+        <button
+          type="button"
+          onClick={loadOverview}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-neutral-200 bg-white text-xs font-semibold text-neutral-700 hover:bg-neutral-50 cursor-pointer shrink-0"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          <span>Refresh</span>
+        </button>
+      </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {metrics.map((m) => {
           const Icon = m.icon;
@@ -166,21 +202,27 @@ export function AdminOverview({
             </button>
           </div>
           <div className="divide-y divide-neutral-100">
-            {data.recentPosts.map((post) => (
-              <div key={post.id} className="px-5 py-3.5 flex items-center justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="text-sm font-medium text-neutral-950 truncate">
-                    {post.title}
-                  </div>
-                  <div className="text-xs text-neutral-500">
-                    {post.category} · {post.status}
-                  </div>
-                </div>
-                <span className="font-mono text-xs text-neutral-400 shrink-0 tabular-nums">
-                  {new Date(post.updatedAt).toLocaleDateString()}
-                </span>
+            {data.recentPosts.length === 0 ? (
+              <div className="px-5 py-8 text-center text-xs text-neutral-500">
+                No blog posts yet.
               </div>
-            ))}
+            ) : (
+              data.recentPosts.map((post) => (
+                <div key={post.id} className="px-5 py-3.5 flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-neutral-950 truncate">
+                      {post.title}
+                    </div>
+                    <div className="text-xs text-neutral-500">
+                      {post.category} · {post.status}
+                    </div>
+                  </div>
+                  <span className="font-mono text-xs text-neutral-400 shrink-0 tabular-nums">
+                    {new Date(post.updatedAt).toLocaleDateString()}
+                  </span>
+                </div>
+              ))
+            )}
           </div>
         </div>
 

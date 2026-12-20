@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, Smartphone } from 'lucide-react';
 import { AppCard } from '../components/AppsShowcaseSection.tsx';
 import { HorizontalScrollStrip } from '../components/HorizontalScrollStrip.tsx';
@@ -17,11 +17,12 @@ import type {
 
 export function AppsPage() {
   const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(null);
   const [customPages, setCustomPages] = useState<CustomPage[]>([]);
   const [apps, setApps] = useState<AppItem[]>([]);
   const [upcomingApps, setUpcomingApps] = useState<UpcomingAppItem[]>([]);
-  const [activeCategory, setActiveCategory] = useState('All');
+  const rawCategory = searchParams.get('category')?.trim() || 'All';
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -85,6 +86,19 @@ export function AppsPage() {
     }
     return list;
   }, [apps]);
+
+  const activeCategory = useMemo(() => {
+    if (rawCategory === 'All') return 'All';
+    const match = categories.find((c) => c.toLowerCase() === rawCategory.toLowerCase());
+    return match || 'All';
+  }, [rawCategory, categories]);
+
+  const setActiveCategory = (cat: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (cat === 'All') next.delete('category');
+    else next.set('category', cat);
+    setSearchParams(next, { replace: true });
+  };
 
   const filteredApps = useMemo(() => {
     if (activeCategory === 'All') return apps;
