@@ -747,7 +747,7 @@ export function StatisticsModule({
       </div>
 
       {/* Today's Snapshot Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+      <div className="grid grid-cols-1 min-[360px]:grid-cols-2 lg:grid-cols-5 gap-3">
         <div className="rounded-xl border border-neutral-200 bg-white px-4 py-3 flex items-center justify-between gap-2">
           <span className="text-xs text-neutral-500">Visits today</span>
           <span className="font-mono text-sm font-bold text-neutral-950 tabular-nums">
@@ -832,7 +832,7 @@ export function StatisticsModule({
                   if (e.key === 'Enter' && newIpInput.trim()) handleAddIp();
                 }}
                 placeholder="Add IPv4 or IPv6 to exclude (e.g. 203.0.113.10)"
-                className="flex-1 min-w-[220px] px-3 py-2 rounded-xl border border-neutral-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#7c3aed]/30 focus:border-[#7c3aed]"
+                className="w-full sm:w-auto sm:flex-1 sm:min-w-[220px] px-3 py-2 rounded-xl border border-neutral-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#7c3aed]/30 focus:border-[#7c3aed]"
               />
               <button
                 type="button"

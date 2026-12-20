@@ -216,22 +216,22 @@ export function MediaPickerModal({
 }) {
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl max-w-4xl w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
-        <div className="px-6 py-4 border-b border-neutral-200 flex items-center justify-between">
-          <h3 className="font-display text-base font-bold text-neutral-950">
+    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4">
+      <div className="bg-white rounded-3xl max-w-4xl w-full max-h-[85dvh] flex flex-col overflow-hidden shadow-2xl">
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-neutral-200 flex items-center justify-between gap-3">
+          <h3 className="font-display text-base font-bold text-neutral-950 truncate">
             Select or Upload Media
           </h3>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close media picker"
-            className="p-1.5 rounded-lg hover:bg-neutral-100 cursor-pointer"
+            className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg hover:bg-neutral-100 cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="p-6 overflow-y-auto">
+        <div className="p-4 sm:p-6 overflow-y-auto">
           <MediaModule
             onSelect={(url, altText) => {
               onSelect(url, altText);

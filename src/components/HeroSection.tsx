@@ -8,19 +8,33 @@ import { DynamicIcon, PlayStoreIcon } from './Icons.tsx';
 export function HeroSection({
   hero,
   featuredApps,
+  allApps,
   customPages = [],
 }: {
   hero: HeroSettings;
   featuredApps: AppItem[];
+  allApps?: AppItem[];
   customPages?: CustomPage[];
 }) {
   const navigate = useNavigate();
   const [typedText, setTypedText] = useState('');
   const [activePhoneIdx, setActivePhoneIdx] = useState(0);
 
+  const appPool = allApps && allApps.length ? allApps : featuredApps;
+  const selectedFloatingApp = hero.floatingCardAppId
+    ? appPool.find((a) => a.id === hero.floatingCardAppId)
+    : undefined;
+
+  const floatingCardTitle = selectedFloatingApp
+    ? selectedFloatingApp.name?.trim() || selectedFloatingApp.slug
+    : hero.floatingCardAppName;
+  const floatingCardMessage = selectedFloatingApp
+    ? (hero.floatingCardText || '').trim() || selectedFloatingApp.shortDescription || ''
+    : hero.floatingCardText || '';
+
   // Typing animation for floating card text (respects prefers-reduced-motion)
   useEffect(() => {
-    const full = hero.floatingCardText || '';
+    const full = floatingCardMessage;
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -50,7 +64,7 @@ export function HeroSection({
 
     timeoutId = setTimeout(step, 400);
     return () => clearTimeout(timeoutId);
-  }, [hero.floatingCardText]);
+  }, [floatingCardMessage]);
 
   const heroTiles = featuredApps.slice(0, 4);
   const phoneItems = hero.phoneItemsJson.length
@@ -104,9 +118,9 @@ export function HeroSection({
       <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
         {/* Left Column */}
-        <div className="lg:col-span-6 space-y-4 sm:space-y-5 relative z-10">
+        <div className="lg:col-span-6 space-y-4 sm:space-y-5 relative z-10 min-w-0">
           <h1
-            className="animate-hero-up font-display text-[clamp(2.25rem,4.4vw,3.65rem)] font-extrabold leading-[1.06] tracking-[-0.03em] text-neutral-950 text-balance"
+            className="animate-hero-up font-display text-[clamp(2rem,4.4vw,3.65rem)] font-extrabold leading-[1.06] tracking-[-0.03em] text-neutral-950 text-balance break-words"
             style={{ animationDelay: '40ms' }}
           >
             <span className="block">{hero.line1}</span>
@@ -124,7 +138,7 @@ export function HeroSection({
           </p>
 
           <div
-            className="animate-hero-up grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:items-center sm:gap-3.5 pt-1"
+            className="animate-hero-up grid grid-cols-1 min-[380px]:grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:items-center sm:gap-3.5 pt-1"
             style={{ animationDelay: '180ms' }}
           >
             <button
@@ -365,26 +379,69 @@ export function HeroSection({
             </div>
 
             {/* Overlapping White Floating Typing Card */}
-            <div
-              className="animate-hero-card z-30 mt-4 sm:mt-0 sm:absolute sm:-bottom-5 sm:-left-2 w-[256px] rounded-2xl bg-white p-3.5 shadow-[0_18px_40px_-12px_rgba(17,24,39,0.2)] border border-neutral-200/80 hover:-translate-y-0.5 transition-transform duration-200"
-              style={{ animationDelay: '220ms' }}
-            >
-              <div className="flex items-center gap-2.5 mb-2">
-                <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#7c3aed] to-[#f58a4f] text-white inline-flex items-center justify-center ring-1 ring-black/[0.05] shadow-[0_4px_10px_-2px_rgba(17,24,39,0.2)] shrink-0">
-                  <DynamicIcon name="notebook" className="w-3.5 h-3.5" />
-                </span>
-                <span className="font-display text-xs font-bold text-neutral-950">
-                  {hero.floatingCardAppName}
-                </span>
-              </div>
-              <p className="text-xs text-neutral-600 leading-relaxed min-h-[34px]">
-                {typedText}
-                <span
-                  aria-hidden="true"
-                  className="inline-block w-[1.5px] h-3.5 bg-[#7c3aed] ml-0.5 align-middle animate-pulse"
-                />
-              </p>
-            </div>
+            {(() => {
+              const cardContent = (
+                <>
+                  <div className="flex items-center gap-2.5 mb-2 min-w-0">
+                    {selectedFloatingApp?.iconUrl ? (
+                      <span
+                        className="w-7 h-7 rounded-lg inline-flex items-center justify-center ring-1 ring-black/[0.05] shadow-[0_4px_10px_-2px_rgba(17,24,39,0.2)] shrink-0 overflow-hidden p-0.5"
+                        style={{
+                          backgroundColor: selectedFloatingApp.accentColor
+                            ? `${selectedFloatingApp.accentColor}1a`
+                            : '#f5f3ff',
+                        }}
+                      >
+                        <img
+                          src={selectedFloatingApp.iconUrl}
+                          alt={floatingCardTitle}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-contain rounded-[6px]"
+                        />
+                      </span>
+                    ) : selectedFloatingApp ? (
+                      <span
+                        className="w-7 h-7 rounded-lg text-white inline-flex items-center justify-center ring-1 ring-black/[0.05] shadow-[0_4px_10px_-2px_rgba(17,24,39,0.2)] shrink-0"
+                        style={{ backgroundColor: selectedFloatingApp.accentColor || '#7c3aed' }}
+                      >
+                        <DynamicIcon name={selectedFloatingApp.iconKey} className="w-3.5 h-3.5" />
+                      </span>
+                    ) : (
+                      <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#7c3aed] to-[#f58a4f] text-white inline-flex items-center justify-center ring-1 ring-black/[0.05] shadow-[0_4px_10px_-2px_rgba(17,24,39,0.2)] shrink-0">
+                        <DynamicIcon name="notebook" className="w-3.5 h-3.5" />
+                      </span>
+                    )}
+                    <span className="font-display text-xs font-bold text-neutral-950 truncate">
+                      {floatingCardTitle}
+                    </span>
+                  </div>
+                  <p className="text-xs text-neutral-600 leading-relaxed min-h-[34px] break-words">
+                    {typedText}
+                    <span
+                      aria-hidden="true"
+                      className="inline-block w-[1.5px] h-3.5 bg-[#7c3aed] ml-0.5 align-middle animate-pulse"
+                    />
+                  </p>
+                </>
+              );
+
+              const cardClassName =
+                'animate-hero-card block z-30 mt-4 sm:mt-0 sm:absolute sm:-bottom-5 sm:-left-2 w-[min(256px,100%)] max-w-full rounded-2xl bg-white p-3.5 shadow-[0_18px_40px_-12px_rgba(17,24,39,0.2)] border border-neutral-200/80 hover:-translate-y-0.5 transition-transform duration-200';
+
+              return selectedFloatingApp ? (
+                <Link
+                  to={resolveAppDetailHref(selectedFloatingApp, customPages)}
+                  className={cardClassName}
+                  style={{ animationDelay: '220ms' }}
+                >
+                  {cardContent}
+                </Link>
+              ) : (
+                <div className={cardClassName} style={{ animationDelay: '220ms' }}>
+                  {cardContent}
+                </div>
+              );
+            })()}
           </div>
         </div>
         </div>

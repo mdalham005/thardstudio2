@@ -328,7 +328,7 @@ export function SiteShell({
     return (
       <Link
         to="/"
-        className="flex items-center gap-3 whitespace-nowrap shrink-0 group"
+        className="flex items-center gap-2.5 sm:gap-3 whitespace-nowrap min-w-0 shrink group"
         aria-label={`${siteSettings.brandName} home`}
       >
         {showLogo && (
@@ -340,7 +340,7 @@ export function SiteShell({
         )}
         {showName && (
           <span
-            className={`font-display text-lg font-bold tracking-tight ${
+            className={`font-display text-base sm:text-lg font-bold tracking-tight truncate ${
               darkText ? 'text-white' : 'text-neutral-950'
             }`}
           >
@@ -352,7 +352,7 @@ export function SiteShell({
   };
 
   const renderHeaderActions = () => (
-    <div className="flex items-center gap-2.5 shrink-0">
+    <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
       {headerCfg.showCtaButton && headerCfg.ctaLabel?.trim() && (() => {
         const ctaHref = headerCfg.ctaHref?.trim() || '#contact';
         const isInternalCta = ctaHref.startsWith('/') && !ctaHref.startsWith('//');
@@ -455,10 +455,10 @@ export function SiteShell({
 
   const footerColsClass =
     footerCfg.columnsCount === 2
-      ? 'grid-cols-2'
+      ? 'grid-cols-1 min-[360px]:grid-cols-2'
       : footerCfg.columnsCount === 4
-        ? 'grid-cols-2 sm:grid-cols-4'
-        : 'grid-cols-2 sm:grid-cols-3';
+        ? 'grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-4'
+        : 'grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-3';
 
   const footerStyle: React.CSSProperties = {
     ...(footerCfg.theme === 'custom' && footerCfg.backgroundColor?.trim()
@@ -474,14 +474,14 @@ export function SiteShell({
   const footerLinkHoverClass = isFooterDark ? 'hover:text-white' : 'hover:text-neutral-950';
 
   return (
-    <div className="min-h-screen w-full bg-white flex flex-col">
+    <div className="min-h-dvh w-full bg-white flex flex-col">
       {/* Full-width Header with configurable top margin before header */}
       <header
         style={headerTextStyle}
         className={`w-full ${headerTopMarginClass} ${headerStickyClass} ${headerSurfaceClass} ${headerBorderClass} ${headerPaddingClass}`}
       >
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between gap-6">
+          <div className="flex items-center justify-between gap-2 sm:gap-6">
             {headerCfg.alignment === 'left' ? (
               <div className="flex items-center gap-8 lg:gap-10 min-w-0">
                 {renderBrand(headerCfg.showLogo, headerCfg.showBrandName, isHeaderDark)}
@@ -513,7 +513,7 @@ export function SiteShell({
           {mobileOpen && (
             <nav
               aria-label="Mobile navigation"
-              className={`animate-drawer-slide md:hidden mt-4 pt-4 border-t flex flex-col gap-3 pb-2 ${
+              className={`animate-drawer-slide md:hidden mt-4 pt-3 border-t flex flex-col gap-1 pb-2 ${
                 isHeaderDark ? 'border-white/15' : 'border-neutral-200/70'
               }`}
             >
@@ -523,7 +523,7 @@ export function SiteShell({
                     key={`${item.label}-${item.href}-${idx}`}
                     to={item.href}
                     onClick={() => setMobileOpen(false)}
-                    className={`text-sm font-medium py-1.5 ${
+                    className={`min-h-[40px] flex items-center text-sm font-medium py-2 ${
                       isHeaderDark ? 'text-white' : 'text-neutral-800'
                     }`}
                   >
@@ -534,7 +534,7 @@ export function SiteShell({
                     key={`${item.label}-${item.href}-${idx}`}
                     href={item.href}
                     onClick={(e) => handleNavClick(e, item.href)}
-                    className={`text-sm font-medium py-1.5 ${
+                    className={`min-h-[40px] flex items-center text-sm font-medium py-2 ${
                       isHeaderDark ? 'text-white' : 'text-neutral-800'
                     }`}
                   >
@@ -553,7 +553,7 @@ export function SiteShell({
                     type="button"
                     onClick={() => setMobileMoreOpen((v) => !v)}
                     aria-expanded={mobileMoreOpen}
-                    className={`w-full flex items-center justify-between py-1.5 text-sm font-semibold cursor-pointer ${
+                    className={`w-full min-h-[40px] flex items-center justify-between py-2 text-sm font-semibold cursor-pointer ${
                       isHeaderDark ? 'text-white' : 'text-neutral-900'
                     }`}
                   >
@@ -565,9 +565,9 @@ export function SiteShell({
                     />
                   </button>
                   {mobileMoreOpen && (
-                    <div className="animate-dropdown-pop mt-1.5 pl-3 flex flex-col gap-2 border-l border-neutral-200/80">
+                    <div className="animate-dropdown-pop mt-1 pl-3 flex flex-col gap-1 border-l border-neutral-200/80">
                       {moreDropdownItems.map((item, idx) => {
-                        const cls = `text-sm font-medium py-1 ${
+                        const cls = `min-h-[40px] flex items-center text-sm font-medium py-1.5 ${
                           isHeaderDark ? 'text-white/85' : 'text-neutral-700'
                         }`;
                         if (item.href.startsWith('/') && !item.href.startsWith('//')) {
@@ -644,7 +644,10 @@ export function SiteShell({
       <main className="flex-1 w-full">{children}</main>
 
       {/* Full-width Footer */}
-      <footer style={footerStyle} className={`w-full ${footerSurfaceClass} ${footerPaddingClass}`}>
+      <footer
+        style={footerStyle}
+        className={`w-full ${footerSurfaceClass} ${footerPaddingClass} pb-[max(2rem,env(safe-area-inset-bottom))]`}
+      >
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-8">
             {footerCfg.showBrandColumn && (

@@ -311,7 +311,7 @@ export function BlogDetailPage() {
               </Link>
 
               <h1
-                className="animate-hero-up font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-neutral-950 leading-[1.1] text-left mb-4 w-full"
+                className="animate-hero-up font-display text-2xl sm:text-5xl font-extrabold tracking-tight text-neutral-950 leading-[1.1] text-left mb-4 w-full break-words"
                 style={{ animationDelay: '60ms' }}
               >
                 {post.title}

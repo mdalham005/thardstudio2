@@ -449,9 +449,9 @@ export function PagesModule({
               key={page.id}
               className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4"
             >
-              <div className="min-w-0 space-y-0.5">
-                <div className="font-display text-sm font-bold text-neutral-950 truncate flex items-center gap-2">
-                  <span>{page.title}</span>
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="font-display text-sm font-bold text-neutral-950 flex flex-wrap items-center gap-2 break-words">
+                  <span className="break-words">{page.title}</span>
                   {linkedApp && (
                     <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-[#7c3aed]/10 text-[#7c3aed]">
                       App: {linkedApp.name || linkedApp.slug}

@@ -257,7 +257,21 @@ async function sendResendEmail(params: {
     if (!resp.ok) {
       const errText = await resp.text().catch(() => '');
       console.error('Resend email error:', resp.status, errText.slice(0, 240));
-      return { ok: false, reason: `Email provider returned HTTP ${resp.status}.` };
+      let detail = '';
+      try {
+        const parsed = JSON.parse(errText) as { message?: unknown };
+        if (typeof parsed?.message === 'string' && parsed.message.trim()) {
+          detail = parsed.message.trim().slice(0, 220);
+        }
+      } catch {
+        // Keep generic message if response is not JSON
+      }
+      return {
+        ok: false,
+        reason: detail
+          ? `Email provider returned HTTP ${resp.status}: ${detail}`
+          : `Email provider returned HTTP ${resp.status}.`,
+      };
     }
     return { ok: true };
   } catch (err) {
@@ -3206,31 +3220,51 @@ app.patch('/api/admin/site/visibility', requireAuth, requireAdmin, async (req, r
 });
 
 // ---------- HERO SETTINGS (ADMIN) ----------
-const heroSchema = z.object({
-  line1: z.string().trim().min(1).max(80),
-  line2Gradient: z.string().trim().min(1).max(80),
-  line3: z.string().trim().min(1).max(80),
-  paragraph: z.string().trim().min(1).max(500),
-  primaryBtnLabel: z.string().trim().min(1).max(60),
-  primaryBtnHref: safeUrlSchema,
-  secondaryBtnLabel: z.string().trim().min(1).max(60),
-  secondaryBtnHref: safeUrlSchema,
-  perksJson: z.array(z.string().trim().min(1).max(60)).min(1).max(5),
-  ratingScore: z.string().trim().min(1).max(30),
-  ratingLabel: z.string().trim().min(1).max(60),
-  phoneAppName: z.string().trim().min(1).max(60),
-  phoneStatLabel: z.string().trim().min(1).max(60),
-  phoneStatValue: z.string().trim().min(1).max(30),
-  phoneItemsJson: z.array(
-    z.object({
-      title: z.string().trim().min(1).max(80),
-      subtitle: z.string().trim().min(1).max(80),
-      metric: z.string().trim().min(1).max(30),
-    }),
-  ),
-  floatingCardAppName: z.string().trim().min(1).max(60),
-  floatingCardText: z.string().trim().min(1).max(200),
-});
+const heroSchema = z
+  .object({
+    line1: z.string().trim().min(1).max(80),
+    line2Gradient: z.string().trim().min(1).max(80),
+    line3: z.string().trim().min(1).max(80),
+    paragraph: z.string().trim().min(1).max(500),
+    primaryBtnLabel: z.string().trim().min(1).max(60),
+    primaryBtnHref: safeUrlSchema,
+    secondaryBtnLabel: z.string().trim().min(1).max(60),
+    secondaryBtnHref: safeUrlSchema,
+    perksJson: z.array(z.string().trim().min(1).max(60)).min(1).max(5),
+    ratingScore: z.string().trim().min(1).max(30),
+    ratingLabel: z.string().trim().min(1).max(60),
+    phoneAppName: z.string().trim().min(1).max(60),
+    phoneStatLabel: z.string().trim().min(1).max(60),
+    phoneStatValue: z.string().trim().min(1).max(30),
+    phoneItemsJson: z.array(
+      z.object({
+        title: z.string().trim().min(1).max(80),
+        subtitle: z.string().trim().min(1).max(80),
+        metric: z.string().trim().min(1).max(30),
+      }),
+    ),
+    floatingCardAppId: z.number().int().positive().nullable().optional(),
+    floatingCardAppName: z.string().trim().max(60),
+    floatingCardText: z.string().trim().max(200),
+  })
+  .superRefine((val, ctx) => {
+    if (!val.floatingCardAppId) {
+      if (!val.floatingCardAppName) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['floatingCardAppName'],
+          message: 'Floating card app name is required when using custom text',
+        });
+      }
+      if (!val.floatingCardText) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['floatingCardText'],
+          message: 'Floating card typing text is required when using custom text',
+        });
+      }
+    }
+  });
 
 app.get('/api/admin/hero', requireAuth, requireAdmin, async (_req, res) => {
   if (!isDbConfigured) {
@@ -3249,8 +3283,12 @@ app.put('/api/admin/hero', requireAuth, requireAdmin, async (req, res) => {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid hero data' });
       return;
     }
+    const payload = {
+      ...parsed.data,
+      floatingCardAppId: parsed.data.floatingCardAppId ?? null,
+    };
     if (!isDbConfigured) {
-      mockStore.heroSettings = { ...mockStore.heroSettings, ...parsed.data, updatedAt: new Date() };
+      mockStore.heroSettings = { ...mockStore.heroSettings, ...payload, updatedAt: new Date() };
       res.json(mockStore.heroSettings);
       return;
     }
@@ -3262,7 +3300,7 @@ app.put('/api/admin/hero', requireAuth, requireAdmin, async (req, res) => {
     }
     const [updated] = await db
       .update(heroSettings)
-      .set({ ...parsed.data, updatedAt: new Date() })
+      .set({ ...payload, updatedAt: new Date() })
       .where(eq(heroSettings.id, existing.id))
       .returning();
     res.json(updated);

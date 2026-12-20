@@ -170,6 +170,7 @@ export const heroSettings = pgTable('hero_settings', {
   phoneStatLabel: text('phone_stat_label').notNull(),
   phoneStatValue: text('phone_stat_value').notNull(),
   phoneItemsJson: jsonb('phone_items_json').$type<PhoneMockupItem[]>().notNull(),
+  floatingCardAppId: integer('floating_card_app_id'),
   floatingCardAppName: text('floating_card_app_name').notNull(),
   floatingCardText: text('floating_card_text').notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),

@@ -338,8 +338,8 @@ export function AppsModule() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between gap-4">
-        <p className="text-sm text-neutral-600">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <p className="text-sm text-neutral-600 min-w-0">
           Manage your studio apps, custom icons, icon-only cards, and customizable download buttons.
         </p>
         <button
@@ -365,7 +365,7 @@ export function AppsModule() {
       )}
 
       {showForm && (
-        <form onSubmit={handleSave} className="rounded-2xl border border-neutral-200 bg-white p-6 space-y-5">
+        <form onSubmit={handleSave} className="rounded-2xl border border-neutral-200 bg-white p-4 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 className="font-display text-base font-bold text-neutral-950">
               {editing.id ? `Edit ${editing.name || editing.slug}` : 'Create App'}
@@ -1006,7 +1006,7 @@ export function AppsModule() {
 
                 <div>
                   <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
-                    Privacy Policy Content (Markdown — shown exactly as written)
+                    Privacy Policy Content (HTML or Markdown — rendered safely)
                   </label>
                   <textarea
                     rows={5}
@@ -1070,7 +1070,7 @@ export function AppsModule() {
 
                 <div>
                   <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
-                    Deletion Instructions Content (Markdown — shown exactly as written)
+                    Deletion Instructions Content (HTML or Markdown — rendered safely)
                   </label>
                   <textarea
                     rows={5}
@@ -1159,7 +1159,7 @@ export function AppsModule() {
           apps.map((app, idx) => {
             const btnCount = deriveEditableLinks(app).length;
             return (
-              <div key={app.id} className="p-4 sm:p-5 flex items-center justify-between gap-4">
+              <div key={app.id} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
                 <div className="flex items-center gap-3.5 min-w-0">
                   {app.iconUrl ? (
                     <img
@@ -1202,7 +1202,7 @@ export function AppsModule() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0 self-end sm:self-center">
                   <button
                     type="button"
                     onClick={() => toggleAppVisibility(app)}

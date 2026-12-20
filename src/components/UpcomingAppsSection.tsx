@@ -290,7 +290,7 @@ export function UpcomingAppsSection({
                 aria-label="Tester email"
                 className="w-full lg:flex-[1.6] min-w-0 px-3.5 py-2.5 rounded-xl border border-neutral-200 bg-neutral-50/70 text-sm text-neutral-950 focus:bg-white focus:border-[#7c3aed] outline-none"
               />
-              <div className="grid grid-cols-2 sm:flex sm:items-center gap-2.5 lg:shrink-0">
+              <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:flex sm:items-center gap-2.5 lg:shrink-0">
                 <select
                   value={waitlistAppId}
                   onChange={(e) => setWaitlistAppId(e.target.value)}
@@ -362,7 +362,7 @@ export function UpcomingAppsSection({
           onClick={() => setSelectedApp(null)}
         >
           <div
-            className="animate-modal-pop w-full max-w-md rounded-[24px] bg-white border border-neutral-200 shadow-2xl p-5 space-y-4"
+            className="animate-modal-pop w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-[24px] bg-white border border-neutral-200 shadow-2xl p-5 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4">

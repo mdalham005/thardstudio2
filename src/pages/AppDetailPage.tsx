@@ -20,6 +20,7 @@ import { ResilientImage } from '../components/ResilientImage.tsx';
 import { RichContent, RichMarkdown } from '../components/RichContent.tsx';
 import { ShareControl } from '../components/ShareControl.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
+import { sizedImageUrl } from '../lib/imageUrl.ts';
 import { applySeoHead } from '../lib/seoHead.ts';
 import { parseVideoEmbed, type ParsedVideoEmbed } from '../lib/videoEmbed.ts';
 import type {
@@ -170,20 +171,25 @@ export function AppDetailPage() {
   const mediaItems = useMemo(() => {
     type GalleryItem =
       | { kind: 'video'; embed: ParsedVideoEmbed; poster?: string; label: string }
-      | { kind: 'feature'; src: string; label: string }
-      | { kind: 'screenshot'; src: string; label: string; screenshotNumber: number };
+      | { kind: 'feature'; src: string; thumb: string; label: string }
+      | { kind: 'screenshot'; src: string; thumb: string; label: string; screenshotNumber: number };
 
     const items: GalleryItem[] = [];
     const currentApp = detail?.app;
     if (!currentApp) return items;
 
     const featureUrl = (currentApp.featureImageUrl || '').trim();
+    const firstShot = currentApp.screenshotsJson?.find(Boolean) || '';
     const parsedVideo = parseVideoEmbed(currentApp.videoUrl);
     if (parsedVideo) {
       items.push({
         kind: 'video',
         embed: parsedVideo,
-        poster: featureUrl || parsedVideo.thumbnailUrl || currentApp.screenshotsJson?.[0] || undefined,
+        poster:
+          (featureUrl ? sizedImageUrl(featureUrl, { h: 640 }) : '') ||
+          parsedVideo.thumbnailUrl ||
+          (firstShot ? sizedImageUrl(firstShot, { h: 640 }) : '') ||
+          undefined,
         label: 'Promo video',
       });
     }
@@ -191,16 +197,18 @@ export function AppDetailPage() {
     if (featureUrl) {
       items.push({
         kind: 'feature',
-        src: featureUrl,
+        src: sizedImageUrl(featureUrl, { w: 1920 }),
+        thumb: sizedImageUrl(featureUrl, { h: 640 }),
         label: 'Feature graphic',
       });
     }
 
     const shots = currentApp.screenshotsJson?.filter(Boolean) || [];
-    shots.forEach((src, i) => {
+    shots.forEach((rawSrc, i) => {
       items.push({
         kind: 'screenshot',
-        src,
+        src: sizedImageUrl(rawSrc, { w: 1600 }),
+        thumb: sizedImageUrl(rawSrc, { h: 640 }),
         label: `Screenshot ${i + 1}`,
         screenshotNumber: i + 1,
       });
@@ -319,7 +327,7 @@ export function AppDetailPage() {
                   )}
 
                   <div className="min-w-0 space-y-2">
-                    <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-neutral-950 leading-[1.08]">
+                    <h1 className="font-display text-2xl sm:text-5xl font-extrabold tracking-tight text-neutral-950 leading-[1.08] break-words">
                       {appTitle}
                     </h1>
                     {app.shortDescription?.trim() && (
@@ -415,13 +423,13 @@ export function AppDetailPage() {
                             type="button"
                             onClick={() => setLightboxIdx(idx)}
                             aria-label={`View ${appTitle} feature graphic`}
-                            className="group relative shrink-0 snap-start h-56 sm:h-64 aspect-[1024/500] max-w-[85vw] rounded-[20px] overflow-hidden border border-neutral-200/90 bg-neutral-100 hover:border-[#7c3aed]/60 hover:shadow-lg transition-all cursor-zoom-in p-0 leading-none"
+                            className="group relative shrink-0 snap-start h-56 sm:h-64 rounded-[20px] overflow-hidden border border-neutral-200/90 bg-neutral-100 hover:border-[#7c3aed]/60 hover:shadow-lg transition-all cursor-zoom-in p-0 leading-none"
                           >
                             <ResilientImage
-                              src={item.src}
+                              src={item.thumb}
                               alt={`${appTitle} feature graphic`}
-                              className="w-full h-full object-cover object-center group-hover:scale-[1.02] transition-transform duration-300"
-                              fallbackClassName="w-full h-full"
+                              className="h-full w-auto max-w-[85vw] object-contain block group-hover:scale-[1.02] transition-transform duration-300"
+                              fallbackClassName="w-72 h-full"
                             />
                             <span className="absolute bottom-3 left-3 inline-flex items-center px-2.5 py-1 rounded-lg bg-black/65 backdrop-blur-xs text-white text-[11px] font-semibold opacity-95 group-hover:opacity-100">
                               Feature
@@ -439,7 +447,7 @@ export function AppDetailPage() {
                           className="group relative shrink-0 snap-start h-56 sm:h-64 rounded-[20px] overflow-hidden border border-neutral-200/90 bg-white hover:border-[#7c3aed]/50 hover:shadow-lg transition-all cursor-zoom-in p-0 leading-none"
                         >
                           <ResilientImage
-                            src={item.src}
+                            src={item.thumb}
                             alt={`${appTitle} screenshot ${item.screenshotNumber}`}
                             className="h-full w-auto max-w-[min(85vw,520px)] object-contain block group-hover:scale-[1.02] transition-transform duration-300"
                             fallbackClassName="w-40 h-full"
@@ -637,7 +645,7 @@ export function AppDetailPage() {
                       <ArrowRight className="w-3.5 h-3.5" />
                     </Link>
                   </div>
-                  <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+                  <div className="grid grid-cols-1 min-[380px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
                     {relatedPosts.map((post) => {
                       const parentPg = post.pageId
                         ? customPages.find((pg) => pg.id === post.pageId && pg.status === 'published')
@@ -669,13 +677,13 @@ export function AppDetailPage() {
                 aria-modal="true"
                 aria-label={`${appTitle} ${activeItem.label}`}
                 onClick={() => setLightboxIdx(null)}
-                className="fixed inset-0 z-[80] bg-black/92 backdrop-blur-sm flex items-center justify-center p-2 sm:p-6"
+                className="fixed inset-0 z-[80] bg-black/92 backdrop-blur-sm flex items-center justify-center p-2 sm:p-6 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))]"
               >
                 <button
                   type="button"
                   onClick={() => setLightboxIdx(null)}
                   aria-label="Close media viewer"
-                  className="absolute top-3 right-3 sm:top-5 sm:right-5 z-20 w-10 h-10 rounded-full bg-white/15 text-white hover:bg-white/25 inline-flex items-center justify-center cursor-pointer transition-colors"
+                  className="absolute top-[max(0.75rem,env(safe-area-inset-top))] right-[max(0.75rem,env(safe-area-inset-right))] sm:top-5 sm:right-5 z-20 w-11 h-11 rounded-full bg-white/15 text-white hover:bg-white/25 inline-flex items-center justify-center cursor-pointer transition-colors"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -688,7 +696,7 @@ export function AppDetailPage() {
                       setLightboxIdx((lightboxIdx - 1 + mediaItems.length) % mediaItems.length);
                     }}
                     aria-label="Previous item"
-                    className="absolute left-2 sm:left-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/15 text-white hover:bg-white/25 inline-flex items-center justify-center cursor-pointer transition-colors"
+                    className="absolute left-[max(0.5rem,env(safe-area-inset-left))] sm:left-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/15 text-white hover:bg-white/25 inline-flex items-center justify-center cursor-pointer transition-colors"
                   >
                     <ChevronLeft className="w-5 h-5" />
                   </button>
@@ -696,7 +704,7 @@ export function AppDetailPage() {
 
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="relative flex flex-col items-center justify-center gap-3 w-full max-w-[calc(100vw-4.5rem)] sm:max-w-[calc(100vw-8.5rem)] max-h-[calc(100dvh-2rem)]"
+                  className="relative flex flex-col items-center justify-center gap-3 w-full max-w-[calc(100vw-5.75rem)] sm:max-w-[calc(100vw-8.5rem)] max-h-[calc(100dvh-2rem)]"
                 >
                   {activeItem.kind === 'video' ? (
                     <div className="w-full max-w-5xl aspect-video rounded-2xl overflow-hidden bg-black shadow-2xl ring-1 ring-white/10">
@@ -725,7 +733,7 @@ export function AppDetailPage() {
                       src={activeItem.src}
                       alt={`${appTitle} ${activeItem.label}`}
                       referrerPolicy="no-referrer"
-                      className="block max-h-[calc(100dvh-5.5rem)] max-w-full w-auto h-auto rounded-xl sm:rounded-2xl object-contain shadow-2xl select-none"
+                      className="block max-h-[calc(100dvh-6rem)] max-w-full w-auto h-auto rounded-xl sm:rounded-2xl object-contain shadow-2xl select-none"
                     />
                   )}
 
@@ -746,7 +754,7 @@ export function AppDetailPage() {
                       setLightboxIdx((lightboxIdx + 1) % mediaItems.length);
                     }}
                     aria-label="Next item"
-                    className="absolute right-2 sm:right-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/15 text-white hover:bg-white/25 inline-flex items-center justify-center cursor-pointer transition-colors"
+                    className="absolute right-[max(0.5rem,env(safe-area-inset-right))] sm:right-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/15 text-white hover:bg-white/25 inline-flex items-center justify-center cursor-pointer transition-colors"
                   >
                     <ChevronRight className="w-5 h-5" />
                   </button>

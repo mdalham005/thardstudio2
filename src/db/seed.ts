@@ -114,6 +114,9 @@ async function runSeed(): Promise<void> {
     sql`ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS notification_settings_json jsonb`,
   );
   await db.execute(
+    sql`ALTER TABLE hero_settings ADD COLUMN IF NOT EXISTS floating_card_app_id integer`,
+  );
+  await db.execute(
     sql`CREATE TABLE IF NOT EXISTS app_download_clicks (
       id serial PRIMARY KEY,
       app_id integer NOT NULL,
@@ -266,6 +269,7 @@ async function runSeed(): Promise<void> {
         { title: 'Hydration & walk', subtitle: '12:15 · On track', metric: '6/8' },
         { title: 'Evening journal', subtitle: '21:00 · Scheduled', metric: '10m' },
       ],
+      floatingCardAppId: null,
       floatingCardAppName: 'CalmNotes',
       floatingCardText:
         'Organize groceries, ideas, and daily reminders in one calm space.',
@@ -1227,7 +1231,7 @@ async function runSeed(): Promise<void> {
   if (userCount === 0) {
     await db.insert(users).values({
       name: 'Studio Admin',
-      email: 'mdaside111@gmail.com',
+      email: 'admin@example.com',
       role: 'admin',
       avatarUrl: '/src/assets/images/studio_team_avatar_1797594593930.jpg',
     });

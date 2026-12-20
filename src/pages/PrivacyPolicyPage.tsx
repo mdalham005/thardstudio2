@@ -127,7 +127,7 @@ export function PrivacyPolicyPage() {
                 )}
               </div>
 
-              <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-neutral-950">
+              <h1 className="font-display text-2xl sm:text-5xl font-extrabold tracking-tight text-neutral-950 break-words">
                 {policy.title}
               </h1>
               {policy.subtitle?.trim() && (

@@ -96,7 +96,7 @@ export function NotFoundContent({
       <section className="w-full bg-[#fff0ea] pt-8 pb-10 sm:pt-12 sm:pb-14 border-b border-black/[0.05] relative overflow-hidden">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
-            <div className="lg:col-span-7 space-y-4 sm:space-y-5">
+            <div className="lg:col-span-7 space-y-4 sm:space-y-5 min-w-0">
               <div
                 className="animate-hero-up flex items-center gap-2 text-xs font-mono font-semibold text-[#7c3aed] tabular-nums"
                 style={{ animationDelay: '30ms' }}
@@ -109,7 +109,7 @@ export function NotFoundContent({
               </div>
 
               <h1
-                className="animate-hero-up font-display text-[clamp(2.25rem,4.4vw,3.65rem)] font-extrabold leading-[1.06] tracking-[-0.03em] text-neutral-950 text-balance"
+                className="animate-hero-up font-display text-[clamp(2rem,4.4vw,3.65rem)] font-extrabold leading-[1.06] tracking-[-0.03em] text-neutral-950 text-balance break-words"
                 style={{ animationDelay: '80ms' }}
               >
                 <span className="block">{title}</span>

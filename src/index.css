@@ -12,6 +12,12 @@
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     color: #111827;
+    overflow-x: clip;
+  }
+
+  body,
+  #root {
+    overflow-x: clip;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -21,6 +27,14 @@
   *:focus-visible {
     outline: 2px solid #7c3aed;
     outline-offset: 2px;
+  }
+
+  @media (max-width: 767px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    select,
+    textarea {
+      font-size: 16px;
+    }
   }
 }
 
@@ -163,5 +177,32 @@
 }
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+.rich-html {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+  color: #374151;
+}
+.rich-html img,
+.rich-html svg,
+.rich-html video,
+.rich-html iframe,
+.rich-html canvas {
+  max-width: 100%;
+  height: auto;
+}
+.rich-html table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border-collapse: collapse;
+}
+.rich-html pre {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 

@@ -369,7 +369,7 @@ export function HeaderFooterModule() {
                       setHeaderCfg({ ...headerCfg, backgroundColor: e.target.value })
                     }
                     placeholder="Auto (#fff0ea on hero, #ffffff elsewhere)"
-                    className="flex-1 min-w-[140px] px-3 py-2 rounded-xl border border-neutral-200 text-xs font-mono"
+                    className="w-full sm:w-auto sm:flex-1 min-w-0 px-3 py-2 rounded-xl border border-neutral-200 text-xs font-mono"
                   />
                   {headerCfg.backgroundColor && (
                     <button
@@ -1097,7 +1097,7 @@ export function HeaderFooterModule() {
                           next[cIdx] = { ...next[cIdx], title: e.target.value };
                           setSite({ ...site, footerLinksJson: next });
                         }}
-                        className="flex-1 min-w-[120px] px-3 py-1.5 rounded-lg border border-neutral-200 text-xs font-bold"
+                        className="w-full sm:w-auto sm:flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-neutral-200 text-xs font-bold"
                       />
                       <button
                         type="button"

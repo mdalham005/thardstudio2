@@ -128,6 +128,7 @@ export interface HeroSettings {
   phoneStatLabel: string;
   phoneStatValue: string;
   phoneItemsJson: PhoneMockupItem[];
+  floatingCardAppId: number | null;
   floatingCardAppName: string;
   floatingCardText: string;
 }

@@ -2546,7 +2546,7 @@ export function BlogModule({
                                     <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
                                       Rows ({block.rows})
                                     </label>
-                                    <div className="grid grid-cols-6 gap-1 bg-neutral-50 p-1 rounded-xl border border-neutral-200">
+                                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 bg-neutral-50 p-1 rounded-xl border border-neutral-200">
                                       {[1, 2, 3, 4, 5, 6].map((rowCount) => (
                                         <button
                                           key={rowCount}
@@ -4180,8 +4180,8 @@ export function BlogModule({
           </div>
         ) : (
           posts.map((post) => (
-            <div key={post.id} className="p-4 sm:p-5 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-4 min-w-0">
+            <div key={post.id} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+              <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
                 <div className="w-16 h-12 rounded-xl overflow-hidden bg-neutral-100 shrink-0">
                   <ResilientImage
                     src={post.coverImage}
@@ -4223,7 +4223,7 @@ export function BlogModule({
                   </div>
                 </div>
               </div>
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex items-center gap-1 shrink-0 self-end sm:self-center">
                 {post.status === 'published' && (
                   <a
                     href={getPublicPostUrl(post)}

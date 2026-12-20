@@ -32,8 +32,8 @@ export function AdminLogin({
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-[#7c3aed] via-[#c026d3] to-[#f58a4f] flex items-center justify-center p-4 sm:p-8">
-      <div className="w-full max-w-md bg-white rounded-[28px] shadow-[0_32px_80px_-20px_rgba(20,10,45,0.45)] p-7 sm:p-9">
+    <div className="min-h-dvh bg-gradient-to-br from-[#7c3aed] via-[#c026d3] to-[#f58a4f] flex items-center justify-center p-4 sm:p-8">
+      <div className="w-full max-w-md bg-white rounded-[28px] shadow-[0_32px_80px_-20px_rgba(20,10,45,0.45)] p-5 sm:p-9">
         <div className="flex items-center justify-between mb-7">
           <div className="flex items-center gap-3">
             <ThardLogoMark logoUrl={logoUrl} brandName={brandName} size="sm" />

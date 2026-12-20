@@ -159,7 +159,7 @@ export function AppLegalPage() {
                 <span>{matchedMode === 'privacy' ? 'App Privacy Policy' : 'Account & Data Deletion'}</span>
               </div>
 
-              <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950">
+              <h1 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-neutral-950 break-words">
                 {appName} — {matchedMode === 'privacy' ? 'Privacy Policy' : 'Account & Data Deletion'}
               </h1>
 
@@ -201,17 +201,17 @@ export function AppLegalPage() {
                 {supportEmail ? (
                   <a
                     href={`mailto:${supportEmail}?subject=${encodeURIComponent(`${appName} ${matchedMode === 'privacy' ? 'Privacy' : 'Data Deletion'} Request`)}`}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 transition-colors"
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 transition-colors max-w-full min-w-0"
                   >
-                    <Mail className="w-3.5 h-3.5" />
-                    <span>Email {supportEmail}</span>
+                    <Mail className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Email {supportEmail}</span>
                   </a>
                 ) : (
                   <Link
                     to="/#contact"
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 transition-colors"
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 transition-colors"
                   >
-                    <Mail className="w-3.5 h-3.5" />
+                    <Mail className="w-3.5 h-3.5 shrink-0" />
                     <span>Contact {brandName}</span>
                   </Link>
                 )}

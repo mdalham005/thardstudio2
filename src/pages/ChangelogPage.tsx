@@ -113,7 +113,7 @@ export function ChangelogPage() {
             <span>Release Timeline</span>
           </div>
 
-          <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-neutral-950">
+          <h1 className="font-display text-2xl sm:text-5xl font-extrabold tracking-tight text-neutral-950 break-words">
             What&apos;s New Across {siteSettings.brandName}
           </h1>
           <p className="mt-3 text-base text-neutral-600 max-w-2xl leading-relaxed">
@@ -181,7 +181,7 @@ export function ChangelogPage() {
                     className="rounded-[22px] border border-neutral-200/90 bg-white p-5 sm:p-6 space-y-3 hover:border-neutral-300 transition-colors"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <Link to={appHref} className="inline-flex items-center gap-3 group">
+                      <Link to={appHref} className="inline-flex items-center gap-3 group min-w-0">
                         {app.iconUrl ? (
                           <img
                             src={app.iconUrl}
@@ -199,8 +199,8 @@ export function ChangelogPage() {
                             <DynamicIcon name={app.iconKey} className="w-5 h-5" />
                           </span>
                         )}
-                        <div>
-                          <div className="font-display text-base font-bold text-neutral-950 group-hover:text-[#7c3aed] transition-colors">
+                        <div className="min-w-0">
+                          <div className="font-display text-base font-bold text-neutral-950 group-hover:text-[#7c3aed] transition-colors truncate">
                             {appName}
                           </div>
                           {entry.releaseDate?.trim() && (

@@ -298,7 +298,7 @@ export function RichMarkdown({
     );
   }
 
-  return <div className="max-w-none">{blocks}</div>;
+  return <div className="max-w-none min-w-0 break-words">{blocks}</div>;
 }
 
 function getAlignClass(align: BlockSpacingStyle['textAlign']): string {
@@ -868,10 +868,19 @@ export function PostBlocksView({ doc }: { doc: PostDocumentV2 }) {
   return (
     <div
       style={{ gap: `${doc.pageStyle.blockGap}px` }}
-      className="flex flex-col w-full"
+      className="flex flex-col w-full min-w-0 break-words"
     >
       {doc.blocks.map((block) => renderBlock(block, nextHeadingId))}
     </div>
+  );
+}
+
+function looksLikeHtml(content: string): boolean {
+  const trimmed = content.trim();
+  if (!trimmed) return false;
+  if (/^<[a-zA-Z][\w:-]*(\s|>|\/)/.test(trimmed)) return true;
+  return /<\/(?:div|p|h[1-6]|ul|ol|li|table|section|article|header|footer|blockquote|pre)\s*>/i.test(
+    trimmed,
   );
 }
 
@@ -879,6 +888,13 @@ export function RichContent({ content }: { content: string }) {
   const doc = parsePostDocument(content);
   if (doc) {
     return <PostBlocksView doc={doc} />;
+  }
+  if (looksLikeHtml(content)) {
+    return (
+      <div className="rich-html min-w-0 break-words">
+        {renderSafeHtmlToReact(content)}
+      </div>
+    );
   }
   return <RichMarkdown content={content} />;
 }

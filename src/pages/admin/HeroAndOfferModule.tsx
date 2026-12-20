@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2, Plus, Save, Trash2 } from 'lucide-react';
 import { useAuth } from '../../lib/authContext.tsx';
-import type { HeroSettings, OfferSettings } from '../../types/cms.ts';
+import type { AppItem, HeroSettings, OfferSettings } from '../../types/cms.ts';
 
 function toLocalDatetimeInput(iso?: string | null): string {
   if (!iso) return '';
@@ -15,6 +15,7 @@ export function HeroAndOfferModule() {
   const { authFetch } = useAuth();
   const [hero, setHero] = useState<HeroSettings | null>(null);
   const [offer, setOffer] = useState<OfferSettings | null>(null);
+  const [apps, setApps] = useState<AppItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [savingHero, setSavingHero] = useState(false);
   const [savingOffer, setSavingOffer] = useState(false);
@@ -32,10 +33,14 @@ export function HeroAndOfferModule() {
         if (!r.ok) throw new Error('Failed to load offer settings');
         return r.json();
       }),
+      authFetch('/api/admin/apps')
+        .then(async (r) => (r.ok ? r.json() : []))
+        .catch(() => []),
     ])
-      .then(([h, o]) => {
-        setHero(h);
+      .then(([h, o, a]) => {
+        setHero({ ...h, floatingCardAppId: h?.floatingCardAppId ?? null });
         setOffer(o);
+        setApps(Array.isArray(a) ? a : []);
       })
       .catch(() => setError('Failed to load hero & offer settings'))
       .finally(() => setLoading(false));
@@ -434,28 +439,68 @@ export function HeroAndOfferModule() {
           ))}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-neutral-100">
+        <div className="space-y-4 pt-2 border-t border-neutral-100">
           <div>
-            <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
-              Floating Card App Name
+            <label
+              htmlFor="hero-floating-card-app"
+              className="block text-xs font-semibold text-neutral-700 mb-1.5"
+            >
+              App shown in floating card
             </label>
-            <input
-              type="text"
-              value={hero.floatingCardAppName}
-              onChange={(e) => setHero({ ...hero, floatingCardAppName: e.target.value })}
-              className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
-            />
+            <select
+              id="hero-floating-card-app"
+              value={hero.floatingCardAppId ?? ''}
+              onChange={(e) =>
+                setHero({
+                  ...hero,
+                  floatingCardAppId: e.target.value ? Number(e.target.value) : null,
+                })
+              }
+              className="w-full md:max-w-md px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+            >
+              <option value="">Custom text (manual)</option>
+              {apps.map((app) => (
+                <option key={app.id} value={app.id}>
+                  {(app.name?.trim() || app.slug) + (app.visible ? '' : ' (hidden)')}
+                </option>
+              ))}
+            </select>
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
-              Floating Card Typing Text
-            </label>
-            <input
-              type="text"
-              value={hero.floatingCardText}
-              onChange={(e) => setHero({ ...hero, floatingCardText: e.target.value })}
-              className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
-            />
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                Floating Card App Name
+              </label>
+              <input
+                type="text"
+                value={hero.floatingCardAppName}
+                disabled={Boolean(hero.floatingCardAppId)}
+                onChange={(e) => setHero({ ...hero, floatingCardAppName: e.target.value })}
+                className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm disabled:bg-neutral-50 disabled:text-neutral-500 disabled:cursor-not-allowed"
+              />
+              {hero.floatingCardAppId ? (
+                <p className="text-[11px] text-neutral-500 mt-1">
+                  Using the selected app&apos;s name
+                </p>
+              ) : null}
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                Floating Card Typing Text
+              </label>
+              <input
+                type="text"
+                value={hero.floatingCardText}
+                placeholder={
+                  hero.floatingCardAppId
+                    ? "Optional override (leave blank for app's short description)"
+                    : ''
+                }
+                onChange={(e) => setHero({ ...hero, floatingCardText: e.target.value })}
+                className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
+              />
+            </div>
           </div>
         </div>
 

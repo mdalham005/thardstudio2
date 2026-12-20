@@ -192,6 +192,7 @@ export function HomePage() {
         <HeroSection
           hero={heroSettings}
           featuredApps={featuredApps.length ? featuredApps : apps}
+          allApps={apps}
           customPages={customPages}
         />
       )}
@@ -488,7 +489,7 @@ export function HomePage() {
         </div>
         </Reveal>
 
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="grid grid-cols-1 min-[380px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
           {latestPosts.slice(0, 4).map((post, idx) => {
             const visibilityClass =
               idx === 3 ? 'hidden lg:flex' : idx === 2 ? 'hidden md:flex' : 'flex';

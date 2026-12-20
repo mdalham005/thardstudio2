@@ -355,13 +355,13 @@ export function GrowthAndSeoModule() {
                 key={r.id}
                 className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
               >
-                <div className="flex flex-wrap items-center gap-2 min-w-0 font-mono text-xs">
-                  <span className="px-2 py-0.5 rounded bg-neutral-100 text-neutral-800 font-bold">
+                <div className="flex flex-wrap items-center gap-2 min-w-0 font-mono text-xs break-all">
+                  <span className="px-2 py-0.5 rounded bg-neutral-100 text-neutral-800 font-bold shrink-0">
                     {r.statusCode}
                   </span>
-                  <span className="text-neutral-950 truncate">{r.fromPath}</span>
+                  <span className="text-neutral-950 min-w-0">{r.fromPath}</span>
                   <ArrowRight className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
-                  <span className="text-[#7c3aed] truncate">{r.toPath}</span>
+                  <span className="text-[#7c3aed] min-w-0">{r.toPath}</span>
                 </div>
 
                 <div className="flex items-center gap-3 shrink-0">

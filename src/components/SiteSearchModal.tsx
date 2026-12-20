@@ -183,12 +183,12 @@ export function SiteSearchModal({
       role="dialog"
       aria-modal="true"
       aria-label={`Search ${brandName}`}
-      className="fixed inset-0 z-[70] flex items-start justify-center pt-[8vh] sm:pt-[12vh] px-4 bg-neutral-950/55 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[70] flex items-start justify-center pt-[max(1.5rem,env(safe-area-inset-top))] sm:pt-[12vh] pb-[max(1rem,env(safe-area-inset-bottom))] px-3 sm:px-4 bg-neutral-950/55 backdrop-blur-[2px]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-2xl rounded-2xl bg-white border border-neutral-200 shadow-2xl overflow-hidden flex flex-col max-h-[78vh]">
+      <div className="w-full max-w-2xl rounded-2xl bg-white border border-neutral-200 shadow-2xl overflow-hidden flex flex-col max-h-[82dvh]">
         {/* Search Input */}
         <div className="flex items-center gap-3 px-4 sm:px-5 py-3.5 border-b border-neutral-100">
           {loading ? (
