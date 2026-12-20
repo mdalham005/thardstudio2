@@ -71,15 +71,26 @@ export function UpcomingAppsModule() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [homeWaitlistVisible, setHomeWaitlistVisible] = useState(true);
+  const [appsWaitlistVisible, setAppsWaitlistVisible] = useState(true);
+  const [savingWaitlistToggle, setSavingWaitlistToggle] = useState<'home' | 'apps' | null>(null);
 
   const loadItems = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await authFetch('/api/admin/upcoming-apps');
-      if (!res.ok) throw new Error('Failed to load upcoming apps');
-      const data = await res.json();
+      const [appsRes, siteRes] = await Promise.all([
+        authFetch('/api/admin/upcoming-apps'),
+        authFetch('/api/admin/site'),
+      ]);
+      if (!appsRes.ok) throw new Error('Failed to load upcoming apps');
+      const data = await appsRes.json();
       setItems(Array.isArray(data) ? data : []);
+      if (siteRes.ok) {
+        const site = await siteRes.json();
+        setHomeWaitlistVisible(site.waitlistVisible !== false);
+        setAppsWaitlistVisible(site.appsWaitlistVisible !== false);
+      }
     } catch {
       setError('Failed to load upcoming apps');
     } finally {
@@ -90,6 +101,36 @@ export function UpcomingAppsModule() {
   useEffect(() => {
     loadItems();
   }, [loadItems]);
+
+  const toggleWaitlistVisibility = async (target: 'home' | 'apps') => {
+    const nextValue = target === 'home' ? !homeWaitlistVisible : !appsWaitlistVisible;
+    const payload =
+      target === 'home'
+        ? { waitlistVisible: nextValue }
+        : { appsWaitlistVisible: nextValue };
+
+    if (target === 'home') setHomeWaitlistVisible(nextValue);
+    else setAppsWaitlistVisible(nextValue);
+    setSavingWaitlistToggle(target);
+    setError(null);
+
+    try {
+      const res = await authFetch('/api/admin/site/visibility', {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to update waitlist visibility');
+      setHomeWaitlistVisible(json.waitlistVisible !== false);
+      setAppsWaitlistVisible(json.appsWaitlistVisible !== false);
+    } catch (err) {
+      if (target === 'home') setHomeWaitlistVisible(!nextValue);
+      else setAppsWaitlistVisible(!nextValue);
+      setError(err instanceof Error ? err.message : 'Failed to update waitlist visibility');
+    } finally {
+      setSavingWaitlistToggle(null);
+    }
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -199,6 +240,59 @@ export function UpcomingAppsModule() {
           {error}
         </div>
       )}
+
+      <div className="rounded-2xl border border-neutral-200 bg-white p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="min-w-0">
+          <div className="font-display text-sm font-bold text-neutral-950">
+            Waitlist Box Visibility
+          </div>
+          <p className="text-xs text-neutral-500 mt-0.5">
+            Show or hide the &ldquo;Early Access &amp; Closed Testing Waitlist&rdquo; form independently on Homepage and the /apps page.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <button
+            type="button"
+            disabled={savingWaitlistToggle !== null}
+            onClick={() => toggleWaitlistVisibility('home')}
+            className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${
+              homeWaitlistVisible
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/70'
+                : 'border-neutral-200 bg-neutral-100 text-neutral-500 hover:text-neutral-800'
+            }`}
+          >
+            {savingWaitlistToggle === 'home' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : homeWaitlistVisible ? (
+              <Eye className="w-3.5 h-3.5" />
+            ) : (
+              <EyeOff className="w-3.5 h-3.5" />
+            )}
+            <span>Homepage: {homeWaitlistVisible ? 'Visible' : 'Hidden'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={savingWaitlistToggle !== null}
+            onClick={() => toggleWaitlistVisibility('apps')}
+            className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${
+              appsWaitlistVisible
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/70'
+                : 'border-neutral-200 bg-neutral-100 text-neutral-500 hover:text-neutral-800'
+            }`}
+          >
+            {savingWaitlistToggle === 'apps' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : appsWaitlistVisible ? (
+              <Eye className="w-3.5 h-3.5" />
+            ) : (
+              <EyeOff className="w-3.5 h-3.5" />
+            )}
+            <span>/apps Page: {appsWaitlistVisible ? 'Visible' : 'Hidden'}</span>
+          </button>
+        </div>
+      </div>
 
       {showForm && (
         <form onSubmit={handleSave} className="rounded-2xl border border-neutral-200 bg-white p-6 space-y-5">

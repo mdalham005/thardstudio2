@@ -175,7 +175,9 @@ export function GrowthAndSeoModule() {
 
   const applyDefaultRobots = () => {
     const origin = window.location.origin.replace(/\/$/, '');
-    setRobotsTxt(`User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\nSitemap: ${origin}/sitemap.xml\n`);
+    setRobotsTxt(
+      `User-agent: *\nAllow: /\nAllow: /assets/\nAllow: /uploads/\nDisallow: /admin\nDisallow: /admin/\nDisallow: /api/\n\nSitemap: ${origin}/sitemap.xml\n`,
+    );
   };
 
   if (loading) {
@@ -564,7 +566,7 @@ export function GrowthAndSeoModule() {
               rows={5}
               value={robotsTxt}
               onChange={(e) => setRobotsTxt(e.target.value)}
-              placeholder={`User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\nSitemap: ${window.location.origin}/sitemap.xml`}
+              placeholder={`User-agent: *\nAllow: /\nAllow: /assets/\nAllow: /uploads/\nDisallow: /admin\nDisallow: /admin/\nDisallow: /api/\n\nSitemap: ${window.location.origin}/sitemap.xml`}
               className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 bg-neutral-50/50 text-xs font-mono leading-relaxed focus:bg-white focus:border-[#7c3aed] outline-none"
             />
           </div>

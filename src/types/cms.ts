@@ -90,6 +90,7 @@ export interface SiteSettings {
   appsVisible: boolean;
   upcomingAppsVisible: boolean;
   waitlistVisible?: boolean;
+  appsWaitlistVisible?: boolean;
   howWeWorkVisible: boolean;
   servicesVisible: boolean;
   pricingVisible: boolean;
@@ -337,9 +338,16 @@ export interface UrlRedirect {
   createdAt: string;
 }
 
+export interface AuthorOption {
+  id: number;
+  name: string;
+  avatarUrl: string | null;
+}
+
 export interface AuthUser {
   id: number;
   name: string;
   email: string;
   role: 'admin' | 'editor';
+  avatarUrl?: string | null;
 }

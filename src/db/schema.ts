@@ -136,6 +136,7 @@ export const siteSettings = pgTable('site_settings', {
   appsVisible: boolean('apps_visible').default(true).notNull(),
   upcomingAppsVisible: boolean('upcoming_apps_visible').default(true).notNull(),
   waitlistVisible: boolean('waitlist_visible').default(true).notNull(),
+  appsWaitlistVisible: boolean('apps_waitlist_visible').default(true).notNull(),
   howWeWorkVisible: boolean('how_we_work_visible').default(true).notNull(),
   servicesVisible: boolean('services_visible').default(true).notNull(),
   pricingVisible: boolean('pricing_visible').default(true).notNull(),

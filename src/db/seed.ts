@@ -96,6 +96,9 @@ async function runSeed(): Promise<void> {
     sql`ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS waitlist_visible boolean NOT NULL DEFAULT true`,
   );
   await db.execute(
+    sql`ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS apps_waitlist_visible boolean NOT NULL DEFAULT true`,
+  );
+  await db.execute(
     sql`ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS admin_ips_json jsonb NOT NULL DEFAULT '[]'::jsonb`,
   );
   await db.execute(
@@ -115,6 +118,9 @@ async function runSeed(): Promise<void> {
   );
   await db.execute(
     sql`ALTER TABLE hero_settings ADD COLUMN IF NOT EXISTS floating_card_app_id integer`,
+  );
+  await db.execute(
+    sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url text`,
   );
   await db.execute(
     sql`CREATE TABLE IF NOT EXISTS app_download_clicks (

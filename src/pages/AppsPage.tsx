@@ -5,6 +5,7 @@ import { AppCard } from '../components/AppsShowcaseSection.tsx';
 import { HorizontalScrollStrip } from '../components/HorizontalScrollStrip.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import { UpcomingAppsSection } from '../components/UpcomingAppsSection.tsx';
+import { applySeoHead } from '../lib/seoHead.ts';
 import { trackPublicVisit } from '../lib/trackVisit.ts';
 import type {
   AppItem,
@@ -37,7 +38,13 @@ export function AppsPage() {
         setCustomPages(d.customPages || []);
         setApps(d.apps || []);
         setUpcomingApps(d.upcomingApps || []);
-        document.title = `Apps — ${d.siteSettings.brandName}`;
+        applySeoHead({
+          title: `Apps — ${d.siteSettings.brandName}`,
+          description: `Explore every mobile app crafted by ${d.siteSettings.brandName}.`,
+          url: '/apps',
+          type: 'website',
+          siteName: d.siteSettings.brandName,
+        });
       })
       .catch((err) => {
         if (!active) return;
@@ -202,9 +209,19 @@ export function AppsPage() {
         </div>
       </section>
 
-      {siteSettings.upcomingAppsVisible !== false && upcomingApps.length > 0 && (
-        <UpcomingAppsSection upcomingApps={upcomingApps} brandName={siteSettings.brandName} />
-      )}
+      {(() => {
+        const showUpcoming = siteSettings.upcomingAppsVisible !== false && upcomingApps.length > 0;
+        const showWaitlist = siteSettings.appsWaitlistVisible !== false;
+        if (!showUpcoming && !showWaitlist) return null;
+        return (
+          <UpcomingAppsSection
+            upcomingApps={upcomingApps}
+            brandName={siteSettings.brandName}
+            showUpcoming={showUpcoming}
+            showWaitlist={showWaitlist}
+          />
+        );
+      })()}
     </SiteShell>
   );
 }

@@ -157,6 +157,7 @@ export interface PostSeoMeta {
   noIndex: boolean;
   showLabelsPublic?: boolean;
   showExcerptPublic?: boolean;
+  showAuthorPublic?: boolean;
 }
 
 export interface PostDocumentV2 {
@@ -199,6 +200,7 @@ export const DEFAULT_POST_META: PostSeoMeta = {
   noIndex: false,
   showLabelsPublic: false,
   showExcerptPublic: true,
+  showAuthorPublic: false,
 };
 
 export function createBlockId(): string {
@@ -467,6 +469,7 @@ export function normalizePostMeta(raw: Partial<PostSeoMeta> | undefined): PostSe
     noIndex: Boolean(raw?.noIndex),
     showLabelsPublic: Boolean(raw?.showLabelsPublic),
     showExcerptPublic: raw?.showExcerptPublic !== false,
+    showAuthorPublic: raw?.showAuthorPublic === true,
   };
 }
 

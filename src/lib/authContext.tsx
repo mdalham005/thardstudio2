@@ -7,6 +7,7 @@ interface AuthContextValue {
   loginWithPassword: (name: string, password: string, securityKey: string) => Promise<void>;
   logout: () => Promise<void>;
   authFetch: (input: string, init?: RequestInit) => Promise<Response>;
+  refreshUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -66,6 +67,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [memoryToken],
   );
 
+  const refreshUser = useCallback(async () => {
+    if (!memoryToken) return;
+    try {
+      const res = await fetch('/api/auth/me', {
+        headers: { Authorization: `Bearer ${memoryToken}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.user) setUser(data.user);
+      }
+    } catch {
+      // ignore transient refresh failure
+    }
+  }, [memoryToken]);
+
   return (
     <AuthContext.Provider
       value={{
@@ -74,6 +90,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loginWithPassword,
         logout,
         authFetch,
+        refreshUser,
       }}
     >
       {children}

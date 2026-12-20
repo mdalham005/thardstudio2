@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Compass, Newspaper, Smartphone } from 'lucide-react';
 import { SiteShell } from '../components/SiteShell.tsx';
+import { applySeoHead } from '../lib/seoHead.ts';
 import {
   DEFAULT_FOOTER_CONFIG,
   DEFAULT_HEADER_CONFIG,
@@ -29,6 +30,8 @@ const FALLBACK_SITE_SETTINGS: SiteSettings = {
   logoStripVisible: true,
   appsVisible: true,
   upcomingAppsVisible: true,
+  waitlistVisible: true,
+  appsWaitlistVisible: true,
   howWeWorkVisible: true,
   servicesVisible: true,
   pricingVisible: true,
@@ -267,12 +270,22 @@ export function NotFoundPage() {
         setSiteSettings(d.siteSettings);
         setCustomPages(d.customPages || []);
         setApps(d.apps || []);
-        document.title = `404 — Page Not Found | ${d.siteSettings.brandName}`;
+        applySeoHead({
+          title: `404 — Page Not Found | ${d.siteSettings.brandName}`,
+          description: 'The requested page could not be found.',
+          noIndex: true,
+          siteName: d.siteSettings.brandName,
+        });
       })
       .catch(() => {
         if (active) {
           setSiteSettings(FALLBACK_SITE_SETTINGS);
-          document.title = '404 — Page Not Found | Thard Studio';
+          applySeoHead({
+            title: '404 — Page Not Found | Thard Studio',
+            description: 'The requested page could not be found.',
+            noIndex: true,
+            siteName: 'Thard Studio',
+          });
         }
       });
 

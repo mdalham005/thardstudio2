@@ -159,7 +159,7 @@ export function AppDetailPage() {
             '@type': 'BreadcrumbList',
             itemListElement: [
               { '@type': 'ListItem', position: 1, name: 'Home', item: origin },
-              { '@type': 'ListItem', position: 2, name: 'Apps', item: `${origin}/#apps` },
+              { '@type': 'ListItem', position: 2, name: 'Apps', item: `${origin}/apps` },
               { '@type': 'ListItem', position: 3, name: appName, item: `${origin}/apps/${app.slug}` },
             ],
           },

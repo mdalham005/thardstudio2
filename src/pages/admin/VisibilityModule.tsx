@@ -11,6 +11,7 @@ type VisibilityKey =
   | 'appsVisible'
   | 'upcomingAppsVisible'
   | 'waitlistVisible'
+  | 'appsWaitlistVisible'
   | 'howWeWorkVisible'
   | 'servicesVisible'
   | 'pricingVisible'
@@ -55,9 +56,14 @@ const FEATURES: FeatureToggleDef[] = [
   },
   {
     key: 'waitlistVisible',
-    title: 'Beta Tester Waitlist Signup',
-    description: 'Email signup card for early access and closed-track beta testing invites.',
+    title: 'Beta Tester Waitlist Signup (Homepage)',
+    description: 'Email signup card for early access and closed-track beta invites on the homepage.',
     sectionAnchor: '#upcoming',
+  },
+  {
+    key: 'appsWaitlistVisible',
+    title: 'Apps Page Waitlist Signup (/apps)',
+    description: 'Show or hide the beta tester waitlist signup card on the Apps page.',
   },
   {
     key: 'howWeWorkVisible',

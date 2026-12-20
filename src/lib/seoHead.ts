@@ -143,7 +143,11 @@ export function applySeoHead(input: SeoHeadInput) {
     removeMeta('name', 'keywords');
   }
 
-  upsertMeta('name', 'robots', input.noIndex ? 'noindex, follow' : 'index, follow');
+  upsertMeta(
+    'name',
+    'robots',
+    input.noIndex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large',
+  );
 
   if (resolvedUrl) {
     upsertCanonical(resolvedUrl);
@@ -183,10 +187,9 @@ export function applySeoHead(input: SeoHeadInput) {
     removeMeta('property', 'article:tag');
   }
 
-  const staleSsrJsonLd = document.getElementById('ssr-seo-jsonld');
-  if (staleSsrJsonLd && input.jsonLd) {
-    staleSsrJsonLd.remove();
-  }
+  document.head
+    .querySelectorAll('script[type="application/ld+json"]:not(#dynamic-seo-jsonld)')
+    .forEach((node) => node.remove());
   const existingJsonLd = document.getElementById('dynamic-seo-jsonld');
   if (input.jsonLd) {
     const script =

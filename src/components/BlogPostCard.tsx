@@ -43,10 +43,14 @@ export function BlogPostCard({
         </Heading>
 
         <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] sm:text-xs text-neutral-500">
-          <span className="font-semibold text-neutral-700 truncate max-w-[140px]">
-            {post.authorName}
-          </span>
-          <span aria-hidden="true">·</span>
+          {postMeta.showAuthorPublic && (
+            <>
+              <span className="font-semibold text-neutral-700 truncate max-w-[140px]">
+                {post.authorName}
+              </span>
+              <span aria-hidden="true">·</span>
+            </>
+          )}
           <time dateTime={post.publishedAt} className="whitespace-nowrap">
             {formatDate(post.publishedAt)}
           </time>

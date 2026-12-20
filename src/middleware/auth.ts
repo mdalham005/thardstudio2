@@ -10,6 +10,7 @@ export interface AuthenticatedUser {
   email: string;
   name: string;
   role: 'admin' | 'editor';
+  avatarUrl: string | null;
 }
 
 export interface AuthRequest extends Request {
@@ -51,6 +52,7 @@ export async function requireAuth(
         email: mockUser.email,
         name: mockUser.name,
         role: mockUser.role === 'admin' ? 'admin' : 'editor',
+        avatarUrl: mockUser.avatarUrl ?? null,
       };
       next();
       return;
@@ -62,6 +64,7 @@ export async function requireAuth(
         email: users.email,
         name: users.name,
         role: users.role,
+        avatarUrl: users.avatarUrl,
       })
       .from(users)
       .where(eq(users.id, session.userId))
@@ -77,6 +80,7 @@ export async function requireAuth(
       email: dbUser.email,
       name: dbUser.name,
       role: dbUser.role === 'admin' ? 'admin' : 'editor',
+      avatarUrl: dbUser.avatarUrl ?? null,
     };
     next();
   } catch (error) {

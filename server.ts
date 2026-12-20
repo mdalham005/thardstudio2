@@ -31,7 +31,9 @@ import {
   extractVisitorCountry,
   normalizeStoreName,
   parseDeviceAndBrowser,
+  stripHtmlToText,
 } from './src/lib/analyticsHelpers.ts';
+import { parsePostDocument } from './src/lib/postBlocks.ts';
 import { ensureSeeded } from './src/db/seed.ts';
 import {
   escapeCsvCell,
@@ -57,10 +59,13 @@ if (!fs.existsSync(UPLOADS_DIR)) {
 
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '8mb' }));
-app.use((_req, res, next) => {
+app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  if (req.path.startsWith('/api/') || req.path === '/admin' || req.path.startsWith('/admin/')) {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  }
   next();
 });
 app.use(
@@ -404,6 +409,81 @@ function toAbsoluteSeoUrl(origin: string, rawUrl?: string | null): string {
   return `${origin}/${val}`;
 }
 
+function resolvePublicOrigin(req: express.Request): string {
+  const fwdHostRaw = req.headers['x-forwarded-host'];
+  const rawHost = (
+    (Array.isArray(fwdHostRaw) ? fwdHostRaw[0] : fwdHostRaw) ||
+    req.get('host') ||
+    ''
+  )
+    .split(',')[0]
+    .trim()
+    .replace(/\/+$/, '');
+
+  const fwdProtoRaw = req.headers['x-forwarded-proto'];
+  const rawProto = (
+    (Array.isArray(fwdProtoRaw) ? fwdProtoRaw[0] : fwdProtoRaw) ||
+    req.protocol ||
+    'http'
+  )
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+
+  const cfVisitor = String(req.headers['cf-visitor'] || '');
+  const fwdSsl = String(req.headers['x-forwarded-ssl'] || '').toLowerCase() === 'on';
+  const fwdPort = String(req.headers['x-forwarded-port'] || '');
+  const isHttps =
+    rawProto === 'https' ||
+    fwdSsl ||
+    cfVisitor.includes('https') ||
+    fwdPort === '443' ||
+    req.secure;
+
+  const isLocalHost = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?$/i.test(rawHost);
+  const envUrlRaw = (process.env['APP_URL'] || '').trim().replace(/\/+$/, '');
+
+  if (envUrlRaw) {
+    try {
+      const parsedEnv = new URL(envUrlRaw);
+      if (!rawHost || isLocalHost) {
+        if (rawHost && parsedEnv.host !== rawHost) {
+          return `${isHttps ? 'https' : 'http'}://${rawHost}`;
+        }
+        return parsedEnv.origin;
+      }
+      const normReq = rawHost.replace(/^www\./i, '').toLowerCase();
+      const normEnv = parsedEnv.host.replace(/^www\./i, '').toLowerCase();
+      if (normReq === normEnv) {
+        return parsedEnv.origin;
+      }
+    } catch {
+      // Ignore malformed APP_URL and fall back to request headers
+    }
+  }
+
+  if (rawHost) {
+    const proto = isHttps ? 'https' : 'http';
+    return `${proto}://${rawHost}`;
+  }
+  return envUrlRaw || 'https://thardstudio.com';
+}
+
+function buildDefaultRobotsTxt(origin: string): string {
+  return [
+    'User-agent: *',
+    'Allow: /',
+    'Allow: /assets/',
+    'Allow: /uploads/',
+    'Disallow: /admin',
+    'Disallow: /admin/',
+    'Disallow: /api/',
+    '',
+    `Sitemap: ${origin}/sitemap.xml`,
+    '',
+  ].join('\n');
+}
+
 function parseIdParam(raw: unknown): number | null {
   const n = Number(raw);
   return Number.isInteger(n) && n > 0 ? n : null;
@@ -451,11 +531,8 @@ function publishedFilter() {
 
 // ---------- SEO SITEMAP & ROBOTS ----------
 app.get('/robots.txt', async (req, res) => {
-  const origin = (process.env['APP_URL'] || `${req.protocol}://${req.get('host')}`).replace(
-    /\/$/,
-    '',
-  );
-  const defaultRobots = `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\nSitemap: ${origin}/sitemap.xml\n`;
+  const origin = resolvePublicOrigin(req);
+  const defaultRobots = buildDefaultRobotsTxt(origin);
   try {
     let custom = '';
     if (!isDbConfigured) {
@@ -468,11 +545,18 @@ app.get('/robots.txt', async (req, res) => {
         .limit(1);
       custom = (site?.robotsTxt || '').trim();
     }
+    let body = defaultRobots;
+    if (custom) {
+      const normalized = custom.replace(/\r\n/g, '\n');
+      body = /^\s*Sitemap:/im.test(normalized)
+        ? `${normalized}\n`
+        : `${normalized}\n\nSitemap: ${origin}/sitemap.xml\n`;
+    }
     res
       .type('text/plain; charset=utf-8')
       .set('Access-Control-Allow-Origin', '*')
       .set('Cache-Control', 'public, max-age=300')
-      .send(custom ? `${custom}\n` : defaultRobots);
+      .send(body);
   } catch {
     res.type('text/plain; charset=utf-8').send(defaultRobots);
   }
@@ -551,10 +635,7 @@ app.get('/ads.txt', async (_req, res) => {
 
 app.get('/rss.xml', async (req, res) => {
   try {
-    const origin = (process.env['APP_URL'] || `${req.protocol}://${req.get('host')}`).replace(
-      /\/$/,
-      '',
-    );
+    const origin = resolvePublicOrigin(req);
     let brandName = 'Thard Studio';
     let siteDesc = 'Thard Studio articles and releases.';
     const items: string[] = [];
@@ -569,8 +650,9 @@ app.get('/rss.xml', async (req, res) => {
       const posts = mockStore.blogPosts
         .filter(
           (p) =>
-            p.status === 'published' ||
-            (p.status === 'scheduled' && p.publishedAt.getTime() <= nowTime),
+            (p.status === 'published' ||
+              (p.status === 'scheduled' && p.publishedAt.getTime() <= nowTime)) &&
+            !parsePostDocument(p.content || '')?.meta?.noIndex,
         )
         .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime())
         .slice(0, 50);
@@ -608,6 +690,7 @@ app.get('/rss.xml', async (req, res) => {
       }
       const pageMap = new Map<number, string>(pages.map((pg) => [pg.id, pg.slug]));
       for (const p of posts) {
+        if (parsePostDocument(p.content || '')?.meta?.noIndex) continue;
         let linkPath = `/blog/${encodeURIComponent(p.slug)}`;
         if (p.pageId !== null) {
           const parentSlug = pageMap.get(p.pageId);
@@ -634,10 +717,7 @@ app.get('/rss.xml', async (req, res) => {
 
 app.get('/sitemap.xml', async (req, res) => {
   try {
-    const origin = (process.env['APP_URL'] || `${req.protocol}://${req.get('host')}`).replace(
-      /\/$/,
-      '',
-    );
+    const origin = resolvePublicOrigin(req);
     if (!isDbConfigured) {
       const nowTime = Date.now();
       const pages = [...mockStore.customPages]
@@ -647,53 +727,60 @@ app.get('/sitemap.xml', async (req, res) => {
       const publishedPageMap = new Map<number, string>(pages.map((pg) => [pg.id, pg.slug]));
       const posts = mockStore.blogPosts
         .filter(
-          (p) => p.status === 'published' || (p.status === 'scheduled' && p.publishedAt.getTime() <= nowTime),
+          (p) =>
+            (p.status === 'published' ||
+              (p.status === 'scheduled' && p.publishedAt.getTime() <= nowTime)) &&
+            !parsePostDocument(p.content || '')?.meta?.noIndex,
         )
         .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime());
       const postUrls = posts.flatMap((p) => {
         if (p.pageId !== null) {
           const parentSlug = publishedPageMap.get(p.pageId);
           if (!parentSlug) return [];
+          const loc = escapeXml(`${origin}/${encodeURIComponent(parentSlug)}/${encodeURIComponent(p.slug)}`);
           return [
-            `<url><loc>${origin}/${encodeURIComponent(parentSlug)}/${encodeURIComponent(p.slug)}</loc><lastmod>${p.updatedAt.toISOString()}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>`,
+            `<url><loc>${loc}</loc><lastmod>${p.updatedAt.toISOString()}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>`,
           ];
         }
+        const loc = escapeXml(`${origin}/blog/${encodeURIComponent(p.slug)}`);
         return [
-          `<url><loc>${origin}/blog/${encodeURIComponent(p.slug)}</loc><lastmod>${p.updatedAt.toISOString()}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>`,
+          `<url><loc>${loc}</loc><lastmod>${p.updatedAt.toISOString()}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>`,
         ];
       });
       const appUrls = visibleApps.flatMap((a) => {
         const s = encodeURIComponent(a.slug);
         const out = [
-          `<url><loc>${origin}/apps/${s}</loc><changefreq>weekly</changefreq><priority>0.85</priority></url>`,
+          `<url><loc>${escapeXml(`${origin}/apps/${s}`)}</loc><changefreq>weekly</changefreq><priority>0.85</priority></url>`,
         ];
         if (a.privacyEnabled && a.privacyPolicy?.trim()) {
           const pSlug = encodeURIComponent((a.privacySlug || 'privacy').trim().toLowerCase());
-          out.push(`<url><loc>${origin}/apps/${s}/${pSlug}</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>`);
+          out.push(`<url><loc>${escapeXml(`${origin}/apps/${s}/${pSlug}`)}</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>`);
         }
         if (a.dataDeletionEnabled && a.dataDeletionInfo?.trim()) {
           const dSlug = encodeURIComponent((a.dataDeletionSlug || 'delete-account').trim().toLowerCase());
-          out.push(`<url><loc>${origin}/apps/${s}/${dSlug}</loc><changefreq>monthly</changefreq><priority>0.4</priority></url>`);
+          out.push(`<url><loc>${escapeXml(`${origin}/apps/${s}/${dSlug}`)}</loc><changefreq>monthly</changefreq><priority>0.4</priority></url>`);
         }
         return out;
       });
+      const latestPostMod = posts[0]?.updatedAt ? `<lastmod>${posts[0].updatedAt.toISOString()}</lastmod>` : '';
       const urls = [
-        `<url><loc>${origin}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>`,
-        `<url><loc>${origin}/apps</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>`,
-        `<url><loc>${origin}/changelog</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>`,
-        `<url><loc>${origin}/blog</loc><changefreq>daily</changefreq><priority>0.8</priority></url>`,
+        `<url><loc>${escapeXml(`${origin}/`)}</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>`,
+        `<url><loc>${escapeXml(`${origin}/apps`)}</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>`,
+        `<url><loc>${escapeXml(`${origin}/changelog`)}</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>`,
+        `<url><loc>${escapeXml(`${origin}/blog`)}</loc>${latestPostMod}<changefreq>daily</changefreq><priority>0.8</priority></url>`,
         ...(mockStore.siteSettings.privacyPolicyJson?.enabled !== false
-          ? [`<url><loc>${origin}/privacy-policy</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>`]
+          ? [`<url><loc>${escapeXml(`${origin}/privacy-policy`)}</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>`]
           : []),
         ...appUrls,
         ...pages.map(
           (pg) =>
-            `<url><loc>${origin}/${encodeURIComponent(pg.slug)}</loc><lastmod>${pg.updatedAt.toISOString()}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`,
+            `<url><loc>${escapeXml(`${origin}/${encodeURIComponent(pg.slug)}`)}</loc><lastmod>${pg.updatedAt.toISOString()}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`,
         ),
         ...postUrls,
       ];
       res
-        .type('application/xml')
+        .type('application/xml; charset=utf-8')
+        .set('Cache-Control', 'public, max-age=300')
         .send(
           `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>`,
         );
@@ -702,7 +789,12 @@ app.get('/sitemap.xml', async (req, res) => {
     await ensureSeeded();
     const [posts, pages, visibleApps, [siteRow]] = await Promise.all([
       db
-        .select({ slug: blogPosts.slug, pageId: blogPosts.pageId, updatedAt: blogPosts.updatedAt })
+        .select({
+          slug: blogPosts.slug,
+          pageId: blogPosts.pageId,
+          updatedAt: blogPosts.updatedAt,
+          content: blogPosts.content,
+        })
         .from(blogPosts)
         .where(publishedFilter())
         .orderBy(desc(blogPosts.publishedAt)),
@@ -728,52 +820,59 @@ app.get('/sitemap.xml', async (req, res) => {
     ]);
 
     const publishedPageMap = new Map<number, string>(pages.map((pg) => [pg.id, pg.slug]));
-    const postUrls = posts.flatMap((p) => {
+    const indexablePosts = posts.filter((p) => !parsePostDocument(p.content || '')?.meta?.noIndex);
+    const postUrls = indexablePosts.flatMap((p) => {
       if (p.pageId !== null) {
         const parentSlug = publishedPageMap.get(p.pageId);
         if (!parentSlug) return [];
+        const loc = escapeXml(`${origin}/${encodeURIComponent(parentSlug)}/${encodeURIComponent(p.slug)}`);
         return [
-          `<url><loc>${origin}/${encodeURIComponent(parentSlug)}/${encodeURIComponent(p.slug)}</loc><lastmod>${p.updatedAt.toISOString()}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>`,
+          `<url><loc>${loc}</loc><lastmod>${p.updatedAt.toISOString()}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>`,
         ];
       }
+      const loc = escapeXml(`${origin}/blog/${encodeURIComponent(p.slug)}`);
       return [
-        `<url><loc>${origin}/blog/${encodeURIComponent(p.slug)}</loc><lastmod>${p.updatedAt.toISOString()}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>`,
+        `<url><loc>${loc}</loc><lastmod>${p.updatedAt.toISOString()}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>`,
       ];
     });
     const appUrls = visibleApps.flatMap((a) => {
       const s = encodeURIComponent(a.slug);
       const out = [
-        `<url><loc>${origin}/apps/${s}</loc><changefreq>weekly</changefreq><priority>0.85</priority></url>`,
+        `<url><loc>${escapeXml(`${origin}/apps/${s}`)}</loc><changefreq>weekly</changefreq><priority>0.85</priority></url>`,
       ];
       if (a.privacyEnabled && a.privacyPolicy?.trim()) {
         const pSlug = encodeURIComponent((a.privacySlug || 'privacy').trim().toLowerCase());
-        out.push(`<url><loc>${origin}/apps/${s}/${pSlug}</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>`);
+        out.push(`<url><loc>${escapeXml(`${origin}/apps/${s}/${pSlug}`)}</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>`);
       }
       if (a.dataDeletionEnabled && a.dataDeletionInfo?.trim()) {
         const dSlug = encodeURIComponent((a.dataDeletionSlug || 'delete-account').trim().toLowerCase());
-        out.push(`<url><loc>${origin}/apps/${s}/${dSlug}</loc><changefreq>monthly</changefreq><priority>0.4</priority></url>`);
+        out.push(`<url><loc>${escapeXml(`${origin}/apps/${s}/${dSlug}`)}</loc><changefreq>monthly</changefreq><priority>0.4</priority></url>`);
       }
       return out;
     });
 
+    const latestPostMod = indexablePosts[0]?.updatedAt
+      ? `<lastmod>${indexablePosts[0].updatedAt.toISOString()}</lastmod>`
+      : '';
     const urls = [
-      `<url><loc>${origin}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>`,
-      `<url><loc>${origin}/apps</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>`,
-      `<url><loc>${origin}/changelog</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>`,
-      `<url><loc>${origin}/blog</loc><changefreq>daily</changefreq><priority>0.8</priority></url>`,
+      `<url><loc>${escapeXml(`${origin}/`)}</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>`,
+      `<url><loc>${escapeXml(`${origin}/apps`)}</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>`,
+      `<url><loc>${escapeXml(`${origin}/changelog`)}</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>`,
+      `<url><loc>${escapeXml(`${origin}/blog`)}</loc>${latestPostMod}<changefreq>daily</changefreq><priority>0.8</priority></url>`,
       ...(siteRow?.privacyPolicyJson?.enabled !== false
-        ? [`<url><loc>${origin}/privacy-policy</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>`]
+        ? [`<url><loc>${escapeXml(`${origin}/privacy-policy`)}</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>`]
         : []),
       ...appUrls,
       ...pages.map(
         (pg) =>
-          `<url><loc>${origin}/${encodeURIComponent(pg.slug)}</loc><lastmod>${pg.updatedAt.toISOString()}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`,
+          `<url><loc>${escapeXml(`${origin}/${encodeURIComponent(pg.slug)}`)}</loc><lastmod>${pg.updatedAt.toISOString()}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`,
       ),
       ...postUrls,
     ];
 
     res
-      .type('application/xml')
+      .type('application/xml; charset=utf-8')
+      .set('Cache-Control', 'public, max-age=300')
       .send(
         `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>`,
       );
@@ -1925,7 +2024,13 @@ app.post('/api/auth/login', async (req, res) => {
         });
         res.json({
           token,
-          user: { id: adminUser.id, name: adminUser.name, email: adminUser.email, role: 'admin' },
+          user: {
+            id: adminUser.id,
+            name: adminUser.name,
+            email: adminUser.email,
+            role: 'admin',
+            avatarUrl: adminUser.avatarUrl ?? null,
+          },
         });
         return;
       }
@@ -1950,6 +2055,7 @@ app.post('/api/auth/login', async (req, res) => {
           name: users.name,
           email: users.email,
           role: users.role,
+          avatarUrl: users.avatarUrl,
         });
 
       await recordAdminIp(ip).catch(() => {});
@@ -1958,7 +2064,10 @@ app.post('/api/auth/login', async (req, res) => {
         email: adminUser.email,
         role: 'admin',
       });
-      res.json({ token, user: { ...adminUser, role: 'admin' } });
+      res.json({
+        token,
+        user: { ...adminUser, role: 'admin', avatarUrl: adminUser.avatarUrl ?? null },
+      });
       return;
     }
 
@@ -1992,7 +2101,13 @@ app.post('/api/auth/login', async (req, res) => {
     const token = signSessionToken({ userId: user.id, email: user.email, role });
     res.json({
       token,
-      user: { id: user.id, name: user.name, email: user.email, role },
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role,
+        avatarUrl: user.avatarUrl ?? null,
+      },
     });
   } catch (error) {
     console.error('Login failed:', error);
@@ -2842,6 +2957,7 @@ const siteVisibilitySchema = z.object({
   appsVisible: z.boolean().optional(),
   upcomingAppsVisible: z.boolean().optional(),
   waitlistVisible: z.boolean().optional(),
+  appsWaitlistVisible: z.boolean().optional(),
   howWeWorkVisible: z.boolean().optional(),
   servicesVisible: z.boolean().optional(),
   pricingVisible: z.boolean().optional(),
@@ -2936,6 +3052,7 @@ const siteSettingsSchema = z.object({
   appsVisible: z.boolean().default(true),
   upcomingAppsVisible: z.boolean().default(true),
   waitlistVisible: z.boolean().default(true),
+  appsWaitlistVisible: z.boolean().default(true),
   howWeWorkVisible: z.boolean().default(true),
   servicesVisible: z.boolean().default(true),
   pricingVisible: z.boolean().default(true),
@@ -4312,6 +4429,60 @@ const blogSchema = z.object({
   publishedAt: z.string().optional(),
 });
 
+async function resolveAuthorAvatarFromUsers(
+  authorName: string,
+  fallback: string | null | undefined,
+): Promise<string | null> {
+  const key = authorName.trim().toLowerCase();
+  if (!key) return fallback?.trim() || null;
+  if (!isDbConfigured) {
+    const matched = mockStore.users.find((u) => u.name.trim().toLowerCase() === key);
+    if (matched) return matched.avatarUrl?.trim() || null;
+    return fallback?.trim() || null;
+  }
+  const [matched] = await db
+    .select({ avatarUrl: users.avatarUrl })
+    .from(users)
+    .where(sql`lower(${users.name}) = ${key}`)
+    .limit(1);
+  if (matched) return matched.avatarUrl?.trim() || null;
+  return fallback?.trim() || null;
+}
+
+app.get('/api/admin/authors', requireAuth, async (_req, res) => {
+  try {
+    if (!isDbConfigured) {
+      const list = [...mockStore.users]
+        .sort((a, b) => a.id - b.id)
+        .map((u) => ({
+          id: u.id,
+          name: u.name,
+          avatarUrl: u.avatarUrl?.trim() || null,
+        }));
+      res.json(list);
+      return;
+    }
+    await ensureSeeded();
+    const list = await db
+      .select({
+        id: users.id,
+        name: users.name,
+        avatarUrl: users.avatarUrl,
+      })
+      .from(users)
+      .orderBy(asc(users.id));
+    res.json(
+      list.map((u) => ({
+        id: u.id,
+        name: u.name,
+        avatarUrl: u.avatarUrl?.trim() || null,
+      })),
+    );
+  } catch {
+    res.status(500).json({ error: 'Failed to load authors' });
+  }
+});
+
 app.get('/api/admin/blog', requireAuth, async (req, res) => {
   const pageIdParam = req.query['pageId'];
   if (!isDbConfigured) {
@@ -4358,6 +4529,10 @@ app.post('/api/admin/blog', requireAuth, async (req, res) => {
     }
     const pubDate = parsed.data.publishedAt ? new Date(parsed.data.publishedAt) : new Date();
     const resolvedPubDate = Number.isNaN(pubDate.getTime()) ? new Date() : pubDate;
+    const resolvedAvatar = await resolveAuthorAvatarFromUsers(
+      parsed.data.authorName,
+      parsed.data.authorAvatar,
+    );
 
     if (!isDbConfigured) {
       if (parsed.data.pageId !== undefined && parsed.data.pageId !== null) {
@@ -4383,7 +4558,7 @@ app.post('/api/admin/blog', requireAuth, async (req, res) => {
         ...parsed.data,
         pageId: parsed.data.pageId ?? null,
         linkedAppId: parsed.data.linkedAppId ?? null,
-        authorAvatar: parsed.data.authorAvatar || null,
+        authorAvatar: resolvedAvatar,
         publishedAt: resolvedPubDate,
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -4421,7 +4596,7 @@ app.post('/api/admin/blog', requireAuth, async (req, res) => {
         ...parsed.data,
         pageId: parsed.data.pageId ?? null,
         linkedAppId: parsed.data.linkedAppId ?? null,
-        authorAvatar: parsed.data.authorAvatar || null,
+        authorAvatar: resolvedAvatar,
         publishedAt: resolvedPubDate,
       })
       .returning();
@@ -4429,6 +4604,138 @@ app.post('/api/admin/blog', requireAuth, async (req, res) => {
   } catch (error) {
     console.error('Create blog post failed:', error);
     res.status(500).json({ error: 'Failed to create post (ensure slug is unique)' });
+  }
+});
+
+const blogImportSchema = z.object({
+  posts: z.array(blogSchema).min(1, 'Provide at least one post to import').max(100),
+});
+
+app.post('/api/admin/blog/import', requireAuth, async (req, res) => {
+  try {
+    const parsed = blogImportSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid import payload' });
+      return;
+    }
+
+    const items = parsed.data.posts;
+    const ensureUniqueSlug = (baseSlug: string, usedSlugs: Set<string>): string => {
+      const cleanBase = baseSlug.replace(/-+$/, '') || 'post';
+      let candidate = cleanBase;
+      let counter = 2;
+      while (usedSlugs.has(candidate)) {
+        const suffix = `-${counter++}`;
+        candidate = `${cleanBase.slice(0, Math.max(2, 180 - suffix.length))}${suffix}`;
+      }
+      usedSlugs.add(candidate);
+      return candidate;
+    };
+
+    if (!isDbConfigured) {
+      const validPageIds = new Set(mockStore.customPages.map((pg) => pg.id));
+      const validAppIds = new Set(mockStore.apps.map((a) => a.id));
+      const usedSlugs = new Set(mockStore.blogPosts.map((p) => p.slug));
+      const avatarByAuthorName = new Map(
+        mockStore.users.map((u) => [u.name.trim().toLowerCase(), u.avatarUrl?.trim() || null]),
+      );
+      const created = [];
+
+      for (const item of items) {
+        if (item.pageId !== undefined && item.pageId !== null && !validPageIds.has(item.pageId)) {
+          res.status(400).json({ error: 'Selected parent page does not exist' });
+          return;
+        }
+        if (item.linkedAppId !== undefined && item.linkedAppId !== null && !validAppIds.has(item.linkedAppId)) {
+          res.status(400).json({ error: 'Selected linked app does not exist' });
+          return;
+        }
+        const pubDate = item.publishedAt ? new Date(item.publishedAt) : new Date();
+        const resolvedPubDate = Number.isNaN(pubDate.getTime()) ? new Date() : pubDate;
+        const uniqueSlug = ensureUniqueSlug(item.slug, usedSlugs);
+        const authorKey = item.authorName.trim().toLowerCase();
+        const resolvedAvatar = avatarByAuthorName.has(authorKey)
+          ? (avatarByAuthorName.get(authorKey) ?? null)
+          : (item.authorAvatar || null);
+        const row = {
+          id: nextMockId(),
+          ...item,
+          slug: uniqueSlug,
+          pageId: item.pageId ?? null,
+          linkedAppId: item.linkedAppId ?? null,
+          authorAvatar: resolvedAvatar,
+          publishedAt: resolvedPubDate,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+        mockStore.blogPosts.push(row);
+        created.push(row);
+      }
+
+      res.status(201).json({ created, count: created.length });
+      return;
+    }
+
+    await ensureSeeded();
+    const pageIds = Array.from(
+      new Set(items.map((i) => i.pageId).filter((v): v is number => typeof v === 'number')),
+    );
+    const appIds = Array.from(
+      new Set(items.map((i) => i.linkedAppId).filter((v): v is number => typeof v === 'number')),
+    );
+
+    if (pageIds.length > 0) {
+      const existingPages = await db
+        .select({ id: customPages.id })
+        .from(customPages)
+        .where(inArray(customPages.id, pageIds));
+      const foundIds = new Set(existingPages.map((p) => p.id));
+      if (pageIds.some((id) => !foundIds.has(id))) {
+        res.status(400).json({ error: 'Selected parent page does not exist' });
+        return;
+      }
+    }
+    if (appIds.length > 0) {
+      const existingApps = await db
+        .select({ id: apps.id })
+        .from(apps)
+        .where(inArray(apps.id, appIds));
+      const foundIds = new Set(existingApps.map((a) => a.id));
+      if (appIds.some((id) => !foundIds.has(id))) {
+        res.status(400).json({ error: 'Selected linked app does not exist' });
+        return;
+      }
+    }
+
+    const userRows = await db.select({ name: users.name, avatarUrl: users.avatarUrl }).from(users);
+    const avatarByAuthorName = new Map(
+      userRows.map((u) => [u.name.trim().toLowerCase(), u.avatarUrl?.trim() || null]),
+    );
+    const existingSlugRows = await db.select({ slug: blogPosts.slug }).from(blogPosts);
+    const usedSlugs = new Set(existingSlugRows.map((r) => r.slug));
+
+    const valuesToInsert = items.map((item) => {
+      const pubDate = item.publishedAt ? new Date(item.publishedAt) : new Date();
+      const resolvedPubDate = Number.isNaN(pubDate.getTime()) ? new Date() : pubDate;
+      const authorKey = item.authorName.trim().toLowerCase();
+      const resolvedAvatar = avatarByAuthorName.has(authorKey)
+        ? (avatarByAuthorName.get(authorKey) ?? null)
+        : (item.authorAvatar || null);
+      return {
+        ...item,
+        slug: ensureUniqueSlug(item.slug, usedSlugs),
+        pageId: item.pageId ?? null,
+        linkedAppId: item.linkedAppId ?? null,
+        authorAvatar: resolvedAvatar,
+        publishedAt: resolvedPubDate,
+      };
+    });
+
+    const created = await db.insert(blogPosts).values(valuesToInsert).returning();
+    res.status(201).json({ created, count: created.length });
+  } catch (error) {
+    console.error('Bulk import blog posts failed:', error);
+    res.status(500).json({ error: 'Failed to import posts' });
   }
 });
 
@@ -4446,6 +4753,10 @@ app.put('/api/admin/blog/:id', requireAuth, async (req, res) => {
     }
     const pubDate = parsed.data.publishedAt ? new Date(parsed.data.publishedAt) : new Date();
     const resolvedPubDate = Number.isNaN(pubDate.getTime()) ? new Date() : pubDate;
+    const resolvedAvatar = await resolveAuthorAvatarFromUsers(
+      parsed.data.authorName,
+      parsed.data.authorAvatar,
+    );
 
     if (!isDbConfigured) {
       if (parsed.data.pageId !== undefined && parsed.data.pageId !== null) {
@@ -4476,7 +4787,7 @@ app.put('/api/admin/blog/:id', requireAuth, async (req, res) => {
         ...parsed.data,
         pageId: parsed.data.pageId ?? null,
         linkedAppId: parsed.data.linkedAppId ?? null,
-        authorAvatar: parsed.data.authorAvatar || null,
+        authorAvatar: resolvedAvatar,
         publishedAt: resolvedPubDate,
         updatedAt: new Date(),
       };
@@ -4513,7 +4824,7 @@ app.put('/api/admin/blog/:id', requireAuth, async (req, res) => {
         ...parsed.data,
         pageId: parsed.data.pageId ?? null,
         linkedAppId: parsed.data.linkedAppId ?? null,
-        authorAvatar: parsed.data.authorAvatar || null,
+        authorAvatar: resolvedAvatar,
         publishedAt: resolvedPubDate,
         updatedAt: new Date(),
       })
@@ -4793,6 +5104,7 @@ const createUserSchema = z.object({
   email: z.string().trim().email().max(160),
   role: z.enum(['admin', 'editor']),
   password: z.string().min(8).max(128).optional(),
+  avatarUrl: z.union([safeUrlSchema, z.literal('')]).nullable().optional(),
 });
 
 app.get('/api/admin/users', requireAuth, requireAdmin, async (_req, res) => {
@@ -4836,6 +5148,7 @@ app.post('/api/admin/users', requireAuth, requireAdmin, async (req, res) => {
 
     const email = parsed.data.email.toLowerCase();
     const passwordHash = parsed.data.password ? hashPassword(parsed.data.password) : null;
+    const cleanAvatarUrl = parsed.data.avatarUrl?.trim() ? parsed.data.avatarUrl.trim() : null;
 
     if (!isDbConfigured) {
       if (mockStore.users.some((u) => u.email.toLowerCase() === email)) {
@@ -4849,7 +5162,7 @@ app.post('/api/admin/users', requireAuth, requireAdmin, async (req, res) => {
         email,
         passwordHash,
         role: parsed.data.role,
-        avatarUrl: null,
+        avatarUrl: cleanAvatarUrl,
         createdAt: new Date(),
         updatedAt: new Date(),
       };
@@ -4873,6 +5186,7 @@ app.post('/api/admin/users', requireAuth, requireAdmin, async (req, res) => {
         email,
         role: parsed.data.role,
         passwordHash,
+        avatarUrl: cleanAvatarUrl,
       })
       .returning({
         id: users.id,
@@ -4904,6 +5218,8 @@ app.put('/api/admin/users/:id', requireAuth, requireAdmin, async (req, res) => {
     }
 
     const lowerEmail = parsed.data.email.toLowerCase();
+    const avatarProvided = parsed.data.avatarUrl !== undefined;
+    const cleanAvatarUrl = parsed.data.avatarUrl?.trim() ? parsed.data.avatarUrl.trim() : null;
 
     if (!isDbConfigured) {
       const idx = mockStore.users.findIndex((u) => u.id === id);
@@ -4916,34 +5232,63 @@ app.put('/api/admin/users/:id', requireAuth, requireAdmin, async (req, res) => {
         return;
       }
       const existing = mockStore.users[idx];
+      const nextAvatar = avatarProvided ? cleanAvatarUrl : existing.avatarUrl;
       const updated = {
         ...existing,
         name: parsed.data.name,
         email: lowerEmail,
         role: parsed.data.role,
+        avatarUrl: nextAvatar,
         passwordHash: parsed.data.password
           ? hashPassword(parsed.data.password)
           : existing.passwordHash,
         updatedAt: new Date(),
       };
       mockStore.users[idx] = updated;
+
+      const oldNameKey = existing.name.trim().toLowerCase();
+      const newNameKey = parsed.data.name.trim().toLowerCase();
+      for (const post of mockStore.blogPosts) {
+        const postAuthorKey = post.authorName.trim().toLowerCase();
+        if (postAuthorKey === oldNameKey || postAuthorKey === newNameKey) {
+          post.authorName = parsed.data.name;
+          post.authorAvatar = nextAvatar;
+          post.updatedAt = new Date();
+        }
+      }
+
       res.json({
         id: updated.id,
         name: updated.name,
         email: updated.email,
         role: updated.role,
         avatarUrl: updated.avatarUrl,
+        hasPassword: Boolean(updated.passwordHash),
         createdAt: updated.createdAt,
       });
       return;
     }
 
+    const [existingUser] = await db
+      .select({ name: users.name, avatarUrl: users.avatarUrl })
+      .from(users)
+      .where(eq(users.id, id))
+      .limit(1);
+    if (!existingUser) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+
+    const nextAvatar = avatarProvided ? cleanAvatarUrl : existingUser.avatarUrl;
     const updateFields: Record<string, unknown> = {
       name: parsed.data.name,
       email: lowerEmail,
       role: parsed.data.role,
       updatedAt: new Date(),
     };
+    if (avatarProvided) {
+      updateFields['avatarUrl'] = cleanAvatarUrl;
+    }
     if (parsed.data.password) {
       updateFields['passwordHash'] = hashPassword(parsed.data.password);
     }
@@ -4965,6 +5310,25 @@ app.put('/api/admin/users/:id', requireAuth, requireAdmin, async (req, res) => {
       res.status(404).json({ error: 'User not found' });
       return;
     }
+
+    const oldNameKey = existingUser.name.trim().toLowerCase();
+    const newNameKey = parsed.data.name.trim().toLowerCase();
+    await db
+      .update(blogPosts)
+      .set({
+        authorName: parsed.data.name,
+        authorAvatar: nextAvatar,
+        updatedAt: new Date(),
+      })
+      .where(
+        oldNameKey === newNameKey
+          ? sql`lower(${blogPosts.authorName}) = ${oldNameKey}`
+          : or(
+              sql`lower(${blogPosts.authorName}) = ${oldNameKey}`,
+              sql`lower(${blogPosts.authorName}) = ${newNameKey}`,
+            ),
+      );
+
     res.json(updated);
   } catch {
     res.status(500).json({ error: 'Failed to update user' });
@@ -5251,7 +5615,10 @@ app.all('/api/*', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found' });
 });
 
-// ---------- REDIRECT MIDDLEWARE & SSR OPENGRAPH INJECTION ----------
+// ---------- REDIRECT MIDDLEWARE & SSR OPENGRAPH / SEMANTIC HTML INJECTION ----------
+const INDEXABLE_ROBOTS = 'index, follow, max-image-preview:large';
+const NOINDEX_ROBOTS = 'noindex, nofollow';
+
 interface SsrSeoMeta {
   title: string;
   description: string;
@@ -5261,6 +5628,128 @@ interface SsrSeoMeta {
   siteName: string;
   keywords?: string[];
   jsonLd?: Record<string, unknown> | null;
+  statusCode: number;
+  noIndex: boolean;
+  robotsDirective: string;
+  bodyHtml: string;
+}
+
+function escapeSsrText(raw: string): string {
+  return (raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function renderSsrParagraphs(rawText: string, maxParagraphs = 60): string {
+  const clean = stripHtmlToText(rawText || '').trim();
+  if (!clean) return '';
+  const chunks = (rawText || '')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<\/(p|div|li|h[1-6]|blockquote|tr|section|article|br)>/gi, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .split(/\r?\n+/)
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .slice(0, maxParagraphs);
+
+  if (chunks.length === 0) {
+    return `<p>${escapeSsrText(clean)}</p>`;
+  }
+  return chunks.map((line) => `<p>${escapeSsrText(line)}</p>`).join('');
+}
+
+function renderPostContentSsrHtml(origin: string, rawContent: string): string {
+  const doc = parsePostDocument(rawContent || '');
+  if (!doc) {
+    return renderSsrParagraphs(rawContent || '');
+  }
+  const parts: string[] = [];
+  for (const block of doc.blocks) {
+    if (block.type === 'text') {
+      if (block.heading?.trim()) parts.push(`<h2>${escapeSsrText(block.heading)}</h2>`);
+      if (block.body?.trim()) parts.push(renderSsrParagraphs(block.body));
+    } else if (block.type === 'image') {
+      const imgUrl = toAbsoluteSeoUrl(origin, block.imageUrl);
+      if (imgUrl && isSafeUrl(imgUrl)) {
+        const cap = block.caption?.trim() ? `<figcaption>${escapeSsrText(block.caption)}</figcaption>` : '';
+        parts.push(`<figure><img src="${escapeHtmlAttr(imgUrl)}" alt="${escapeHtmlAttr(block.alt || '')}" loading="lazy" />${cap}</figure>`);
+      }
+    } else if (block.type === 'image_text') {
+      if (block.heading?.trim()) parts.push(`<h2>${escapeSsrText(block.heading)}</h2>`);
+      const imgUrl = toAbsoluteSeoUrl(origin, block.imageUrl);
+      if (imgUrl && isSafeUrl(imgUrl)) {
+        parts.push(`<img src="${escapeHtmlAttr(imgUrl)}" alt="${escapeHtmlAttr(block.alt || '')}" loading="lazy" />`);
+      }
+      if (block.body?.trim()) parts.push(renderSsrParagraphs(block.body));
+    } else if (block.type === 'quote') {
+      const author = block.author?.trim() ? `<cite>${escapeSsrText(block.author)}</cite>` : '';
+      parts.push(`<blockquote>${renderSsrParagraphs(block.quote || '')}${author}</blockquote>`);
+    } else if (block.type === 'cta') {
+      const titleHtml = block.title?.trim() ? `<h3>${escapeSsrText(block.title)}</h3>` : '';
+      const descHtml = block.description?.trim() ? `<p>${escapeSsrText(block.description)}</p>` : '';
+      const btnHref = block.buttonUrl?.trim() && isSafeUrl(block.buttonUrl) ? block.buttonUrl.trim() : '';
+      const btnHtml =
+        btnHref && block.buttonLabel?.trim()
+          ? `<p><a href="${escapeHtmlAttr(btnHref)}">${escapeSsrText(block.buttonLabel)}</a></p>`
+          : '';
+      if (titleHtml || descHtml || btnHtml) parts.push(`<div>${titleHtml}${descHtml}${btnHtml}</div>`);
+    } else if (block.type === 'html') {
+      parts.push(renderSsrParagraphs(block.html || ''));
+    } else if (block.type === 'columns') {
+      if (block.heading?.trim()) parts.push(`<h2>${escapeSsrText(block.heading)}</h2>`);
+      for (const item of block.items || []) {
+        const itemParts: string[] = [];
+        if (item.title?.trim()) itemParts.push(`<h3>${escapeSsrText(item.title)}</h3>`);
+        if (item.body?.trim()) itemParts.push(renderSsrParagraphs(item.body));
+        if (item.buttonUrl?.trim() && isSafeUrl(item.buttonUrl) && item.buttonLabel?.trim()) {
+          itemParts.push(`<p><a href="${escapeHtmlAttr(item.buttonUrl)}">${escapeSsrText(item.buttonLabel)}</a></p>`);
+        }
+        if (itemParts.length > 0) parts.push(`<div>${itemParts.join('')}</div>`);
+      }
+    }
+  }
+  return parts.join('');
+}
+
+function wrapSsrShell(params: {
+  siteName: string;
+  tagline?: string;
+  pages: Array<{ slug: string; title: string }>;
+  privacyEnabled?: boolean;
+  mainHtml: string;
+}): string {
+  const navLinks = [
+    `<a href="/">Home</a>`,
+    `<a href="/apps">Apps</a>`,
+    `<a href="/blog">Blog</a>`,
+    `<a href="/changelog">Changelog</a>`,
+    ...params.pages.slice(0, 8).map(
+      (pg) => `<a href="/${encodeURIComponent(pg.slug)}">${escapeSsrText(pg.title)}</a>`,
+    ),
+    ...(params.privacyEnabled !== false ? [`<a href="/privacy-policy">Privacy Policy</a>`] : []),
+  ];
+  return [
+    `<div class="min-h-screen bg-white text-neutral-900">`,
+    `<header class="border-b border-neutral-100 px-6 py-4"><div class="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-4">`,
+    `<a href="/" class="font-bold text-lg text-neutral-950">${escapeSsrText(params.siteName)}</a>`,
+    `<nav aria-label="Primary navigation" class="flex flex-wrap gap-4 text-sm text-neutral-700">${navLinks.join(' ')}</nav>`,
+    `</div></header>`,
+    `<main class="max-w-4xl mx-auto px-6 py-10 space-y-6">${params.mainHtml}</main>`,
+    `<footer class="border-t border-neutral-100 px-6 py-8 text-sm text-neutral-600"><div class="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-4">`,
+    `<span>${escapeSsrText(params.siteName)}${params.tagline ? ` — ${escapeSsrText(params.tagline)}` : ''}</span>`,
+    `<div class="flex flex-wrap gap-4"><a href="/apps">Apps</a><a href="/blog">Blog</a><a href="/changelog">Changelog</a>${params.privacyEnabled !== false ? '<a href="/privacy-policy">Privacy Policy</a>' : ''}</div>`,
+    `</div></footer>`,
+    `</div>`,
+  ].join('');
 }
 
 function buildAppJsonLd(
@@ -5361,6 +5850,9 @@ function buildPostJsonLd(
     { '@type': 'ListItem', position: 3, name: post.title, item: fullUrl },
   ];
 
+  const doc = parsePostDocument(post.content || '');
+  const showAuthor = doc?.meta?.showAuthorPublic === true;
+
   return {
     tags: extracted.tags,
     jsonLd: {
@@ -5375,10 +5867,15 @@ function buildPostJsonLd(
           dateModified: modIso,
           articleSection: post.category,
           ...(extracted.tags.length > 0 ? { keywords: extracted.tags.join(', ') } : {}),
-          author: {
-            '@type': 'Person',
-            name: post.authorName || siteName,
-          },
+          author: showAuthor
+            ? {
+                '@type': 'Person',
+                name: post.authorName || siteName,
+              }
+            : {
+                '@type': 'Organization',
+                name: siteName,
+              },
           publisher: {
             '@type': 'Organization',
             name: siteName,
@@ -5440,87 +5937,343 @@ function buildHomeJsonLd(
   return { '@context': 'https://schema.org', '@graph': graph };
 }
 
+function buildPostSsrHtml(
+  origin: string,
+  post: {
+    title: string;
+    excerpt: string;
+    coverImage: string;
+    category: string;
+    authorName: string;
+    content: string;
+    publishedAt: Date | string;
+  },
+  parent?: { slug: string; title: string } | null,
+): string {
+  const pubDate =
+    post.publishedAt instanceof Date ? post.publishedAt : new Date(post.publishedAt);
+  const coverAbs = toAbsoluteSeoUrl(origin, post.coverImage);
+  const doc = parsePostDocument(post.content || '');
+  const coverAlt = doc?.meta?.coverAlt || post.title;
+  const showAuthor = doc?.meta?.showAuthorPublic === true;
+  const backLink = parent
+    ? `<p><a href="/${encodeURIComponent(parent.slug)}">${escapeSsrText(parent.title)}</a></p>`
+    : `<p><a href="/blog">Back to Blog</a></p>`;
+
+  const metaParts = [
+    escapeSsrText(post.category),
+    ...(showAuthor ? [escapeSsrText(post.authorName)] : []),
+    `<time datetime="${escapeHtmlAttr(pubDate.toISOString())}">${escapeSsrText(pubDate.toDateString())}</time>`,
+  ];
+
+  return [
+    `<article class="space-y-6">`,
+    backLink,
+    `<header class="space-y-3">`,
+    `<p class="text-sm text-neutral-600">${metaParts.join(' · ')}</p>`,
+    `<h1 class="text-3xl font-bold text-neutral-950">${escapeSsrText(post.title)}</h1>`,
+    post.excerpt ? `<p class="text-lg text-neutral-600">${escapeSsrText(post.excerpt)}</p>` : '',
+    `</header>`,
+    coverAbs && isSafeUrl(coverAbs)
+      ? `<img src="${escapeHtmlAttr(coverAbs)}" alt="${escapeHtmlAttr(coverAlt)}" />`
+      : '',
+    `<div class="space-y-4">${renderPostContentSsrHtml(origin, post.content || '')}</div>`,
+    `</article>`,
+  ].join('');
+}
+
+function buildAppSsrHtml(
+  origin: string,
+  siteName: string,
+  foundApp: {
+    name: string;
+    slug: string;
+    category: string;
+    shortDescription: string;
+    fullDescription: string;
+    featureImageUrl?: string | null;
+    iconUrl?: string | null;
+    playStoreUrl?: string | null;
+    appStoreUrl?: string | null;
+    privacyEnabled?: boolean;
+    privacySlug?: string | null;
+    privacyPolicy?: string | null;
+    dataDeletionEnabled?: boolean;
+    dataDeletionSlug?: string | null;
+    dataDeletionInfo?: string | null;
+  },
+): string {
+  const imgAbs = toAbsoluteSeoUrl(origin, foundApp.featureImageUrl || foundApp.iconUrl);
+  const storeLinks: string[] = [];
+  if (foundApp.playStoreUrl && isSafeUrl(foundApp.playStoreUrl)) {
+    storeLinks.push(`<a href="${escapeHtmlAttr(foundApp.playStoreUrl)}" rel="noopener noreferrer">Get it on Google Play</a>`);
+  }
+  if (foundApp.appStoreUrl && isSafeUrl(foundApp.appStoreUrl)) {
+    storeLinks.push(`<a href="${escapeHtmlAttr(foundApp.appStoreUrl)}" rel="noopener noreferrer">Download on the App Store</a>`);
+  }
+  const legalLinks: string[] = [];
+  if (foundApp.privacyEnabled && foundApp.privacyPolicy?.trim()) {
+    const pSlug = encodeURIComponent((foundApp.privacySlug || 'privacy').trim().toLowerCase());
+    legalLinks.push(`<a href="/apps/${encodeURIComponent(foundApp.slug)}/${pSlug}">Privacy Policy</a>`);
+  }
+  if (foundApp.dataDeletionEnabled && foundApp.dataDeletionInfo?.trim()) {
+    const dSlug = encodeURIComponent((foundApp.dataDeletionSlug || 'delete-account').trim().toLowerCase());
+    legalLinks.push(`<a href="/apps/${encodeURIComponent(foundApp.slug)}/${dSlug}">Account &amp; Data Deletion</a>`);
+  }
+  return [
+    `<article class="space-y-6">`,
+    `<p><a href="/apps">All ${escapeSsrText(siteName)} Apps</a></p>`,
+    `<h1 class="text-3xl font-bold text-neutral-950">${escapeSsrText(foundApp.name || foundApp.slug)}</h1>`,
+    foundApp.category ? `<p class="text-sm text-neutral-600">${escapeSsrText(foundApp.category)}</p>` : '',
+    foundApp.shortDescription ? `<p class="text-lg text-neutral-700">${escapeSsrText(foundApp.shortDescription)}</p>` : '',
+    imgAbs && isSafeUrl(imgAbs)
+      ? `<img src="${escapeHtmlAttr(imgAbs)}" alt="${escapeHtmlAttr(foundApp.name || foundApp.slug)}" />`
+      : '',
+    storeLinks.length > 0 ? `<div class="flex flex-wrap gap-4">${storeLinks.join(' ')}</div>` : '',
+    foundApp.fullDescription ? `<div class="space-y-3">${renderSsrParagraphs(foundApp.fullDescription)}</div>` : '',
+    legalLinks.length > 0 ? `<div class="flex flex-wrap gap-4 text-sm">${legalLinks.join(' ')}</div>` : '',
+    `</article>`,
+  ].join('');
+}
+
 async function resolveSeoPayload(req: express.Request): Promise<SsrSeoMeta> {
-  const origin = (process.env['APP_URL'] || `${req.protocol}://${req.get('host')}`).replace(
-    /\/$/,
-    '',
-  );
+  const origin = resolvePublicOrigin(req);
   const rawPathname = (req.originalUrl || req.path || '/').split('?')[0] || '/';
   const reqPath = rawPathname === '/' ? '/' : rawPathname.replace(/\/+$/, '');
-  const fullUrl = `${origin}${reqPath === '/' ? '' : reqPath}`;
+  const canonicalBase = reqPath === '/' ? `${origin}/` : `${origin}${reqPath}`;
 
   let siteName = 'Thard Studio';
+  let tagline = 'Discover, explore & enjoy daily!';
   let defaultTitle = 'Thard Studio — Apps That Make Everyday Life Smarter and Easier';
   let defaultDesc =
     'Thard Studio creates innovative, user-friendly apps that make everyday life smarter, easier, and enjoyable. Discover, explore & enjoy daily!';
   let defaultImage = '';
+  let publishedPages: Array<{
+    id: number;
+    slug: string;
+    title: string;
+    subtitle: string;
+    body: string;
+    coverImage: string | null;
+    seoTitle: string;
+    seoDescription: string;
+    status: string;
+  }> = [];
+  let privacyEnabled = true;
+
+  if (reqPath === '/admin' || reqPath.startsWith('/admin/')) {
+    return {
+      title: `Admin Console — ${siteName}`,
+      description: 'Site administration panel.',
+      image: '',
+      url: '',
+      type: 'website',
+      siteName,
+      statusCode: 200,
+      noIndex: true,
+      robotsDirective: NOINDEX_ROBOTS,
+      bodyHtml: '<main class="p-8"><h1>Admin Console</h1></main>',
+    };
+  }
 
   try {
     if (!isDbConfigured) {
       const site = mockStore.siteSettings;
       siteName = site.brandName || siteName;
+      tagline = site.tagline || tagline;
       defaultTitle = site.seoTitle || site.brandName || defaultTitle;
       defaultDesc = site.seoDescription || site.description || defaultDesc;
       defaultImage = toAbsoluteSeoUrl(origin, site.logoUrl);
+      privacyEnabled = site.privacyPolicyJson?.enabled !== false;
+      publishedPages = mockStore.customPages
+        .filter((p) => p.status === 'published')
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
+      const visibleApps = mockStore.apps
+        .filter((a) => a.visible !== false)
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
+      const nowTime = Date.now();
+      const publishedPosts = [...mockStore.blogPosts]
+        .filter(
+          (p) =>
+            p.status === 'published' ||
+            (p.status === 'scheduled' && p.publishedAt.getTime() <= nowTime),
+        )
+        .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime());
 
       if (reqPath === '/') {
+        const hero = mockStore.heroSettings;
         const faqItems = mockStore.sectionsItems.filter((s) => s.sectionType === 'faq');
+        const mainHtml = [
+          `<section class="space-y-4"><h1>${escapeSsrText(`${hero.line1} ${hero.line2Gradient} ${hero.line3}`.trim())}</h1><p>${escapeSsrText(hero.paragraph || defaultDesc)}</p></section>`,
+          visibleApps.length > 0
+            ? `<section class="space-y-3"><h2>Apps</h2><ul>${visibleApps
+                .map(
+                  (a) =>
+                    `<li><a href="/apps/${encodeURIComponent(a.slug)}">${escapeSsrText(a.name)}</a> — ${escapeSsrText(a.shortDescription)}</li>`,
+                )
+                .join('')}</ul></section>`
+            : '',
+          faqItems.length > 0
+            ? `<section class="space-y-3"><h2>Frequently Asked Questions</h2>${faqItems
+                .slice(0, 12)
+                .map((f) => `<div><h3>${escapeSsrText(f.title)}</h3><p>${escapeSsrText(f.description)}</p></div>`)
+                .join('')}</section>`
+            : '',
+          publishedPosts.length > 0
+            ? `<section class="space-y-3"><h2>Latest Articles</h2><ul>${publishedPosts
+                .slice(0, 8)
+                .map((p) => {
+                  const pg = p.pageId ? publishedPages.find((x) => x.id === p.pageId) : null;
+                  const href = pg
+                    ? `/${encodeURIComponent(pg.slug)}/${encodeURIComponent(p.slug)}`
+                    : `/blog/${encodeURIComponent(p.slug)}`;
+                  return `<li><a href="${href}">${escapeSsrText(p.title)}</a> — ${escapeSsrText(p.excerpt)}</li>`;
+                })
+                .join('')}</ul></section>`
+            : '',
+        ].join('');
+
         return {
           title: defaultTitle,
           description: defaultDesc,
           image: defaultImage,
-          url: origin,
+          url: canonicalBase,
           type: 'website',
           siteName,
           jsonLd: buildHomeJsonLd(origin, siteName, defaultDesc, defaultImage, faqItems),
+          statusCode: 200,
+          noIndex: false,
+          robotsDirective: INDEXABLE_ROBOTS,
+          bodyHtml: wrapSsrShell({ siteName, tagline, pages: publishedPages, privacyEnabled, mainHtml }),
         };
       }
+
       if (reqPath === '/apps') {
+        const mainHtml = [
+          `<h1 class="text-3xl font-bold">${escapeSsrText(siteName)} Apps</h1>`,
+          `<p>Explore every mobile app crafted in our studio.</p>`,
+          `<ul class="space-y-4">${visibleApps
+            .map(
+              (a) =>
+                `<li><h2><a href="/apps/${encodeURIComponent(a.slug)}">${escapeSsrText(a.name)}</a></h2><p>${escapeSsrText(a.shortDescription)}</p></li>`,
+            )
+            .join('')}</ul>`,
+        ].join('');
         return {
           title: `Apps — ${siteName}`,
           description: `Explore every mobile app crafted by ${siteName}.`,
           image: defaultImage,
-          url: fullUrl,
+          url: canonicalBase,
           type: 'website',
           siteName,
+          statusCode: 200,
+          noIndex: false,
+          robotsDirective: INDEXABLE_ROBOTS,
+          bodyHtml: wrapSsrShell({ siteName, tagline, pages: publishedPages, privacyEnabled, mainHtml }),
         };
       }
+
       if (reqPath === '/changelog') {
+        const mainHtml = [
+          `<h1 class="text-3xl font-bold">Changelog &amp; Releases — ${escapeSsrText(siteName)}</h1>`,
+          `<p>Latest release notes and updates across ${escapeSsrText(siteName)} apps.</p>`,
+          ...visibleApps
+            .filter((a) => Array.isArray(a.changelogsJson) && a.changelogsJson.length > 0)
+            .map(
+              (a) =>
+                `<section><h2><a href="/apps/${encodeURIComponent(a.slug)}">${escapeSsrText(a.name)}</a></h2><ul>${(a.changelogsJson || [])
+                  .slice(0, 5)
+                  .map((c) => `<li><strong>${escapeSsrText(c.version)}</strong>${c.releaseDate ? ` (${escapeSsrText(c.releaseDate)})` : ''}: ${escapeSsrText(c.notes)}</li>`)
+                  .join('')}</ul></section>`,
+            ),
+        ].join('');
         return {
           title: `Changelog & Releases — ${siteName}`,
           description: `Latest release notes and updates across ${siteName} apps.`,
           image: defaultImage,
-          url: fullUrl,
+          url: canonicalBase,
           type: 'website',
           siteName,
+          statusCode: 200,
+          noIndex: false,
+          robotsDirective: INDEXABLE_ROBOTS,
+          bodyHtml: wrapSsrShell({ siteName, tagline, pages: publishedPages, privacyEnabled, mainHtml }),
         };
       }
+
       if (reqPath === '/blog') {
+        const blogPostsList = publishedPosts.filter((p) => p.pageId === null);
+        const mainHtml = [
+          `<h1 class="text-3xl font-bold">Blog — ${escapeSsrText(siteName)}</h1>`,
+          `<p>Stories on mobile product design, everyday software craft, and updates across our app suite.</p>`,
+          `<div class="space-y-6">${blogPostsList
+            .slice(0, 30)
+            .map(
+              (p) =>
+                `<article><h2><a href="/blog/${encodeURIComponent(p.slug)}">${escapeSsrText(p.title)}</a></h2><p>${escapeSsrText(p.excerpt)}</p></article>`,
+            )
+            .join('')}</div>`,
+        ].join('');
         return {
           title: `Blog — ${siteName}`,
           description: 'Stories on mobile product design, everyday software craft, and studio updates.',
           image: defaultImage,
-          url: fullUrl,
+          url: canonicalBase,
           type: 'website',
           siteName,
+          statusCode: 200,
+          noIndex: false,
+          robotsDirective: INDEXABLE_ROBOTS,
+          bodyHtml: wrapSsrShell({ siteName, tagline, pages: publishedPages, privacyEnabled, mainHtml }),
         };
       }
-      if (reqPath === '/privacy-policy') {
+
+      if (reqPath === '/privacy-policy' || reqPath === '/privacy') {
         const pp = site.privacyPolicyJson;
+        if (!privacyEnabled) {
+          return {
+            title: `Page unavailable — ${siteName}`,
+            description: 'This privacy policy page is currently unavailable.',
+            image: defaultImage,
+            url: `${origin}/privacy-policy`,
+            type: 'website',
+            siteName,
+            statusCode: 404,
+            noIndex: true,
+            robotsDirective: NOINDEX_ROBOTS,
+            bodyHtml: wrapSsrShell({
+              siteName,
+              tagline,
+              pages: publishedPages,
+              privacyEnabled,
+              mainHtml: '<h1>Page unavailable</h1><p>This privacy policy page is currently hidden.</p>',
+            }),
+          };
+        }
+        const mainHtml = [
+          `<h1>${escapeSsrText(pp?.title || 'Privacy Policy')}</h1>`,
+          pp?.subtitle ? `<p>${escapeSsrText(pp.subtitle)}</p>` : '',
+          renderSsrParagraphs(pp?.content || ''),
+        ].join('');
         return {
           title: pp?.seoTitle || `${pp?.title || 'Privacy Policy'} — ${siteName}`,
           description: pp?.seoDescription || pp?.subtitle || defaultDesc,
           image: defaultImage,
-          url: fullUrl,
+          url: `${origin}/privacy-policy`,
           type: 'website',
           siteName,
+          statusCode: 200,
+          noIndex: false,
+          robotsDirective: INDEXABLE_ROBOTS,
+          bodyHtml: wrapSsrShell({ siteName, tagline, pages: publishedPages, privacyEnabled, mainHtml }),
         };
       }
+
       const appSubMatch = /^\/apps\/([^/]+)(?:\/([^/]+))?$/.exec(reqPath);
       if (appSubMatch) {
         const appSlug = decodeURIComponent(appSubMatch[1]).toLowerCase();
         const subRoute = appSubMatch[2] ? decodeURIComponent(appSubMatch[2]).toLowerCase() : undefined;
-        const foundApp = mockStore.apps.find((a) => a.slug.toLowerCase() === appSlug);
+        const foundApp = visibleApps.find((a) => a.slug.toLowerCase() === appSlug);
         if (foundApp) {
           const appImg = toAbsoluteSeoUrl(
             origin,
@@ -5528,159 +6281,418 @@ async function resolveSeoPayload(req: express.Request): Promise<SsrSeoMeta> {
           );
           const pSlug = (foundApp.privacySlug || 'privacy').trim().toLowerCase();
           const dSlug = (foundApp.dataDeletionSlug || 'delete-account').trim().toLowerCase();
-          if (subRoute && subRoute === pSlug && foundApp.privacyEnabled && foundApp.privacyPolicy?.trim()) {
+          if (subRoute) {
+            if (subRoute === pSlug && foundApp.privacyEnabled && foundApp.privacyPolicy?.trim()) {
+              const mainHtml = [
+                `<p><a href="/apps/${encodeURIComponent(foundApp.slug)}">Back to ${escapeSsrText(foundApp.name)}</a></p>`,
+                `<h1>${escapeSsrText(foundApp.name || foundApp.slug)} Privacy Policy</h1>`,
+                renderSsrParagraphs(foundApp.privacyPolicy),
+              ].join('');
+              return {
+                title: `${foundApp.name || foundApp.slug} Privacy Policy — ${siteName}`,
+                description: `Privacy Policy for ${foundApp.name || foundApp.slug}.`,
+                image: appImg || defaultImage,
+                url: canonicalBase,
+                type: 'website',
+                siteName,
+                statusCode: 200,
+                noIndex: false,
+                robotsDirective: INDEXABLE_ROBOTS,
+                bodyHtml: wrapSsrShell({ siteName, tagline, pages: publishedPages, privacyEnabled, mainHtml }),
+              };
+            }
+            if (subRoute === dSlug && foundApp.dataDeletionEnabled && foundApp.dataDeletionInfo?.trim()) {
+              const mainHtml = [
+                `<p><a href="/apps/${encodeURIComponent(foundApp.slug)}">Back to ${escapeSsrText(foundApp.name)}</a></p>`,
+                `<h1>${escapeSsrText(foundApp.name || foundApp.slug)} Data &amp; Account Deletion</h1>`,
+                renderSsrParagraphs(foundApp.dataDeletionInfo),
+              ].join('');
+              return {
+                title: `${foundApp.name || foundApp.slug} Data & Account Deletion — ${siteName}`,
+                description: `How to request account or personal data deletion for ${foundApp.name || foundApp.slug}.`,
+                image: appImg || defaultImage,
+                url: canonicalBase,
+                type: 'website',
+                siteName,
+                statusCode: 200,
+                noIndex: false,
+                robotsDirective: INDEXABLE_ROBOTS,
+                bodyHtml: wrapSsrShell({ siteName, tagline, pages: publishedPages, privacyEnabled, mainHtml }),
+              };
+            }
+          } else {
             return {
-              title: `${foundApp.name || foundApp.slug} Privacy Policy — ${siteName}`,
-              description: `Privacy Policy for ${foundApp.name || foundApp.slug}.`,
+              title: `${foundApp.name || foundApp.slug}${foundApp.category ? ` — ${foundApp.category}` : ''} | ${siteName}`,
+              description: foundApp.shortDescription || defaultDesc,
               image: appImg || defaultImage,
-              url: fullUrl,
+              url: canonicalBase,
               type: 'website',
               siteName,
+              jsonLd: buildAppJsonLd(origin, siteName, foundApp, canonicalBase),
+              statusCode: 200,
+              noIndex: false,
+              robotsDirective: INDEXABLE_ROBOTS,
+              bodyHtml: wrapSsrShell({
+                siteName,
+                tagline,
+                pages: publishedPages,
+                privacyEnabled,
+                mainHtml: buildAppSsrHtml(origin, siteName, foundApp),
+              }),
             };
           }
-          if (subRoute && subRoute === dSlug && foundApp.dataDeletionEnabled && foundApp.dataDeletionInfo?.trim()) {
-            return {
-              title: `${foundApp.name || foundApp.slug} Data & Account Deletion — ${siteName}`,
-              description: `How to request account or personal data deletion for ${foundApp.name || foundApp.slug}.`,
-              image: appImg || defaultImage,
-              url: fullUrl,
-              type: 'website',
-              siteName,
-            };
-          }
-          return {
-            title: `${foundApp.name || foundApp.slug}${foundApp.category ? ` — ${foundApp.category}` : ''} | ${siteName}`,
-            description: foundApp.shortDescription || defaultDesc,
-            image: appImg || defaultImage,
-            url: fullUrl,
-            type: 'website',
-            siteName,
-            jsonLd: buildAppJsonLd(origin, siteName, foundApp, fullUrl),
-          };
         }
       }
+
       const blogMatch = /^\/blog\/([^/]+)$/.exec(reqPath);
       if (blogMatch) {
         const postSlug = decodeURIComponent(blogMatch[1]);
-        const post = mockStore.blogPosts.find((p) => p.slug === postSlug);
+        const post = publishedPosts.find((p) => p.slug === postSlug);
         if (post) {
-          const built = buildPostJsonLd(origin, siteName, defaultImage, post, fullUrl);
-          return {
-            title: post.seoTitle || post.title,
-            description: post.seoDescription || post.excerpt,
-            image: toAbsoluteSeoUrl(origin, post.coverImage) || defaultImage,
-            url: fullUrl,
-            type: 'article',
-            siteName,
-            keywords: built.tags,
-            jsonLd: built.jsonLd,
-          };
+          const parentPg = post.pageId
+            ? publishedPages.find((pg) => pg.id === post.pageId) || null
+            : null;
+          if (post.pageId === null || parentPg) {
+            const doc = parsePostDocument(post.content || '');
+            const postNoIndex = Boolean(doc?.meta?.noIndex);
+            const canonicalPostPath = parentPg
+              ? `/${encodeURIComponent(parentPg.slug)}/${encodeURIComponent(post.slug)}`
+              : `/blog/${encodeURIComponent(post.slug)}`;
+            const canonicalUrl =
+              doc?.meta?.canonicalUrl?.trim() && isSafeUrl(doc.meta.canonicalUrl.trim())
+                ? toAbsoluteSeoUrl(origin, doc.meta.canonicalUrl.trim())
+                : `${origin}${canonicalPostPath}`;
+            const built = buildPostJsonLd(
+              origin,
+              siteName,
+              defaultImage,
+              post,
+              canonicalUrl,
+              parentPg ? { slug: parentPg.slug, title: parentPg.title } : null,
+            );
+            return {
+              title: post.seoTitle || post.title,
+              description: post.seoDescription || post.excerpt,
+              image: toAbsoluteSeoUrl(origin, post.coverImage) || defaultImage,
+              url: canonicalUrl,
+              type: 'article',
+              siteName,
+              keywords: built.tags,
+              jsonLd: built.jsonLd,
+              statusCode: 200,
+              noIndex: postNoIndex,
+              robotsDirective: postNoIndex ? NOINDEX_ROBOTS : INDEXABLE_ROBOTS,
+              bodyHtml: wrapSsrShell({
+                siteName,
+                tagline,
+                pages: publishedPages,
+                privacyEnabled,
+                mainHtml: buildPostSsrHtml(
+                  origin,
+                  post,
+                  parentPg ? { slug: parentPg.slug, title: parentPg.title } : null,
+                ),
+              }),
+            };
+          }
         }
       }
+
       const segments = reqPath.split('/').filter(Boolean);
       if (segments.length === 1) {
-        const pg = mockStore.customPages.find((p) => p.slug === segments[0] && p.status === 'published');
+        const pg = publishedPages.find((p) => p.slug === segments[0].toLowerCase());
         if (pg) {
+          const pagePosts = publishedPosts.filter((p) => p.pageId === pg.id);
+          const mainHtml = [
+            `<h1>${escapeSsrText(pg.title)}</h1>`,
+            pg.subtitle ? `<p>${escapeSsrText(pg.subtitle)}</p>` : '',
+            pg.body ? renderSsrParagraphs(pg.body) : '',
+            pagePosts.length > 0
+              ? `<section class="space-y-4"><h2>Articles</h2>${pagePosts
+                  .slice(0, 30)
+                  .map(
+                    (p) =>
+                      `<article><h3><a href="/${encodeURIComponent(pg.slug)}/${encodeURIComponent(p.slug)}">${escapeSsrText(p.title)}</a></h3><p>${escapeSsrText(p.excerpt)}</p></article>`,
+                  )
+                  .join('')}</section>`
+              : '',
+          ].join('');
           return {
             title: pg.seoTitle || pg.title,
-            description: pg.seoDescription || pg.subtitle,
+            description: pg.seoDescription || pg.subtitle || defaultDesc,
             image: toAbsoluteSeoUrl(origin, pg.coverImage) || defaultImage,
-            url: fullUrl,
+            url: canonicalBase,
             type: 'website',
             siteName,
+            statusCode: 200,
+            noIndex: false,
+            robotsDirective: INDEXABLE_ROBOTS,
+            bodyHtml: wrapSsrShell({ siteName, tagline, pages: publishedPages, privacyEnabled, mainHtml }),
           };
         }
       } else if (segments.length === 2) {
-        const post = mockStore.blogPosts.find((p) => p.slug === segments[1]);
-        if (post) {
-          const pg = post.pageId
-            ? mockStore.customPages.find((p) => p.id === post.pageId)
-            : null;
+        const pg = publishedPages.find((p) => p.slug === segments[0].toLowerCase());
+        const post = pg
+          ? publishedPosts.find((p) => p.slug === segments[1] && p.pageId === pg.id)
+          : undefined;
+        if (pg && post) {
+          const doc = parsePostDocument(post.content || '');
+          const postNoIndex = Boolean(doc?.meta?.noIndex);
+          const canonicalUrl =
+            doc?.meta?.canonicalUrl?.trim() && isSafeUrl(doc.meta.canonicalUrl.trim())
+              ? toAbsoluteSeoUrl(origin, doc.meta.canonicalUrl.trim())
+              : canonicalBase;
           const built = buildPostJsonLd(
             origin,
             siteName,
             defaultImage,
             post,
-            fullUrl,
-            pg ? { slug: pg.slug, title: pg.title } : null,
+            canonicalUrl,
+            { slug: pg.slug, title: pg.title },
           );
           return {
             title: post.seoTitle || post.title,
             description: post.seoDescription || post.excerpt,
             image: toAbsoluteSeoUrl(origin, post.coverImage) || defaultImage,
-            url: fullUrl,
+            url: canonicalUrl,
             type: 'article',
             siteName,
             keywords: built.tags,
             jsonLd: built.jsonLd,
+            statusCode: 200,
+            noIndex: postNoIndex,
+            robotsDirective: postNoIndex ? NOINDEX_ROBOTS : INDEXABLE_ROBOTS,
+            bodyHtml: wrapSsrShell({
+              siteName,
+              tagline,
+              pages: publishedPages,
+              privacyEnabled,
+              mainHtml: buildPostSsrHtml(origin, post, { slug: pg.slug, title: pg.title }),
+            }),
           };
         }
       }
     } else {
       await ensureSeeded();
-      const [site] = await db.select().from(siteSettings).limit(1);
+      const [[site], pagesRows, visibleApps] = await Promise.all([
+        db.select().from(siteSettings).limit(1),
+        db
+          .select({
+            id: customPages.id,
+            slug: customPages.slug,
+            title: customPages.title,
+            subtitle: customPages.subtitle,
+            body: customPages.body,
+            coverImage: customPages.coverImage,
+            seoTitle: customPages.seoTitle,
+            seoDescription: customPages.seoDescription,
+            status: customPages.status,
+          })
+          .from(customPages)
+          .where(eq(customPages.status, 'published'))
+          .orderBy(asc(customPages.sortOrder)),
+        db.select().from(apps).where(eq(apps.visible, true)).orderBy(asc(apps.sortOrder)),
+      ]);
+      publishedPages = pagesRows;
       if (site) {
         siteName = site.brandName || siteName;
+        tagline = site.tagline || tagline;
         defaultTitle = site.seoTitle || site.brandName || defaultTitle;
         defaultDesc = site.seoDescription || site.description || defaultDesc;
         defaultImage = toAbsoluteSeoUrl(origin, site.logoUrl);
+        privacyEnabled = site.privacyPolicyJson?.enabled !== false;
       }
 
       if (reqPath === '/') {
-        const faqItems = await db
-          .select({ title: sectionsItems.title, description: sectionsItems.description })
-          .from(sectionsItems)
-          .where(eq(sectionsItems.sectionType, 'faq'))
-          .orderBy(asc(sectionsItems.sortOrder));
+        const [faqItems, [heroRow], latestPosts] = await Promise.all([
+          db
+            .select({ title: sectionsItems.title, description: sectionsItems.description })
+            .from(sectionsItems)
+            .where(eq(sectionsItems.sectionType, 'faq'))
+            .orderBy(asc(sectionsItems.sortOrder)),
+          db.select().from(heroSettings).limit(1),
+          db
+            .select({
+              slug: blogPosts.slug,
+              title: blogPosts.title,
+              excerpt: blogPosts.excerpt,
+              pageId: blogPosts.pageId,
+            })
+            .from(blogPosts)
+            .where(publishedFilter())
+            .orderBy(desc(blogPosts.publishedAt))
+            .limit(8),
+        ]);
+        const heroHeading = heroRow
+          ? `${heroRow.line1} ${heroRow.line2Gradient} ${heroRow.line3}`.trim()
+          : defaultTitle;
+        const heroParagraph = heroRow?.paragraph || defaultDesc;
+        const mainHtml = [
+          `<section class="space-y-4"><h1>${escapeSsrText(heroHeading)}</h1><p>${escapeSsrText(heroParagraph)}</p></section>`,
+          visibleApps.length > 0
+            ? `<section class="space-y-3"><h2>Apps</h2><ul>${visibleApps
+                .map(
+                  (a) =>
+                    `<li><a href="/apps/${encodeURIComponent(a.slug)}">${escapeSsrText(a.name)}</a> — ${escapeSsrText(a.shortDescription)}</li>`,
+                )
+                .join('')}</ul></section>`
+            : '',
+          faqItems.length > 0
+            ? `<section class="space-y-3"><h2>Frequently Asked Questions</h2>${faqItems
+                .slice(0, 12)
+                .map((f) => `<div><h3>${escapeSsrText(f.title)}</h3><p>${escapeSsrText(f.description)}</p></div>`)
+                .join('')}</section>`
+            : '',
+          latestPosts.length > 0
+            ? `<section class="space-y-3"><h2>Latest Articles</h2><ul>${latestPosts
+                .map((p) => {
+                  const pg = p.pageId ? publishedPages.find((x) => x.id === p.pageId) : null;
+                  const href = pg
+                    ? `/${encodeURIComponent(pg.slug)}/${encodeURIComponent(p.slug)}`
+                    : `/blog/${encodeURIComponent(p.slug)}`;
+                  return `<li><a href="${href}">${escapeSsrText(p.title)}</a> — ${escapeSsrText(p.excerpt)}</li>`;
+                })
+                .join('')}</ul></section>`
+            : '',
+        ].join('');
+
         return {
           title: defaultTitle,
           description: defaultDesc,
           image: defaultImage,
-          url: origin,
+          url: canonicalBase,
           type: 'website',
           siteName,
           jsonLd: buildHomeJsonLd(origin, siteName, defaultDesc, defaultImage, faqItems),
+          statusCode: 200,
+          noIndex: false,
+          robotsDirective: INDEXABLE_ROBOTS,
+          bodyHtml: wrapSsrShell({ siteName, tagline, pages: publishedPages, privacyEnabled, mainHtml }),
         };
       }
+
       if (reqPath === '/apps') {
+        const mainHtml = [
+          `<h1 class="text-3xl font-bold">${escapeSsrText(siteName)} Apps</h1>`,
+          `<p>Explore every mobile app crafted in our studio.</p>`,
+          `<ul class="space-y-4">${visibleApps
+            .map(
+              (a) =>
+                `<li><h2><a href="/apps/${encodeURIComponent(a.slug)}">${escapeSsrText(a.name)}</a></h2><p>${escapeSsrText(a.shortDescription)}</p></li>`,
+            )
+            .join('')}</ul>`,
+        ].join('');
         return {
           title: `Apps — ${siteName}`,
           description: `Explore every mobile app crafted by ${siteName}.`,
           image: defaultImage,
-          url: fullUrl,
+          url: canonicalBase,
           type: 'website',
           siteName,
+          statusCode: 200,
+          noIndex: false,
+          robotsDirective: INDEXABLE_ROBOTS,
+          bodyHtml: wrapSsrShell({ siteName, tagline, pages: publishedPages, privacyEnabled, mainHtml }),
         };
       }
+
       if (reqPath === '/changelog') {
+        const mainHtml = [
+          `<h1 class="text-3xl font-bold">Changelog &amp; Releases — ${escapeSsrText(siteName)}</h1>`,
+          `<p>Latest release notes and updates across ${escapeSsrText(siteName)} apps.</p>`,
+          ...visibleApps
+            .filter((a) => Array.isArray(a.changelogsJson) && a.changelogsJson.length > 0)
+            .map(
+              (a) =>
+                `<section><h2><a href="/apps/${encodeURIComponent(a.slug)}">${escapeSsrText(a.name)}</a></h2><ul>${(a.changelogsJson || [])
+                  .slice(0, 5)
+                  .map((c) => `<li><strong>${escapeSsrText(c.version)}</strong>${c.releaseDate ? ` (${escapeSsrText(c.releaseDate)})` : ''}: ${escapeSsrText(c.notes)}</li>`)
+                  .join('')}</ul></section>`,
+            ),
+        ].join('');
         return {
           title: `Changelog & Releases — ${siteName}`,
           description: `Latest release notes and updates across ${siteName} apps.`,
           image: defaultImage,
-          url: fullUrl,
+          url: canonicalBase,
           type: 'website',
           siteName,
+          statusCode: 200,
+          noIndex: false,
+          robotsDirective: INDEXABLE_ROBOTS,
+          bodyHtml: wrapSsrShell({ siteName, tagline, pages: publishedPages, privacyEnabled, mainHtml }),
         };
       }
+
       if (reqPath === '/blog') {
+        const postsList = await db
+          .select({ slug: blogPosts.slug, title: blogPosts.title, excerpt: blogPosts.excerpt })
+          .from(blogPosts)
+          .where(and(publishedFilter(), isNull(blogPosts.pageId)))
+          .orderBy(desc(blogPosts.publishedAt))
+          .limit(30);
+        const mainHtml = [
+          `<h1 class="text-3xl font-bold">Blog — ${escapeSsrText(siteName)}</h1>`,
+          `<p>Stories on mobile product design, everyday software craft, and updates across our app suite.</p>`,
+          `<div class="space-y-6">${postsList
+            .map(
+              (p) =>
+                `<article><h2><a href="/blog/${encodeURIComponent(p.slug)}">${escapeSsrText(p.title)}</a></h2><p>${escapeSsrText(p.excerpt)}</p></article>`,
+            )
+            .join('')}</div>`,
+        ].join('');
         return {
           title: `Blog — ${siteName}`,
           description: 'Stories on mobile product design, everyday software craft, and studio updates.',
           image: defaultImage,
-          url: fullUrl,
+          url: canonicalBase,
           type: 'website',
           siteName,
+          statusCode: 200,
+          noIndex: false,
+          robotsDirective: INDEXABLE_ROBOTS,
+          bodyHtml: wrapSsrShell({ siteName, tagline, pages: publishedPages, privacyEnabled, mainHtml }),
         };
       }
-      if (reqPath === '/privacy-policy') {
+
+      if (reqPath === '/privacy-policy' || reqPath === '/privacy') {
         const pp = site?.privacyPolicyJson;
+        if (!privacyEnabled) {
+          return {
+            title: `Page unavailable — ${siteName}`,
+            description: 'This privacy policy page is currently unavailable.',
+            image: defaultImage,
+            url: `${origin}/privacy-policy`,
+            type: 'website',
+            siteName,
+            statusCode: 404,
+            noIndex: true,
+            robotsDirective: NOINDEX_ROBOTS,
+            bodyHtml: wrapSsrShell({
+              siteName,
+              tagline,
+              pages: publishedPages,
+              privacyEnabled,
+              mainHtml: '<h1>Page unavailable</h1><p>This privacy policy page is currently hidden.</p>',
+            }),
+          };
+        }
+        const mainHtml = [
+          `<h1>${escapeSsrText(pp?.title || 'Privacy Policy')}</h1>`,
+          pp?.subtitle ? `<p>${escapeSsrText(pp.subtitle)}</p>` : '',
+          renderSsrParagraphs(pp?.content || ''),
+        ].join('');
         return {
           title: pp?.seoTitle || `${pp?.title || 'Privacy Policy'} — ${siteName}`,
           description: pp?.seoDescription || pp?.subtitle || defaultDesc,
           image: defaultImage,
-          url: fullUrl,
+          url: `${origin}/privacy-policy`,
           type: 'website',
           siteName,
+          statusCode: 200,
+          noIndex: false,
+          robotsDirective: INDEXABLE_ROBOTS,
+          bodyHtml: wrapSsrShell({ siteName, tagline, pages: publishedPages, privacyEnabled, mainHtml }),
         };
       }
 
@@ -5688,7 +6700,7 @@ async function resolveSeoPayload(req: express.Request): Promise<SsrSeoMeta> {
       if (appSubMatch) {
         const appSlug = decodeURIComponent(appSubMatch[1]).toLowerCase();
         const subRoute = appSubMatch[2] ? decodeURIComponent(appSubMatch[2]).toLowerCase() : undefined;
-        const [foundApp] = await db.select().from(apps).where(eq(apps.slug, appSlug)).limit(1);
+        const foundApp = visibleApps.find((a) => a.slug.toLowerCase() === appSlug);
         if (foundApp) {
           const appImg = toAbsoluteSeoUrl(
             origin,
@@ -5696,35 +6708,66 @@ async function resolveSeoPayload(req: express.Request): Promise<SsrSeoMeta> {
           );
           const pSlug = (foundApp.privacySlug || 'privacy').trim().toLowerCase();
           const dSlug = (foundApp.dataDeletionSlug || 'delete-account').trim().toLowerCase();
-          if (subRoute && subRoute === pSlug && foundApp.privacyEnabled && foundApp.privacyPolicy?.trim()) {
+          if (subRoute) {
+            if (subRoute === pSlug && foundApp.privacyEnabled && foundApp.privacyPolicy?.trim()) {
+              const mainHtml = [
+                `<p><a href="/apps/${encodeURIComponent(foundApp.slug)}">Back to ${escapeSsrText(foundApp.name)}</a></p>`,
+                `<h1>${escapeSsrText(foundApp.name || foundApp.slug)} Privacy Policy</h1>`,
+                renderSsrParagraphs(foundApp.privacyPolicy),
+              ].join('');
+              return {
+                title: `${foundApp.name || foundApp.slug} Privacy Policy — ${siteName}`,
+                description: `Privacy Policy for ${foundApp.name || foundApp.slug}.`,
+                image: appImg || defaultImage,
+                url: canonicalBase,
+                type: 'website',
+                siteName,
+                statusCode: 200,
+                noIndex: false,
+                robotsDirective: INDEXABLE_ROBOTS,
+                bodyHtml: wrapSsrShell({ siteName, tagline, pages: publishedPages, privacyEnabled, mainHtml }),
+              };
+            }
+            if (subRoute === dSlug && foundApp.dataDeletionEnabled && foundApp.dataDeletionInfo?.trim()) {
+              const mainHtml = [
+                `<p><a href="/apps/${encodeURIComponent(foundApp.slug)}">Back to ${escapeSsrText(foundApp.name)}</a></p>`,
+                `<h1>${escapeSsrText(foundApp.name || foundApp.slug)} Data &amp; Account Deletion</h1>`,
+                renderSsrParagraphs(foundApp.dataDeletionInfo),
+              ].join('');
+              return {
+                title: `${foundApp.name || foundApp.slug} Data & Account Deletion — ${siteName}`,
+                description: `How to request account or personal data deletion for ${foundApp.name || foundApp.slug}.`,
+                image: appImg || defaultImage,
+                url: canonicalBase,
+                type: 'website',
+                siteName,
+                statusCode: 200,
+                noIndex: false,
+                robotsDirective: INDEXABLE_ROBOTS,
+                bodyHtml: wrapSsrShell({ siteName, tagline, pages: publishedPages, privacyEnabled, mainHtml }),
+              };
+            }
+          } else {
             return {
-              title: `${foundApp.name || foundApp.slug} Privacy Policy — ${siteName}`,
-              description: `Privacy Policy for ${foundApp.name || foundApp.slug}.`,
+              title: `${foundApp.name || foundApp.slug}${foundApp.category ? ` — ${foundApp.category}` : ''} | ${siteName}`,
+              description: foundApp.shortDescription || defaultDesc,
               image: appImg || defaultImage,
-              url: fullUrl,
+              url: canonicalBase,
               type: 'website',
               siteName,
+              jsonLd: buildAppJsonLd(origin, siteName, foundApp, canonicalBase),
+              statusCode: 200,
+              noIndex: false,
+              robotsDirective: INDEXABLE_ROBOTS,
+              bodyHtml: wrapSsrShell({
+                siteName,
+                tagline,
+                pages: publishedPages,
+                privacyEnabled,
+                mainHtml: buildAppSsrHtml(origin, siteName, foundApp),
+              }),
             };
           }
-          if (subRoute && subRoute === dSlug && foundApp.dataDeletionEnabled && foundApp.dataDeletionInfo?.trim()) {
-            return {
-              title: `${foundApp.name || foundApp.slug} Data & Account Deletion — ${siteName}`,
-              description: `How to request account or personal data deletion for ${foundApp.name || foundApp.slug}.`,
-              image: appImg || defaultImage,
-              url: fullUrl,
-              type: 'website',
-              siteName,
-            };
-          }
-          return {
-            title: `${foundApp.name || foundApp.slug}${foundApp.category ? ` — ${foundApp.category}` : ''} | ${siteName}`,
-            description: foundApp.shortDescription || defaultDesc,
-            image: appImg || defaultImage,
-            url: fullUrl,
-            type: 'website',
-            siteName,
-            jsonLd: buildAppJsonLd(origin, siteName, foundApp, fullUrl),
-          };
         }
       }
 
@@ -5737,83 +6780,159 @@ async function resolveSeoPayload(req: express.Request): Promise<SsrSeoMeta> {
           .where(and(eq(blogPosts.slug, postSlug), publishedFilter()))
           .limit(1);
         if (post) {
-          const built = buildPostJsonLd(origin, siteName, defaultImage, post, fullUrl);
-          return {
-            title: post.seoTitle || post.title,
-            description: post.seoDescription || post.excerpt,
-            image: toAbsoluteSeoUrl(origin, post.coverImage) || defaultImage,
-            url: fullUrl,
-            type: 'article',
-            siteName,
-            keywords: built.tags,
-            jsonLd: built.jsonLd,
-          };
+          const parentPg = post.pageId
+            ? publishedPages.find((pg) => pg.id === post.pageId) || null
+            : null;
+          if (post.pageId === null || parentPg) {
+            const doc = parsePostDocument(post.content || '');
+            const postNoIndex = Boolean(doc?.meta?.noIndex);
+            const canonicalPostPath = parentPg
+              ? `/${encodeURIComponent(parentPg.slug)}/${encodeURIComponent(post.slug)}`
+              : `/blog/${encodeURIComponent(post.slug)}`;
+            const canonicalUrl =
+              doc?.meta?.canonicalUrl?.trim() && isSafeUrl(doc.meta.canonicalUrl.trim())
+                ? toAbsoluteSeoUrl(origin, doc.meta.canonicalUrl.trim())
+                : `${origin}${canonicalPostPath}`;
+            const built = buildPostJsonLd(
+              origin,
+              siteName,
+              defaultImage,
+              post,
+              canonicalUrl,
+              parentPg ? { slug: parentPg.slug, title: parentPg.title } : null,
+            );
+            return {
+              title: post.seoTitle || post.title,
+              description: post.seoDescription || post.excerpt,
+              image: toAbsoluteSeoUrl(origin, post.coverImage) || defaultImage,
+              url: canonicalUrl,
+              type: 'article',
+              siteName,
+              keywords: built.tags,
+              jsonLd: built.jsonLd,
+              statusCode: 200,
+              noIndex: postNoIndex,
+              robotsDirective: postNoIndex ? NOINDEX_ROBOTS : INDEXABLE_ROBOTS,
+              bodyHtml: wrapSsrShell({
+                siteName,
+                tagline,
+                pages: publishedPages,
+                privacyEnabled,
+                mainHtml: buildPostSsrHtml(
+                  origin,
+                  post,
+                  parentPg ? { slug: parentPg.slug, title: parentPg.title } : null,
+                ),
+              }),
+            };
+          }
         }
       }
 
       const segments = reqPath.split('/').filter(Boolean);
       if (segments.length === 1) {
-        const [pg] = await db
-          .select()
-          .from(customPages)
-          .where(and(eq(customPages.slug, segments[0]), eq(customPages.status, 'published')))
-          .limit(1);
+        const pg = publishedPages.find((p) => p.slug === segments[0].toLowerCase());
         if (pg) {
+          const pagePosts = await db
+            .select({ slug: blogPosts.slug, title: blogPosts.title, excerpt: blogPosts.excerpt })
+            .from(blogPosts)
+            .where(and(eq(blogPosts.pageId, pg.id), publishedFilter()))
+            .orderBy(desc(blogPosts.publishedAt))
+            .limit(30);
+          const mainHtml = [
+            `<h1>${escapeSsrText(pg.title)}</h1>`,
+            pg.subtitle ? `<p>${escapeSsrText(pg.subtitle)}</p>` : '',
+            pg.body ? renderSsrParagraphs(pg.body) : '',
+            pagePosts.length > 0
+              ? `<section class="space-y-4"><h2>Articles</h2>${pagePosts
+                  .map(
+                    (p) =>
+                      `<article><h3><a href="/${encodeURIComponent(pg.slug)}/${encodeURIComponent(p.slug)}">${escapeSsrText(p.title)}</a></h3><p>${escapeSsrText(p.excerpt)}</p></article>`,
+                  )
+                  .join('')}</section>`
+              : '',
+          ].join('');
           return {
             title: pg.seoTitle || pg.title,
-            description: pg.seoDescription || pg.subtitle,
+            description: pg.seoDescription || pg.subtitle || defaultDesc,
             image: toAbsoluteSeoUrl(origin, pg.coverImage) || defaultImage,
-            url: fullUrl,
+            url: canonicalBase,
             type: 'website',
             siteName,
+            statusCode: 200,
+            noIndex: false,
+            robotsDirective: INDEXABLE_ROBOTS,
+            bodyHtml: wrapSsrShell({ siteName, tagline, pages: publishedPages, privacyEnabled, mainHtml }),
           };
         }
       } else if (segments.length === 2) {
-        const [post] = await db
-          .select()
-          .from(blogPosts)
-          .where(and(eq(blogPosts.slug, segments[1]), publishedFilter()))
-          .limit(1);
-        if (post) {
-          const [pg] = post.pageId
-            ? await db
-                .select({ slug: customPages.slug, title: customPages.title })
-                .from(customPages)
-                .where(eq(customPages.id, post.pageId))
-                .limit(1)
-            : [];
-          const built = buildPostJsonLd(
-            origin,
-            siteName,
-            defaultImage,
-            post,
-            fullUrl,
-            pg ? { slug: pg.slug, title: pg.title } : null,
-          );
-          return {
-            title: post.seoTitle || post.title,
-            description: post.seoDescription || post.excerpt,
-            image: toAbsoluteSeoUrl(origin, post.coverImage) || defaultImage,
-            url: fullUrl,
-            type: 'article',
-            siteName,
-            keywords: built.tags,
-            jsonLd: built.jsonLd,
-          };
+        const pg = publishedPages.find((p) => p.slug === segments[0].toLowerCase());
+        if (pg) {
+          const [post] = await db
+            .select()
+            .from(blogPosts)
+            .where(and(eq(blogPosts.slug, segments[1]), eq(blogPosts.pageId, pg.id), publishedFilter()))
+            .limit(1);
+          if (post) {
+            const doc = parsePostDocument(post.content || '');
+            const postNoIndex = Boolean(doc?.meta?.noIndex);
+            const canonicalUrl =
+              doc?.meta?.canonicalUrl?.trim() && isSafeUrl(doc.meta.canonicalUrl.trim())
+                ? toAbsoluteSeoUrl(origin, doc.meta.canonicalUrl.trim())
+                : canonicalBase;
+            const built = buildPostJsonLd(
+              origin,
+              siteName,
+              defaultImage,
+              post,
+              canonicalUrl,
+              { slug: pg.slug, title: pg.title },
+            );
+            return {
+              title: post.seoTitle || post.title,
+              description: post.seoDescription || post.excerpt,
+              image: toAbsoluteSeoUrl(origin, post.coverImage) || defaultImage,
+              url: canonicalUrl,
+              type: 'article',
+              siteName,
+              keywords: built.tags,
+              jsonLd: built.jsonLd,
+              statusCode: 200,
+              noIndex: postNoIndex,
+              robotsDirective: postNoIndex ? NOINDEX_ROBOTS : INDEXABLE_ROBOTS,
+              bodyHtml: wrapSsrShell({
+                siteName,
+                tagline,
+                pages: publishedPages,
+                privacyEnabled,
+                mainHtml: buildPostSsrHtml(origin, post, { slug: pg.slug, title: pg.title }),
+              }),
+            };
+          }
         }
       }
     }
   } catch {
-    // Fallback to studio defaults
+    // Fallback to studio not-found/default below
   }
 
   return {
-    title: defaultTitle,
+    title: `Page Not Found — ${siteName}`,
     description: defaultDesc,
     image: defaultImage,
-    url: fullUrl,
+    url: '',
     type: 'website',
     siteName,
+    statusCode: 404,
+    noIndex: true,
+    robotsDirective: NOINDEX_ROBOTS,
+    bodyHtml: wrapSsrShell({
+      siteName,
+      tagline,
+      pages: publishedPages,
+      privacyEnabled,
+      mainHtml: '<h1>Page not found</h1><p>The page you tried to open may have moved or no longer exists.</p>',
+    }),
   };
 }
 
@@ -5823,39 +6942,42 @@ function injectSeoMeta(html: string, seo: SsrSeoMeta): string {
   const s = escapeHtmlAttr(seo.siteName);
   const u = escapeHtmlAttr(seo.url);
   const img = escapeHtmlAttr(seo.image);
+  const robots = escapeHtmlAttr(seo.robotsDirective || INDEXABLE_ROBOTS);
 
+  // Strip static default JSON-LD block and match individual <meta> tags strictly with [^>]*
   let out = html
-    .replace(/<title>[\s\S]*?<\/title>/i, `<title>${t}</title>`)
+    .replace(/<script\b[^>]*type="application\/ld\+json"[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<title\b[^>]*>[\s\S]*?<\/title>/i, () => `<title>${t}</title>`)
     .replace(
-      /<meta\s+name="description"[\s\S]*?\/>/i,
-      `<meta name="description" content="${d}" />`,
+      /<meta\b[^>]*\bname="description"[^>]*>/i,
+      () => `<meta name="description" content="${d}" />`,
     )
     .replace(
-      /<meta\s+property="og:type"[\s\S]*?\/>/i,
-      `<meta property="og:type" content="${seo.type}" />`,
+      /<meta\b[^>]*\bproperty="og:type"[^>]*>/i,
+      () => `<meta property="og:type" content="${seo.type}" />`,
     )
     .replace(
-      /<meta\s+property="og:site_name"[\s\S]*?\/>/i,
-      `<meta property="og:site_name" content="${s}" />`,
+      /<meta\b[^>]*\bproperty="og:site_name"[^>]*>/i,
+      () => `<meta property="og:site_name" content="${s}" />`,
     )
     .replace(
-      /<meta[\s\S]*?property="og:title"[\s\S]*?\/>/i,
-      `<meta property="og:title" content="${t}" />`,
+      /<meta\b[^>]*\bproperty="og:title"[^>]*>/i,
+      () => `<meta property="og:title" content="${t}" />`,
     )
     .replace(
-      /<meta[\s\S]*?property="og:description"[\s\S]*?\/>/i,
-      `<meta property="og:description" content="${d}" />`,
+      /<meta\b[^>]*\bproperty="og:description"[^>]*>/i,
+      () => `<meta property="og:description" content="${d}" />`,
     )
     .replace(
-      /<meta[\s\S]*?name="twitter:title"[\s\S]*?\/>/i,
-      `<meta name="twitter:title" content="${t}" />`,
+      /<meta\b[^>]*\bname="twitter:title"[^>]*>/i,
+      () => `<meta name="twitter:title" content="${t}" />`,
     )
     .replace(
-      /<meta[\s\S]*?name="twitter:description"[\s\S]*?\/>/i,
-      `<meta name="twitter:description" content="${d}" />`,
+      /<meta\b[^>]*\bname="twitter:description"[^>]*>/i,
+      () => `<meta name="twitter:description" content="${d}" />`,
     );
 
-  const extraTags: string[] = [];
+  const extraTags: string[] = [`<meta name="robots" content="${robots}" />`];
   if (seo.keywords && seo.keywords.length > 0) {
     extraTags.push(`<meta name="keywords" content="${escapeHtmlAttr(seo.keywords.join(', '))}" />`);
   }
@@ -5873,6 +6995,9 @@ function injectSeoMeta(html: string, seo: SsrSeoMeta): string {
   }
   if (extraTags.length > 0) {
     out = out.replace('</head>', `    ${extraTags.join('\n    ')}\n  </head>`);
+  }
+  if (seo.bodyHtml) {
+    out = out.replace(/<div\s+id="root"\s*><\/div>/i, `<div id="root">${seo.bodyHtml}</div>`);
   }
   return out;
 }
@@ -5982,7 +7107,13 @@ async function startServer() {
         let html = fs.readFileSync(templatePath, 'utf-8');
         html = await vite.transformIndexHtml(req.originalUrl, html);
         const seo = await resolveSeoPayload(req);
-        res.status(200).set('Content-Type', 'text/html').end(injectSeoMeta(html, seo));
+        if (seo.noIndex) {
+          res.setHeader('X-Robots-Tag', seo.robotsDirective);
+        }
+        res
+          .status(seo.statusCode || 200)
+          .set('Content-Type', 'text/html; charset=utf-8')
+          .end(injectSeoMeta(html, seo));
       } catch (e) {
         if (e instanceof Error) {
           vite.ssrFixStacktrace(e);
@@ -5997,7 +7128,13 @@ async function startServer() {
         const templatePath = path.join(DIST_DIR, 'index.html');
         const html = fs.readFileSync(templatePath, 'utf-8');
         const seo = await resolveSeoPayload(req);
-        res.status(200).set('Content-Type', 'text/html').end(injectSeoMeta(html, seo));
+        if (seo.noIndex) {
+          res.setHeader('X-Robots-Tag', seo.robotsDirective);
+        }
+        res
+          .status(seo.statusCode || 200)
+          .set('Content-Type', 'text/html; charset=utf-8')
+          .end(injectSeoMeta(html, seo));
       } catch {
         res.sendFile(path.join(DIST_DIR, 'index.html'));
       }

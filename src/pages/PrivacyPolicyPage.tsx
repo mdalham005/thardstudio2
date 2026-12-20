@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, ArrowRight, ShieldCheck } from 'lucide-react';
 import { RichContent } from '../components/RichContent.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
+import { applySeoHead } from '../lib/seoHead.ts';
 import { normalizePrivacyPolicy } from '../lib/siteDefaults.ts';
 import { trackPublicVisit } from '../lib/trackVisit.ts';
 import type { AppItem, CustomPage, PublicSiteData, SiteSettings } from '../types/cms.ts';
@@ -28,11 +29,18 @@ export function PrivacyPolicyPage() {
         setApps(d.apps || []);
 
         const policy = normalizePrivacyPolicy(d.siteSettings.privacyPolicyJson);
-        document.title = policy.seoTitle || `${policy.title} — ${d.siteSettings.brandName}`;
-        const metaDesc = document.querySelector('meta[name="description"]');
-        if (metaDesc && (policy.seoDescription || policy.subtitle)) {
-          metaDesc.setAttribute('content', policy.seoDescription || policy.subtitle);
-        }
+        applySeoHead({
+          title: policy.seoTitle || `${policy.title} — ${d.siteSettings.brandName}`,
+          description:
+            policy.seoDescription ||
+            policy.subtitle ||
+            d.siteSettings.seoDescription ||
+            d.siteSettings.description,
+          url: '/privacy-policy',
+          type: 'website',
+          siteName: d.siteSettings.brandName,
+          noIndex: policy.enabled === false,
+        });
       })
       .catch((err) => {
         if (!active) return;

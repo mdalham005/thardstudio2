@@ -615,7 +615,7 @@ export function SiteSettingsModule() {
             rows={4}
             value={form.robotsTxt || ''}
             onChange={(e) => setForm({ ...form, robotsTxt: e.target.value })}
-            placeholder={`User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\nSitemap: ${window.location.origin}/sitemap.xml`}
+            placeholder={`User-agent: *\nAllow: /\nAllow: /assets/\nAllow: /uploads/\nDisallow: /admin\nDisallow: /admin/\nDisallow: /api/\n\nSitemap: ${window.location.origin}/sitemap.xml`}
             className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 text-xs font-mono leading-relaxed outline-none focus:border-[#7c3aed]"
           />
         </div>

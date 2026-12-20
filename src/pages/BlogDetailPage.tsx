@@ -47,6 +47,7 @@ export function BlogDetailPage() {
   const [related, setRelated] = useState<BlogPost[]>([]);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const [readProgress, setReadProgress] = useState(0);
   const articleRef = useRef<HTMLElement | null>(null);
 
@@ -99,6 +100,7 @@ export function BlogDetailPage() {
     let active = true;
     setLoading(true);
     setNotFound(false);
+    setAvatarFailed(false);
     setPost(null);
     setParentPage(null);
     setLinkedApp(null);
@@ -149,7 +151,11 @@ export function BlogDetailPage() {
     const brandName = siteSettings?.brandName || 'Thard Studio';
     const title = post.seoTitle || post.title;
     const description = post.seoDescription || post.excerpt;
-    const articlePath = pageSlug ? `/${pageSlug}/${post.slug}` : `/blog/${post.slug}`;
+    const articlePath = pageSlug
+      ? `/${pageSlug}/${post.slug}`
+      : parentPage
+        ? `/${parentPage.slug}/${post.slug}`
+        : `/blog/${post.slug}`;
 
     const combinedKeywords = Array.from(new Set([...meta.seoTags, ...meta.labels]));
 
@@ -186,10 +192,15 @@ export function BlogDetailPage() {
             image: post.coverImage ? [post.coverImage] : undefined,
             keywords: combinedKeywords.length > 0 ? combinedKeywords.join(', ') : undefined,
             articleSection: post.category,
-            author: {
-              '@type': 'Person',
-              name: post.authorName,
-            },
+            author: meta.showAuthorPublic
+              ? {
+                  '@type': 'Person',
+                  name: post.authorName,
+                }
+              : {
+                  '@type': 'Organization',
+                  name: brandName,
+                },
             publisher: {
               '@type': 'Organization',
               name: brandName,
@@ -348,33 +359,34 @@ export function BlogDetailPage() {
               </div>
 
               <div
-                className="animate-hero-up relative z-30 w-full flex flex-wrap items-center justify-between gap-4 mb-8 pb-6 border-b border-neutral-200/70"
+                className={`animate-hero-up relative z-30 w-full flex flex-wrap items-center gap-4 mb-8 pb-6 border-b border-neutral-200/70 ${
+                  postMeta?.showAuthorPublic ? 'justify-between' : 'justify-end'
+                }`}
                 style={{ animationDelay: '150ms' }}
               >
-                <div className="flex items-center gap-3 text-left">
-                  {post.authorAvatar ? (
-                    <img
-                      src={post.authorAvatar}
-                      alt={post.authorName}
-                      referrerPolicy="no-referrer"
-                      className="w-10 h-10 rounded-full object-cover shrink-0"
-                    />
-                  ) : (
-                    <span className="w-10 h-10 rounded-full bg-neutral-950 text-white font-display text-sm font-bold inline-flex items-center justify-center shrink-0">
-                      {post.authorName.slice(0, 1)}
-                    </span>
-                  )}
-                  <div>
-                    <div className="text-sm font-semibold text-neutral-950">
-                      {post.authorName}
-                    </div>
-                    <div className="text-xs text-neutral-500">
-                      {parentPage
-                        ? `${parentPage.title} · ${siteSettings.brandName}`
-                        : siteSettings.brandName}
+                {postMeta?.showAuthorPublic && (
+                  <div className="flex items-center gap-3 text-left">
+                    {post.authorAvatar?.trim() && !avatarFailed ? (
+                      <img
+                        src={post.authorAvatar.trim()}
+                        alt={post.authorName}
+                        referrerPolicy="no-referrer"
+                        onError={() => setAvatarFailed(true)}
+                        className="w-10 h-10 rounded-full object-cover shrink-0 border border-neutral-200/70"
+                      />
+                    ) : null}
+                    <div>
+                      <div className="text-sm font-semibold text-neutral-950">
+                        {post.authorName}
+                      </div>
+                      <div className="text-xs text-neutral-500">
+                        {parentPage
+                          ? `${parentPage.title} · ${siteSettings.brandName}`
+                          : siteSettings.brandName}
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
 
                 <ShareControl
                   title={post.title}

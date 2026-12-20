@@ -68,6 +68,7 @@ export const mockStore = {
     appsVisible: true,
     upcomingAppsVisible: true,
     waitlistVisible: true,
+    appsWaitlistVisible: true,
     howWeWorkVisible: true,
     servicesVisible: true,
     pricingVisible: true,
