@@ -84,7 +84,9 @@ export function SiteShell({
   }, []);
 
   useEffect(() => {
-    applySiteFavicon(siteSettings.logoUrl);
+    if (siteSettings.logoUrl) {
+      applySiteFavicon(siteSettings.logoUrl);
+    }
   }, [siteSettings.logoUrl]);
 
   useEffect(() => {

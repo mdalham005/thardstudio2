@@ -202,13 +202,13 @@ export function HomePage() {
 
       {/* 3. App / Partner Logo Strip */}
       {siteSettings.logoStripVisible !== false && apps.length > 0 && (
-        <section aria-label="Our application suite" className="w-full bg-white py-3 border-b border-neutral-100">
+        <section aria-label="Our application suite" className="w-full bg-white py-0.5 border-b border-neutral-100">
           <Reveal>
           <div className="max-w-[1400px] mx-auto">
             <HorizontalScrollStrip
               centerWhenFits
               fadeColor="#ffffff"
-              innerClassName="gap-x-5 sm:gap-x-7 px-4 sm:px-6 lg:px-8"
+              innerClassName="gap-x-5 sm:gap-x-7 px-4 sm:px-6 lg:px-8 py-3"
               ariaLabel="Our application suite"
             >
             {apps.map((app) => (

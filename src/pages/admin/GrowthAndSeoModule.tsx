@@ -38,6 +38,20 @@ export function GrowthAndSeoModule() {
   const [seoFilesStatus, setSeoFilesStatus] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const [confirmDeleteSubId, setConfirmDeleteSubId] = useState<number | null>(null);
+  const [confirmDeleteRedirectId, setConfirmDeleteRedirectId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (confirmDeleteSubId === null) return;
+    const t = window.setTimeout(() => setConfirmDeleteSubId(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [confirmDeleteSubId]);
+
+  useEffect(() => {
+    if (confirmDeleteRedirectId === null) return;
+    const t = window.setTimeout(() => setConfirmDeleteRedirectId(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [confirmDeleteRedirectId]);
 
   useEffect(() => {
     return () => {
@@ -109,6 +123,7 @@ export function GrowthAndSeoModule() {
     try {
       const res = await authFetch(`/api/admin/waitlist/${id}`, { method: 'DELETE' });
       if (!res.ok) throw new Error('Failed to remove subscriber');
+      setConfirmDeleteSubId(null);
       setSubscribers((prev) => prev.filter((s) => s.id !== id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Delete failed');
@@ -142,6 +157,7 @@ export function GrowthAndSeoModule() {
     try {
       const res = await authFetch(`/api/admin/redirects/${id}`, { method: 'DELETE' });
       if (!res.ok) throw new Error('Failed to remove redirect');
+      setConfirmDeleteRedirectId(null);
       setRedirects((prev) => prev.filter((r) => r.id !== id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Delete failed');
@@ -191,7 +207,7 @@ export function GrowthAndSeoModule() {
   const applyDefaultRobots = () => {
     const origin = window.location.origin.replace(/\/$/, '');
     setRobotsTxt(
-      `User-agent: *\nAllow: /\nAllow: /assets/\nAllow: /uploads/\nDisallow: /admin\nDisallow: /admin/\nDisallow: /api/\n\nSitemap: ${origin}/sitemap.xml\n`,
+      `User-agent: *\nAllow: /\nAllow: /assets/\nAllow: /uploads/\nAllow: /api/public/\nDisallow: /admin\nDisallow: /admin/\nDisallow: /api/\n\nSitemap: ${origin}/sitemap.xml\n`,
     );
   };
 
@@ -272,14 +288,33 @@ export function GrowthAndSeoModule() {
                     </span>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleDeleteSubscriber(sub.id)}
-                  aria-label={`Remove ${sub.email}`}
-                  className="p-2 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                {confirmDeleteSubId === sub.id ? (
+                  <div className="inline-flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteSubscriber(sub.id)}
+                      className="px-2 py-1.5 rounded-lg bg-red-600 text-white text-[11px] font-semibold hover:bg-red-700 cursor-pointer"
+                    >
+                      Confirm
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteSubId(null)}
+                      className="px-2 py-1.5 rounded-lg border border-neutral-200 text-neutral-600 text-[11px] font-semibold hover:bg-neutral-50 cursor-pointer"
+                    >
+                      No
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteSubId(sub.id)}
+                    aria-label={`Remove ${sub.email}`}
+                    className="p-2 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             ))}
           </div>
@@ -385,14 +420,33 @@ export function GrowthAndSeoModule() {
                   <span className="font-mono text-xs text-neutral-500 tabular-nums">
                     {r.hits} {r.hits === 1 ? 'hit' : 'hits'}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteRedirect(r.id)}
-                    aria-label={`Delete redirect ${r.fromPath}`}
-                    className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {confirmDeleteRedirectId === r.id ? (
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteRedirect(r.id)}
+                        className="px-2 py-1 rounded-lg bg-red-600 text-white text-[11px] font-semibold hover:bg-red-700 cursor-pointer"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteRedirectId(null)}
+                        className="px-2 py-1 rounded-lg border border-neutral-200 text-neutral-600 text-[11px] font-semibold hover:bg-neutral-50 cursor-pointer"
+                      >
+                        No
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteRedirectId(r.id)}
+                      aria-label={`Delete redirect ${r.fromPath}`}
+                      className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -581,7 +635,7 @@ export function GrowthAndSeoModule() {
               rows={5}
               value={robotsTxt}
               onChange={(e) => setRobotsTxt(e.target.value)}
-              placeholder={`User-agent: *\nAllow: /\nAllow: /assets/\nAllow: /uploads/\nDisallow: /admin\nDisallow: /admin/\nDisallow: /api/\n\nSitemap: ${window.location.origin}/sitemap.xml`}
+              placeholder={`User-agent: *\nAllow: /\nAllow: /assets/\nAllow: /uploads/\nAllow: /api/public/\nDisallow: /admin\nDisallow: /admin/\nDisallow: /api/\n\nSitemap: ${window.location.origin}/sitemap.xml`}
               className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 bg-neutral-50/50 text-xs font-mono leading-relaxed focus:bg-white focus:border-[#7c3aed] outline-none"
             />
           </div>

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { trackPublicVisit } from '../lib/trackVisit.ts';
-import { ArrowLeft, ArrowRight, Clock, ListOrdered } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUp, Clock, ListOrdered } from 'lucide-react';
 import { AppDownloadButtons, resolveAppDetailHref } from '../components/AppsShowcaseSection.tsx';
 import { DynamicIcon } from '../components/Icons.tsx';
 import { ResilientImage } from '../components/ResilientImage.tsx';
@@ -49,6 +49,7 @@ export function BlogDetailPage() {
   const [notFound, setNotFound] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [readProgress, setReadProgress] = useState(0);
+  const [showBackToTop, setShowBackToTop] = useState(false);
   const articleRef = useRef<HTMLElement | null>(null);
 
   const tocHeadings = useMemo(
@@ -59,10 +60,12 @@ export function BlogDetailPage() {
   useEffect(() => {
     if (!post) {
       setReadProgress(0);
+      setShowBackToTop(false);
       return;
     }
     const updateProgress = () => {
       const el = articleRef.current;
+      setShowBackToTop(window.scrollY > 400);
       if (!el) return;
       const rect = el.getBoundingClientRect();
       const totalScrollable = Math.max(1, el.offsetHeight - window.innerHeight);
@@ -456,55 +459,53 @@ export function BlogDetailPage() {
               return (
                 <section
                   aria-label={`Featured app: ${appTitle}`}
-                  className="mt-12 rounded-[24px] border border-neutral-200/90 bg-[#fff9f6] p-5 sm:p-6 shadow-xs"
+                  className="mt-12 rounded-[24px] border border-neutral-200/90 bg-[#fff9f6] p-5 sm:p-7 shadow-xs"
                 >
-                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                    <Link to={appHref} className="group flex items-start gap-4 min-w-0 flex-1">
-                      {resolvedLinkedApp.iconUrl ? (
-                        <img
-                          src={resolvedLinkedApp.iconUrl}
-                          alt={`${appTitle} icon`}
-                          referrerPolicy="no-referrer"
-                          loading="lazy"
-                          decoding="async"
-                          className="w-16 h-16 rounded-2xl object-cover shrink-0 ring-1 ring-black/[0.06] shadow-[0_10px_24px_-6px_rgba(17,24,39,0.26)]"
-                        />
-                      ) : (
-                        <span
-                          className="w-16 h-16 rounded-2xl text-white inline-flex items-center justify-center shrink-0 ring-1 ring-black/[0.06] shadow-[0_10px_24px_-6px_rgba(17,24,39,0.26)]"
-                          style={{ backgroundColor: resolvedLinkedApp.accentColor }}
-                        >
-                          <DynamicIcon name={resolvedLinkedApp.iconKey} className="w-7 h-7" />
+                  <Link to={appHref} className="group flex items-start gap-4 sm:gap-5 min-w-0">
+                    {resolvedLinkedApp.iconUrl ? (
+                      <img
+                        src={resolvedLinkedApp.iconUrl}
+                        alt={`${appTitle} icon`}
+                        referrerPolicy="no-referrer"
+                        loading="lazy"
+                        decoding="async"
+                        className="w-20 h-20 sm:w-24 sm:h-24 rounded-[22px] object-cover shrink-0 ring-1 ring-black/[0.06] shadow-[0_14px_30px_-8px_rgba(17,24,39,0.28)]"
+                      />
+                    ) : (
+                      <span
+                        className="w-20 h-20 sm:w-24 sm:h-24 rounded-[22px] text-white inline-flex items-center justify-center shrink-0 ring-1 ring-black/[0.06] shadow-[0_14px_30px_-8px_rgba(17,24,39,0.28)]"
+                        style={{ backgroundColor: resolvedLinkedApp.accentColor }}
+                      >
+                        <DynamicIcon name={resolvedLinkedApp.iconKey} className="w-10 h-10" />
+                      </span>
+                    )}
+                    <div className="min-w-0 min-h-20 sm:min-h-24 flex flex-col justify-center gap-1 sm:gap-1.5">
+                      {resolvedLinkedApp.category?.trim() && (
+                        <span className="inline-block text-[11px] sm:text-xs font-semibold uppercase tracking-wide text-[#7c3aed] leading-none">
+                          {resolvedLinkedApp.category}
                         </span>
                       )}
-                      <div className="min-w-0 space-y-1">
-                        {resolvedLinkedApp.category?.trim() && (
-                          <span className="inline-block text-[11px] font-semibold uppercase tracking-wide text-[#7c3aed]">
-                            {resolvedLinkedApp.category}
-                          </span>
-                        )}
-                        <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-neutral-950 group-hover:text-[#7c3aed] transition-colors">
-                          {appTitle}
-                        </h2>
-                        {resolvedLinkedApp.shortDescription?.trim() && (
-                          <p className="text-sm text-neutral-600 leading-relaxed max-w-xl">
-                            {resolvedLinkedApp.shortDescription}
-                          </p>
-                        )}
-                      </div>
-                    </Link>
+                      <h2 className="font-display text-xl sm:text-[28px] md:text-[32px] font-extrabold tracking-tight text-neutral-950 leading-[1.12] break-words group-hover:text-[#7c3aed] transition-colors">
+                        {appTitle}
+                      </h2>
+                      {resolvedLinkedApp.shortDescription?.trim() && (
+                        <p className="text-xs sm:text-[15px] text-neutral-600 max-w-2xl leading-snug">
+                          {resolvedLinkedApp.shortDescription}
+                        </p>
+                      )}
+                    </div>
+                  </Link>
+
+                  <div className="mt-6 pt-5 border-t border-black/[0.06] flex flex-wrap items-center justify-between gap-3">
+                    <AppDownloadButtons app={resolvedLinkedApp} align="left" />
 
                     <Link
                       to={appHref}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-semibold text-neutral-900 hover:border-neutral-300 hover:bg-neutral-50 transition-colors whitespace-nowrap shrink-0 self-start"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-semibold text-neutral-900 hover:border-neutral-300 hover:bg-neutral-50 transition-colors whitespace-nowrap shrink-0"
                     >
                       <span>View app</span>
                       <ArrowRight className="w-3.5 h-3.5 text-[#7c3aed]" />
                     </Link>
-                  </div>
-
-                  <div className="mt-5 pt-4 border-t border-black/[0.06]">
-                    <AppDownloadButtons app={resolvedLinkedApp} align="left" />
                   </div>
                 </section>
               );
@@ -573,6 +574,25 @@ export function BlogDetailPage() {
             </Reveal>
           )}
         </article>
+        <button
+          type="button"
+          onClick={() => {
+            const prefersReduced =
+              typeof window !== 'undefined' &&
+              window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            window.scrollTo({ top: 0, behavior: prefersReduced ? 'auto' : 'smooth' });
+          }}
+          aria-label="Scroll to top"
+          title="Back to top"
+          tabIndex={showBackToTop ? 0 : -1}
+          className={`fixed right-4 sm:right-6 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-40 inline-flex items-center justify-center w-11 h-11 rounded-full bg-neutral-950 text-white shadow-[0_10px_26px_-8px_rgba(0,0,0,0.45)] hover:bg-[#7c3aed] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7c3aed] focus-visible:ring-offset-2 transition-all duration-200 cursor-pointer ${
+            showBackToTop
+              ? 'opacity-100 translate-y-0 pointer-events-auto'
+              : 'opacity-0 translate-y-3 pointer-events-none'
+          }`}
+        >
+          <ArrowUp className="w-4 h-4" />
+        </button>
         </>
       )}
     </SiteShell>

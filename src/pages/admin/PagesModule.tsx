@@ -117,6 +117,14 @@ export function PagesModule({
     }
   };
 
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (confirmDeleteId === null) return;
+    const t = window.setTimeout(() => setConfirmDeleteId(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [confirmDeleteId]);
+
   const handleDelete = async (id: number) => {
     setError(null);
     try {
@@ -125,6 +133,7 @@ export function PagesModule({
         const json = await res.json().catch(() => ({}));
         throw new Error(json.error || 'Failed to delete page');
       }
+      setConfirmDeleteId(null);
       setPages((prev) => prev.filter((p) => p.id !== id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete page');
@@ -500,14 +509,33 @@ export function PagesModule({
                 >
                   <Pencil className="w-4 h-4" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => handleDelete(page.id)}
-                  aria-label={`Delete ${page.title}`}
-                  className="p-2 rounded-lg text-neutral-400 hover:text-red-600 cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                {confirmDeleteId === page.id ? (
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(page.id)}
+                      className="px-2 py-1.5 rounded-lg bg-red-600 text-white text-[11px] font-semibold hover:bg-red-700 cursor-pointer"
+                    >
+                      Confirm
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="px-2 py-1.5 rounded-lg border border-neutral-200 text-neutral-600 text-[11px] font-semibold hover:bg-neutral-50 cursor-pointer"
+                    >
+                      No
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteId(page.id)}
+                    aria-label={`Delete ${page.title}`}
+                    className="p-2 rounded-lg text-neutral-400 hover:text-red-600 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             </div>
             );

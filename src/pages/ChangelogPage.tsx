@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, History } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, History } from 'lucide-react';
 import { resolveAppDetailHref } from '../components/AppsShowcaseSection.tsx';
 import { HorizontalScrollStrip } from '../components/HorizontalScrollStrip.tsx';
 import { DynamicIcon } from '../components/Icons.tsx';
@@ -27,35 +27,36 @@ export function ChangelogPage() {
   const [apps, setApps] = useState<AppItem[]>([]);
   const [selectedSlug, setSelectedSlug] = useState<string>('all');
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadChangelog = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/public/site');
+      if (!res.ok) throw new Error('Unable to load changelogs');
+      const d = (await res.json()) as PublicSiteData;
+      setSiteSettings(d.siteSettings);
+      setCustomPages(d.customPages || []);
+      setApps(d.apps || []);
+      applySeoHead({
+        title: `App Changelogs — ${d.siteSettings.brandName}`,
+        description: `Release history, version notes, and updates across ${d.siteSettings.brandName} apps.`,
+        url: '/changelog',
+        type: 'website',
+        siteName: d.siteSettings.brandName,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    fetch('/api/public/site')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: PublicSiteData | null) => {
-        if (!active || !d) return;
-        setSiteSettings(d.siteSettings);
-        setCustomPages(d.customPages || []);
-        setApps(d.apps || []);
-        applySeoHead({
-          title: `App Changelogs — ${d.siteSettings.brandName}`,
-          description: `Release history, version notes, and updates across ${d.siteSettings.brandName} apps.`,
-          url: '/changelog',
-          type: 'website',
-          siteName: d.siteSettings.brandName,
-        });
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
+    loadChangelog();
     trackPublicVisit('/changelog');
-
-    return () => {
-      active = false;
-    };
-  }, []);
+  }, [loadChangelog]);
 
   const appsWithChangelogs = useMemo(
     () =>
@@ -84,13 +85,34 @@ export function ChangelogPage() {
     });
   }, [appsWithChangelogs, selectedSlug]);
 
-  if (!siteSettings || loading) {
+  if (loading && !siteSettings) {
     return (
       <div className="min-h-screen bg-white w-full py-10 px-6 sm:px-10 lg:px-14">
         <div className="max-w-4xl mx-auto animate-pulse space-y-6">
           <div className="h-10 bg-neutral-100 rounded-xl w-48" />
           <div className="h-44 bg-[#fff0ea] rounded-2xl" />
           <div className="h-48 bg-neutral-100 rounded-2xl" />
+        </div>
+      </div>
+    );
+  }
+
+  if (error || !siteSettings) {
+    return (
+      <div className="min-h-screen bg-white w-full flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white border border-neutral-200 rounded-[24px] p-8 text-center shadow-sm space-y-4">
+          <AlertCircle className="w-10 h-10 text-red-500 mx-auto" />
+          <h1 className="font-display text-xl font-bold text-neutral-950">
+            Unable to load changelogs
+          </h1>
+          <p className="text-sm text-neutral-600">{error || 'Please try again shortly.'}</p>
+          <button
+            type="button"
+            onClick={() => loadChangelog()}
+            className="px-5 py-2.5 rounded-xl bg-neutral-950 text-white text-sm font-medium cursor-pointer"
+          >
+            Try again
+          </button>
         </div>
       </div>
     );

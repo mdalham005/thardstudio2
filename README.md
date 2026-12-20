@@ -1,11 +1,18 @@
-# Thard Studio — Marketing Website & Custom CMS (v1.7.0)
+# Thard Studio — Marketing Website & Custom CMS (v1.7.3)
 
 Full-stack marketing website, app showcase, blog, and custom admin CMS for **Thard Studio**, built with React 19, TypeScript, Vite 8, Tailwind CSS v4, Express, Drizzle ORM, and PostgreSQL (with an automatic in-memory fallback when database credentials are not set).
 
 ---
 
-## What's Done (Recent Highlights: v1.6.4 – v1.7.0)
+## What's Done (Recent Highlights: v1.6.4 – v1.7.3)
 
+- **Version 1.7.1 – 1.7.3 (Search, Seeding & Favicon Fixes)**
+  - `robots.txt` now allows `/api/public/` while keeping `/api/` closed (default template, admin editor defaults, and automatic insertion for saved custom rules via `src/lib/robotsTxt.ts`).
+  - Demo content (apps, blog posts, upcoming apps, sections/FAQ, pricing plans, media, contact messages, and demo user) is now seeded only on a brand-new install so deleted items stay deleted after server restarts.
+  - Server-rendered pages and `index.html` now declare `/favicon.ico` icon links instead of inline `data:image/svg+xml` URIs; `/favicon.ico` serves uploaded logos directly (HTTP 200, traversal-safe fallback) and client loading no longer flashes the fallback SVG icon.
+- **Global Reusable Categories & UX Polish**
+  - Added shared `CategorySelect` dropdown backed by `/api/admin/categories` across Apps, Blog, and Blog Import so saved categories are reusable globally.
+  - Added app-wide `ErrorBoundary`, lazy-loaded admin modules, live unread messages badge, drag-and-drop media uploads with search & validation, error/retry states (including `/changelog` and `/blog`), and two-step delete confirmations across Apps, Pages, Upcoming Apps, Media, Messages, and Users.
 - **Version 1.7.0 & Performance**
   - Lazy-loaded `/admin` bundle so public visitors do not download CMS code.
   - Persisted the active admin tab in the URL (`?tab=`) and added the logged-in user's avatar to the admin sidebar.

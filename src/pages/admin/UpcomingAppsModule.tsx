@@ -77,6 +77,13 @@ export function UpcomingAppsModule() {
   const [homeWaitlistVisible, setHomeWaitlistVisible] = useState(true);
   const [appsWaitlistVisible, setAppsWaitlistVisible] = useState(true);
   const [savingWaitlistToggle, setSavingWaitlistToggle] = useState<'home' | 'apps' | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (confirmDeleteId === null) return;
+    const t = window.setTimeout(() => setConfirmDeleteId(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [confirmDeleteId]);
 
   const loadItems = useCallback(async () => {
     setLoading(true);
@@ -298,6 +305,7 @@ export function UpcomingAppsModule() {
         const json = await res.json().catch(() => ({}));
         throw new Error(json.error || 'Failed to delete item');
       }
+      setConfirmDeleteId(null);
       setItems((prev) => prev.filter((a) => a.id !== id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete item');
@@ -860,16 +868,18 @@ export function UpcomingAppsModule() {
                   <button
                     type="button"
                     onClick={() => moveItem(idx, -1)}
+                    disabled={idx === 0}
                     aria-label="Move up"
-                    className="p-2 rounded-lg border border-neutral-200 hover:bg-neutral-50 cursor-pointer"
+                    className="p-2 rounded-lg border border-neutral-200 hover:bg-neutral-50 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <ArrowUp className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
                     onClick={() => moveItem(idx, 1)}
+                    disabled={idx === items.length - 1}
                     aria-label="Move down"
-                    className="p-2 rounded-lg border border-neutral-200 hover:bg-neutral-50 cursor-pointer"
+                    className="p-2 rounded-lg border border-neutral-200 hover:bg-neutral-50 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <ArrowDown className="w-3.5 h-3.5" />
                   </button>
@@ -892,14 +902,33 @@ export function UpcomingAppsModule() {
                   >
                     <Pencil className="w-4 h-4" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(item.id)}
-                    aria-label={`Delete ${item.name}`}
-                    className="p-2 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {confirmDeleteId === item.id ? (
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(item.id)}
+                        className="px-2 py-1.5 rounded-lg bg-red-600 text-white text-[11px] font-semibold hover:bg-red-700 cursor-pointer"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="px-2 py-1.5 rounded-lg border border-neutral-200 text-neutral-600 text-[11px] font-semibold hover:bg-neutral-50 cursor-pointer"
+                      >
+                        No
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(item.id)}
+                      aria-label={`Delete ${item.name}`}
+                      className="p-2 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
             );

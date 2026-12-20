@@ -399,7 +399,7 @@ export function AppsShowcaseSection({
         onTouchEnd={() => setIsPaused(false)}
         tabIndex={0}
         aria-label="Apps showcase"
-        className="relative grid grid-flow-col gap-4 auto-cols-[100%] md:auto-cols-[calc((100%-16px)/2)] overflow-x-auto scroll-smooth snap-x snap-mandatory pt-1 pb-1 focus:outline-none [scrollbar-width:thin]"
+        className="relative grid grid-flow-col gap-4 auto-cols-[100%] md:auto-cols-[calc((100%-16px)/2)] overflow-x-auto scroll-smooth snap-x snap-mandatory py-2.5 focus:outline-none [scrollbar-width:thin]"
       >
         {apps.map((app) => (
           <AppCard key={app.id} app={app} customPages={customPages} className="snap-start" />

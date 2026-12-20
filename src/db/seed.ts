@@ -167,6 +167,9 @@ async function runSeed(): Promise<void> {
     )`,
   );
   const [{ value: siteCount }] = await db.select({ value: count() }).from(siteSettings);
+  // Demo content (apps, posts, messages, ...) is inserted ONLY on a brand-new install.
+  // Once the site has been initialised, anything the admin deletes must stay deleted.
+  const isFirstRun = siteCount === 0;
   if (siteCount === 0) {
     await db.insert(siteSettings).values({
       brandName: 'Thard Studio',
@@ -301,7 +304,7 @@ async function runSeed(): Promise<void> {
   }
 
   const [{ value: appsCount }] = await db.select({ value: count() }).from(apps);
-  if (appsCount === 0) {
+  if (isFirstRun && appsCount === 0) {
     await db.insert(apps).values([
       {
         name: 'PulseDaily',
@@ -377,7 +380,7 @@ async function runSeed(): Promise<void> {
   }
 
   const [{ value: upcomingCount }] = await db.select({ value: count() }).from(upcomingApps);
-  if (upcomingCount === 0) {
+  if (isFirstRun && upcomingCount === 0) {
     await db.insert(upcomingApps).values([
       {
         linkedAppId: null,
@@ -431,7 +434,7 @@ async function runSeed(): Promise<void> {
   }
 
   const [{ value: secCount }] = await db.select({ value: count() }).from(sectionsItems);
-  if (secCount === 0) {
+  if (isFirstRun && secCount === 0) {
     await db.insert(sectionsItems).values([
       {
         sectionType: 'how_we_work',
@@ -536,7 +539,7 @@ async function runSeed(): Promise<void> {
   }
 
   const [{ value: planCount }] = await db.select({ value: count() }).from(pricingPlans);
-  if (planCount === 0) {
+  if (isFirstRun && planCount === 0) {
     await db.insert(pricingPlans).values([
       {
         name: 'Design Sprint',
@@ -596,7 +599,7 @@ async function runSeed(): Promise<void> {
   }
 
   const [{ value: blogCount }] = await db.select({ value: count() }).from(blogPosts);
-  if (blogCount === 0) {
+  if (isFirstRun && blogCount === 0) {
     const now = Date.now();
     await db.insert(blogPosts).values([
       {
@@ -1179,7 +1182,7 @@ async function runSeed(): Promise<void> {
   }
 
   const [{ value: mediaCount }] = await db.select({ value: count() }).from(mediaItems);
-  if (mediaCount === 0) {
+  if (isFirstRun && mediaCount === 0) {
     await db.insert(mediaItems).values([
       {
         filename: 'blog_habit_design.jpg',
@@ -1220,7 +1223,7 @@ async function runSeed(): Promise<void> {
   }
 
   const [{ value: msgCount }] = await db.select({ value: count() }).from(contactMessages);
-  if (msgCount === 0) {
+  if (isFirstRun && msgCount === 0) {
     await db.insert(contactMessages).values([
       {
         name: 'Elena Rostova',
@@ -1242,7 +1245,7 @@ async function runSeed(): Promise<void> {
   }
 
   const [{ value: userCount }] = await db.select({ value: count() }).from(users);
-  if (userCount === 0) {
+  if (isFirstRun && userCount === 0) {
     await db.insert(users).values({
       name: 'Studio Admin',
       email: 'admin@example.com',

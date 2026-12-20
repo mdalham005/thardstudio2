@@ -4208,39 +4208,39 @@ export function BlogModule({
                   if (!previewApp) return null;
                   const appTitle = previewApp.name?.trim() || previewApp.slug;
                   return (
-                    <div className="mt-10 rounded-[22px] border border-neutral-200/90 bg-[#fff9f6] p-5 space-y-4">
-                      <div className="flex items-start gap-4">
+                    <div className="mt-10 rounded-[24px] border border-neutral-200/90 bg-[#fff9f6] p-5 sm:p-7 shadow-xs">
+                      <div className="flex items-start gap-4 sm:gap-5 min-w-0">
                         {previewApp.iconUrl ? (
                           <img
                             src={previewApp.iconUrl}
                             alt={`${appTitle} icon`}
-                            className="w-14 h-14 rounded-2xl object-cover shrink-0 shadow-[0_8px_20px_-6px_rgba(17,24,39,0.24)]"
+                            className="w-20 h-20 sm:w-24 sm:h-24 rounded-[22px] object-cover shrink-0 ring-1 ring-black/[0.06] shadow-[0_14px_30px_-8px_rgba(17,24,39,0.28)]"
                           />
                         ) : (
                           <span
-                            className="w-14 h-14 rounded-2xl text-white inline-flex items-center justify-center shrink-0 shadow-[0_8px_20px_-6px_rgba(17,24,39,0.24)]"
+                            className="w-20 h-20 sm:w-24 sm:h-24 rounded-[22px] text-white inline-flex items-center justify-center shrink-0 ring-1 ring-black/[0.06] shadow-[0_14px_30px_-8px_rgba(17,24,39,0.28)]"
                             style={{ backgroundColor: previewApp.accentColor }}
                           >
-                            <DynamicIcon name={previewApp.iconKey} className="w-6 h-6" />
+                            <DynamicIcon name={previewApp.iconKey} className="w-10 h-10" />
                           </span>
                         )}
-                        <div className="min-w-0">
+                        <div className="min-w-0 min-h-20 sm:min-h-24 flex flex-col justify-center gap-1 sm:gap-1.5">
                           {previewApp.category?.trim() && (
-                            <div className="text-[11px] font-semibold uppercase tracking-wide text-[#7c3aed]">
+                            <span className="inline-block text-[11px] sm:text-xs font-semibold uppercase tracking-wide text-[#7c3aed] leading-none">
                               {previewApp.category}
-                            </div>
+                            </span>
                           )}
-                          <div className="font-display text-lg font-bold text-neutral-950">
+                          <div className="font-display text-xl sm:text-[28px] md:text-[32px] font-extrabold tracking-tight text-neutral-950 leading-[1.12] break-words">
                             {appTitle}
                           </div>
                           {previewApp.shortDescription?.trim() && (
-                            <p className="text-xs text-neutral-600 mt-1">
+                            <p className="text-xs sm:text-[15px] text-neutral-600 max-w-2xl leading-snug">
                               {previewApp.shortDescription}
                             </p>
                           )}
                         </div>
                       </div>
-                      <div className="pt-3 border-t border-black/[0.06]">
+                      <div className="mt-6 pt-5 border-t border-black/[0.06]">
                         <AppDownloadButtons app={previewApp} align="left" />
                       </div>
                     </div>

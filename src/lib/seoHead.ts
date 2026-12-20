@@ -51,9 +51,6 @@ function toAbsoluteUrl(rawUrl: string): string {
   }
 }
 
-export const DEFAULT_FAVICON_DATA_URI =
-  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='14.8' y1='13.8' x2='19.2' y2='18.2' gradientUnits='userSpaceOnUse'%3E%3Cstop stop-color='%238b5cf6'/%3E%3Cstop offset='1' stop-color='%23f58a4f'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M5 7.5C5 6.67 5.67 6 6.5 6H17.5C18.33 6 19 6.67 19 7.5C19 8.33 18.33 9 17.5 9H13.5V17.5C13.5 18.33 12.83 19 12 19C11.17 19 10.5 18.33 10.5 17.5V9H6.5C5.67 9 5 8.33 5 7.5Z' fill='%230a0a0a'/%3E%3Ccircle cx='17' cy='16' r='2.2' fill='url(%23g)'/%3E%3C/svg%3E";
-
 function isSafeFaviconUrl(rawUrl: string): boolean {
   const val = rawUrl.trim();
   if (!val) return false;
@@ -89,10 +86,14 @@ function upsertIconLink(rel: 'icon' | 'shortcut icon' | 'apple-touch-icon', href
     link.setAttribute('rel', rel);
     document.head.appendChild(link);
   }
-  link.setAttribute('href', href);
+  if (link.getAttribute('href') !== href) {
+    link.setAttribute('href', href);
+  }
   if (mimeType && rel !== 'apple-touch-icon') {
-    link.setAttribute('type', mimeType);
-  } else {
+    if (link.getAttribute('type') !== mimeType) {
+      link.setAttribute('type', mimeType);
+    }
+  } else if (link.hasAttribute('type')) {
     link.removeAttribute('type');
   }
 }
@@ -100,12 +101,13 @@ function upsertIconLink(rel: 'icon' | 'shortcut icon' | 'apple-touch-icon', href
 export function applySiteFavicon(logoUrl?: string | null) {
   if (typeof document === 'undefined') return;
   const candidate = (logoUrl || '').trim();
-  const href = candidate && isSafeFaviconUrl(candidate)
+  const hasValidLogo = Boolean(candidate && isSafeFaviconUrl(candidate));
+  const href = hasValidLogo
     ? candidate.startsWith('data:')
       ? candidate
       : toAbsoluteUrl(candidate)
-    : DEFAULT_FAVICON_DATA_URI;
-  const mimeType = guessIconMimeType(href);
+    : '/favicon.ico';
+  const mimeType = hasValidLogo ? guessIconMimeType(href) : null;
 
   upsertIconLink('icon', href, mimeType);
   upsertIconLink('shortcut icon', href, mimeType);

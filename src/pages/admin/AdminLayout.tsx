@@ -291,7 +291,7 @@ export function AdminLayout() {
             {branding.brandName}
           </div>
           <div className="text-[11px] text-neutral-500 capitalize">
-            {user.role} Portal · <span className="font-mono">v1.7.0</span>
+            {user.role} Portal · <span className="font-mono">v1.7.3</span>
           </div>
         </div>
       </div>

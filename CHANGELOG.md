@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.7.3
+
+### Fixed
+- Search-result icon missing in Google: server-rendered pages now declare real /favicon.ico icon links instead of inline data: URIs; /favicon.ico serves the uploaded logo directly (HTTP 200, no redirect), falls back to the default icon for missing/unsafe paths, and still redirects for external https logos.
+
+## v1.7.2
+
+### Fixed
+- Deleted demo content came back: demo contact messages, apps, blog posts, upcoming apps, sections/FAQ, pricing plans, media and the demo user are now inserted only on a brand-new install; anything deleted in the admin stays deleted.
+
+## v1.7.1
+
+### Fixed
+- Google could not load page data: robots.txt now includes "Allow: /api/public/" (default, editor templates, and automatically for any saved custom robots.txt that disallows /api/), see src/lib/robotsTxt.ts.
+
 ## v1.6.4
 
 ### Fixed

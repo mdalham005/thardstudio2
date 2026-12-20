@@ -18,6 +18,20 @@ export function SectionsAndPricingModule({ mode }: { mode: 'sections' | 'pricing
   // Plan form
   const [editingPlan, setEditingPlan] = useState<Partial<PricingPlan> | null>(null);
   const [featuresText, setFeaturesText] = useState('');
+  const [confirmDeleteSecId, setConfirmDeleteSecId] = useState<number | null>(null);
+  const [confirmDeletePlanId, setConfirmDeletePlanId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (confirmDeleteSecId === null) return;
+    const t = window.setTimeout(() => setConfirmDeleteSecId(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [confirmDeleteSecId]);
+
+  useEffect(() => {
+    if (confirmDeletePlanId === null) return;
+    const t = window.setTimeout(() => setConfirmDeletePlanId(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [confirmDeletePlanId]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -101,6 +115,7 @@ export function SectionsAndPricingModule({ mode }: { mode: 'sections' | 'pricing
         const json = await res.json().catch(() => ({}));
         throw new Error(json.error || 'Failed to delete section');
       }
+      setConfirmDeleteSecId(null);
       setSections((prev) => prev.filter((s) => s.id !== id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete section');
@@ -153,6 +168,7 @@ export function SectionsAndPricingModule({ mode }: { mode: 'sections' | 'pricing
         const json = await res.json().catch(() => ({}));
         throw new Error(json.error || 'Failed to delete pricing plan');
       }
+      setConfirmDeletePlanId(null);
       setPlans((prev) => prev.filter((p) => p.id !== id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete pricing plan');
@@ -278,31 +294,56 @@ export function SectionsAndPricingModule({ mode }: { mode: 'sections' | 'pricing
                   <button
                     type="button"
                     onClick={() => moveSection(filtered, idx, -1)}
-                    className="p-2 rounded-lg border border-neutral-200 hover:bg-neutral-50 cursor-pointer"
+                    disabled={idx === 0}
+                    aria-label={`Move ${item.title} up`}
+                    className="p-2 rounded-lg border border-neutral-200 hover:bg-neutral-50 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <ArrowUp className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
                     onClick={() => moveSection(filtered, idx, 1)}
-                    className="p-2 rounded-lg border border-neutral-200 hover:bg-neutral-50 cursor-pointer"
+                    disabled={idx === filtered.length - 1}
+                    aria-label={`Move ${item.title} down`}
+                    className="p-2 rounded-lg border border-neutral-200 hover:bg-neutral-50 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <ArrowDown className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
                     onClick={() => setEditingSec(item)}
+                    aria-label={`Edit ${item.title}`}
                     className="p-2 rounded-lg text-neutral-600 hover:bg-neutral-100 cursor-pointer"
                   >
                     <Pencil className="w-4 h-4" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => deleteSection(item.id)}
-                    className="p-2 rounded-lg text-neutral-400 hover:text-red-600 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {confirmDeleteSecId === item.id ? (
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => deleteSection(item.id)}
+                        className="px-2 py-1.5 rounded-lg bg-red-600 text-white text-[11px] font-semibold hover:bg-red-700 cursor-pointer"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteSecId(null)}
+                        className="px-2 py-1.5 rounded-lg border border-neutral-200 text-neutral-600 text-[11px] font-semibold hover:bg-neutral-50 cursor-pointer"
+                      >
+                        No
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteSecId(item.id)}
+                      aria-label={`Delete ${item.title}`}
+                      className="p-2 rounded-lg text-neutral-400 hover:text-red-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
             ))
@@ -482,17 +523,38 @@ export function SectionsAndPricingModule({ mode }: { mode: 'sections' | 'pricing
                     setEditingPlan(p);
                     setFeaturesText(p.featuresJson.join('\n'));
                   }}
+                  aria-label={`Edit ${p.name}`}
                   className="p-2 rounded-lg text-neutral-600 hover:bg-neutral-100 cursor-pointer"
                 >
                   <Pencil className="w-4 h-4" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => deletePlan(p.id)}
-                  className="p-2 rounded-lg text-neutral-400 hover:text-red-600 cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                {confirmDeletePlanId === p.id ? (
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => deletePlan(p.id)}
+                      className="px-2 py-1.5 rounded-lg bg-red-600 text-white text-[11px] font-semibold hover:bg-red-700 cursor-pointer"
+                    >
+                      Confirm
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeletePlanId(null)}
+                      className="px-2 py-1.5 rounded-lg border border-neutral-200 text-neutral-600 text-[11px] font-semibold hover:bg-neutral-50 cursor-pointer"
+                    >
+                      No
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeletePlanId(p.id)}
+                    aria-label={`Delete ${p.name}`}
+                    className="p-2 rounded-lg text-neutral-400 hover:text-red-600 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             </div>
           ))

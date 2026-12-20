@@ -34,6 +34,7 @@ import {
   stripHtmlToText,
 } from './src/lib/analyticsHelpers.ts';
 import { parsePostDocument } from './src/lib/postBlocks.ts';
+import { ensurePublicApiAllowed } from './src/lib/robotsTxt.ts';
 import { ensureSeeded } from './src/db/seed.ts';
 import {
   escapeCsvCell,
@@ -509,6 +510,7 @@ function buildDefaultRobotsTxt(origin: string): string {
     'Allow: /',
     'Allow: /assets/',
     'Allow: /uploads/',
+    'Allow: /api/public/',
     'Disallow: /admin',
     'Disallow: /admin/',
     'Disallow: /api/',
@@ -581,7 +583,7 @@ app.get('/robots.txt', async (req, res) => {
     }
     let body = defaultRobots;
     if (custom) {
-      const normalized = custom.replace(/\r\n/g, '\n');
+      const normalized = ensurePublicApiAllowed(custom);
       body = /^\s*Sitemap:/im.test(normalized)
         ? `${normalized}\n`
         : `${normalized}\n\nSitemap: ${origin}/sitemap.xml\n`;
@@ -611,11 +613,21 @@ app.get('/favicon.ico', async (_req, res) => {
         .limit(1);
       logoUrl = (site?.logoUrl || '').trim();
     }
+    // Logo uploaded to this server: serve the file directly (no redirect) so crawlers get a 200 image.
+    if (logoUrl.startsWith('/uploads/')) {
+      const rel = decodeURIComponent(logoUrl.slice('/uploads/'.length).split('?')[0].split('#')[0]);
+      const filePath = path.resolve(UPLOADS_DIR, rel);
+      if (filePath.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(filePath)) {
+        res.set('Cache-Control', 'public, max-age=3600').sendFile(filePath);
+        return;
+      }
+      logoUrl = ''; // missing or unsafe local file: fall back to the default icon
+    }
     if (logoUrl && ((logoUrl.startsWith('/') && !logoUrl.startsWith('//')) || /^https?:\/\//i.test(logoUrl))) {
       res.redirect(302, logoUrl);
       return;
     }
-    res.type('image/svg+xml').set('Cache-Control', 'public, max-age=3600').send(DEFAULT_FAVICON_SVG);
+    res.type('image/svg+xml').set('Cache-Control', 'public, max-age=60').send(DEFAULT_FAVICON_SVG);
   } catch {
     res.type('image/svg+xml').send(DEFAULT_FAVICON_SVG);
   }
@@ -7219,7 +7231,16 @@ function injectSeoMeta(html: string, seo: SsrSeoMeta): string {
       () => `<meta name="twitter:description" content="${d}" />`,
     );
 
-  const extraTags: string[] = [`<meta name="robots" content="${robots}" />`];
+  // Google cannot use inline data: URIs as favicons. Replace the static data-URI icon links with
+  // real, crawlable URLs. /favicon.ico serves the logo chosen in Admin -> Brand & SEO (or the default).
+  out = out.replace(/<link\b[^>]*\brel="(?:shortcut icon|icon|apple-touch-icon)"[^>]*>\s*/gi, '');
+
+  const extraTags: string[] = [
+    `<link rel="icon" href="/favicon.ico" />`,
+    `<link rel="shortcut icon" href="/favicon.ico" />`,
+    `<link rel="apple-touch-icon" href="/favicon.ico" />`,
+    `<meta name="robots" content="${robots}" />`,
+  ];
   if (seo.keywords && seo.keywords.length > 0) {
     extraTags.push(`<meta name="keywords" content="${escapeHtmlAttr(seo.keywords.join(', '))}" />`);
   }
