@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   BarChart3,
+  Bot,
   CreditCard,
   ExternalLink,
   FileStack,
@@ -9,12 +10,17 @@ import {
   FlaskConical,
   Globe,
   Image,
+  KeyRound,
   LayoutDashboard,
   Layers,
   LogOut,
   Mail,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   PanelTop,
+  PenTool,
+  SearchCheck,
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
@@ -77,6 +83,31 @@ const UsersModule = lazy(() =>
 const VisibilityModule = lazy(() =>
   import('./VisibilityModule.tsx').then((m) => ({ default: m.VisibilityModule })),
 );
+const AiDashboardWorkspace = lazy(() =>
+  import('./ai/AiDashboardWorkspace.tsx').then((m) => ({
+    default: m.AiDashboardWorkspace,
+  })),
+);
+const AiSeoGrowthWorkspace = lazy(() =>
+  import('./ai/AiSeoGrowthWorkspace.tsx').then((m) => ({
+    default: m.AiSeoGrowthWorkspace,
+  })),
+);
+const AiContentStudioWorkspace = lazy(() =>
+  import('./ai/AiContentStudioWorkspace.tsx').then((m) => ({
+    default: m.AiContentStudioWorkspace,
+  })),
+);
+const AiSystemApiWorkspace = lazy(() =>
+  import('./ai/AiSystemApiWorkspace.tsx').then((m) => ({
+    default: m.AiSystemApiWorkspace,
+  })),
+);
+const HealthSecurityWorkspace = lazy(() =>
+  import('./ai/HealthSecurityWorkspace.tsx').then((m) => ({
+    default: m.HealthSecurityWorkspace,
+  })),
+);
 
 function ModuleSkeleton() {
   return (
@@ -113,6 +144,7 @@ export function AdminLayout() {
     [searchParams, setSearchParams],
   );
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [pendingPostPageId, setPendingPostPageId] = useState<number | null>(null);
   const [unreadMessages, setUnreadMessages] = useState<number>(0);
   const [branding, setBranding] = useState<{ brandName: string; logoUrl: string | null }>({
@@ -203,8 +235,14 @@ export function AdminLayout() {
     return <AdminLogin brandName={branding.brandName} logoUrl={branding.logoUrl} />;
   }
 
+  // Exactly FIVE main AI sidebar workspaces + existing CMS items
   const allNavItems = [
     { id: 'overview', label: 'Dashboard', icon: LayoutDashboard, adminOnly: false },
+    { id: 'ai-dashboard', label: 'AI Dashboard', icon: Bot, adminOnly: false },
+    { id: 'ai-seo-growth', label: 'AI SEO & Growth', icon: SearchCheck, adminOnly: false },
+    { id: 'ai-content-studio', label: 'AI Content Studio', icon: PenTool, adminOnly: false },
+    { id: 'ai-system', label: 'AI System & API', icon: KeyRound, adminOnly: true },
+    { id: 'ai-health-security', label: 'Website Health & Security', icon: ShieldCheck, adminOnly: true },
     { id: 'statistics', label: 'Statistics', icon: BarChart3, adminOnly: true },
     { id: 'visibility', label: 'Feature Toggles', icon: SlidersHorizontal, adminOnly: true },
     { id: 'header-footer', label: 'Header & Footer', icon: PanelTop, adminOnly: true },
@@ -223,16 +261,61 @@ export function AdminLayout() {
     { id: 'users', label: 'Users & Roles', icon: Users, adminOnly: true },
   ];
 
+  // Legacy ?tab= compatibility mapping
+  const legacyMap: Record<string, { workspace: string; sub?: string }> = {
+    'ai-assistant': { workspace: 'ai-dashboard' },
+    'ai-seo': { workspace: 'ai-seo-growth', sub: 'audit' },
+    'ai-blog-ideas': { workspace: 'ai-seo-growth', sub: 'ideas' },
+    'ai-recommendations': { workspace: 'ai-seo-growth', sub: 'recommendations' },
+    'ai-health': { workspace: 'ai-health-security', sub: 'health' },
+    'ai-security': { workspace: 'ai-health-security', sub: 'security' },
+    'ai-providers': { workspace: 'ai-system', sub: 'providers' },
+    'ai-usage': { workspace: 'ai-system', sub: 'usage' },
+    'ai-logs': { workspace: 'ai-system', sub: 'logs' },
+    'ai-settings': { workspace: 'ai-system', sub: 'settings' },
+  };
+  const resolvedLegacy = legacyMap[activeTab];
+  const resolvedTabId = resolvedLegacy ? resolvedLegacy.workspace : activeTab;
+
   const navItems = allNavItems.filter(
     (item) => user.role === 'admin' || !item.adminOnly,
   );
 
-  const currentItem = navItems.find((n) => n.id === activeTab) || navItems[0];
+  const currentItem = navItems.find((n) => n.id === resolvedTabId) || navItems[0];
 
   const renderContent = () => {
     switch (currentItem.id) {
       case 'overview':
         return <AdminOverview onNavigate={setActiveTab} />;
+      case 'ai-dashboard':
+        return <AiDashboardWorkspace onNavigate={setActiveTab} />;
+      case 'ai-seo-growth':
+        return (
+          <AiSeoGrowthWorkspace
+            initialTab={(resolvedLegacy?.sub as 'audit' | 'optimize' | 'ideas' | 'recommendations') || 'audit'}
+            onOpenPostsManager={() => setActiveTab('blog')}
+          />
+        );
+      case 'ai-content-studio':
+        return (
+          <AiContentStudioWorkspace
+            initialTab={(resolvedLegacy?.sub as 'writer' | 'library' | 'images') || 'writer'}
+            initialPageId={pendingPostPageId}
+            onClearInitialPage={() => setPendingPostPageId(null)}
+          />
+        );
+      case 'ai-system':
+        return (
+          <AiSystemApiWorkspace
+            initialTab={(resolvedLegacy?.sub as 'providers' | 'tasks' | 'usage' | 'logs' | 'settings') || 'providers'}
+          />
+        );
+      case 'ai-health-security':
+        return (
+          <HealthSecurityWorkspace
+            initialTab={(resolvedLegacy?.sub as 'health' | 'security') || 'health'}
+          />
+        );
       case 'statistics':
         return <StatisticsModule onNavigate={setActiveTab} />;
       case 'visibility':
@@ -282,21 +365,34 @@ export function AdminLayout() {
     }
   };
 
-  const sidebarContent = (
+  const renderSidebarContent = (collapsed: boolean) => (
     <div className="flex flex-col h-full">
-      <div className="px-5 py-5 border-b border-neutral-200 flex items-center gap-3">
-        <ThardLogoMark logoUrl={branding.logoUrl} brandName={branding.brandName} size="sm" />
-        <div className="min-w-0">
-          <div className="font-display text-sm font-bold text-neutral-950 truncate">
-            {branding.brandName}
-          </div>
-          <div className="text-[11px] text-neutral-500 capitalize">
-            {user.role} Portal · <span className="font-mono">v1.7.3</span>
-          </div>
+      <div className={`py-4 border-b border-neutral-200 flex items-center ${collapsed ? 'justify-center px-2' : 'justify-between gap-2 px-4'}`}>
+        <div className={`flex items-center gap-2.5 min-w-0 ${collapsed ? 'justify-center' : ''}`}>
+          <ThardLogoMark logoUrl={branding.logoUrl} brandName={branding.brandName} size="sm" />
+          {!collapsed && (
+            <div className="min-w-0">
+              <div className="font-display text-sm font-bold text-neutral-950 truncate">
+                {branding.brandName}
+              </div>
+              <div className="text-[11px] text-neutral-500 capitalize">
+                {user.role} Portal · <span className="font-mono">v1.7.3</span>
+              </div>
+            </div>
+          )}
         </div>
+        <button
+          type="button"
+          onClick={() => setSidebarCollapsed((v) => !v)}
+          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          className="hidden lg:inline-flex p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 cursor-pointer shrink-0"
+        >
+          {collapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+        </button>
       </div>
 
-      <nav aria-label="Admin navigation" className="flex-1 p-3 space-y-1 overflow-y-auto">
+      <nav aria-label="Admin navigation" className="flex-1 p-2.5 space-y-1 overflow-y-auto">
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = currentItem.id === item.id;
@@ -304,20 +400,21 @@ export function AdminLayout() {
             <button
               key={item.id}
               type="button"
+              title={collapsed ? item.label : undefined}
               aria-current={active ? 'page' : undefined}
               onClick={() => {
                 setActiveTab(item.id);
                 setMobileNavOpen(false);
               }}
-              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+              className={`w-full flex items-center ${collapsed ? 'justify-center px-2' : 'gap-2.5 px-3'} py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                 active
                   ? 'bg-neutral-950 text-white'
                   : 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950'
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" />
-              <span className="truncate flex-1 text-left">{item.label}</span>
-              {item.id === 'messages' && unreadMessages > 0 && (
+              {!collapsed && <span className="truncate flex-1 text-left">{item.label}</span>}
+              {!collapsed && item.id === 'messages' && unreadMessages > 0 && (
                 <span
                   aria-label={`${unreadMessages} unread`}
                   className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums shrink-0 ${
@@ -332,7 +429,7 @@ export function AdminLayout() {
         })}
       </nav>
 
-      <div className="p-4 border-t border-neutral-200 space-y-2">
+      <div className={`p-3 border-t border-neutral-200 space-y-2 ${collapsed ? 'flex flex-col items-center' : ''}`}>
         <button
           type="button"
           disabled={user.role !== 'admin'}
@@ -343,7 +440,7 @@ export function AdminLayout() {
             }
           }}
           title={user.role === 'admin' ? 'Manage profile & author icon in Users & Roles' : undefined}
-          className="w-full px-2 py-1 rounded-xl flex items-center gap-2.5 text-left hover:bg-neutral-50 disabled:hover:bg-transparent cursor-pointer disabled:cursor-default transition-colors"
+          className={`rounded-xl flex items-center gap-2.5 text-left hover:bg-neutral-50 disabled:hover:bg-transparent cursor-pointer disabled:cursor-default transition-colors ${collapsed ? 'p-1 justify-center' : 'w-full px-2 py-1'}`}
         >
           {user.avatarUrl?.trim() ? (
             <img
@@ -360,18 +457,21 @@ export function AdminLayout() {
               {getInitials(user.name)}
             </span>
           )}
-          <div className="min-w-0 flex-1">
-            <div className="text-xs font-semibold text-neutral-950 truncate">{user.name}</div>
-            <div className="text-[11px] text-neutral-500 truncate">{user.email}</div>
-          </div>
+          {!collapsed && (
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-semibold text-neutral-950 truncate">{user.name}</div>
+              <div className="text-[11px] text-neutral-500 truncate">{user.email}</div>
+            </div>
+          )}
         </button>
         <button
           type="button"
           onClick={() => logout()}
-          className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 cursor-pointer"
+          title="Sign out"
+          className={`flex items-center gap-2 py-2 rounded-xl text-xs font-semibold text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 cursor-pointer ${collapsed ? 'px-2 justify-center' : 'w-full px-3'}`}
         >
-          <LogOut className="w-4 h-4" />
-          <span>Sign out</span>
+          <LogOut className="w-4 h-4 shrink-0" />
+          {!collapsed && <span>Sign out</span>}
         </button>
       </div>
     </div>
@@ -380,8 +480,8 @@ export function AdminLayout() {
   return (
     <div className="min-h-dvh bg-neutral-50 flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-64 bg-white border-r border-neutral-200 shrink-0">
-        <div className="sticky top-0 h-dvh">{sidebarContent}</div>
+      <aside className={`hidden lg:block bg-white border-r border-neutral-200 shrink-0 transition-all duration-200 ${sidebarCollapsed ? 'w-[72px]' : 'w-60'}`}>
+        <div className="sticky top-0 h-dvh">{renderSidebarContent(sidebarCollapsed)}</div>
       </aside>
 
       {/* Mobile Drawer */}
@@ -396,7 +496,7 @@ export function AdminLayout() {
             >
               <X className="w-4 h-4" />
             </button>
-            {sidebarContent}
+            {renderSidebarContent(false)}
           </div>
           <div
             className="flex-1 bg-black/40"

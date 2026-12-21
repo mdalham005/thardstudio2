@@ -7,6 +7,7 @@ import { DynamicIcon } from '../components/Icons.tsx';
 import { RichMarkdown } from '../components/RichContent.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import { applySeoHead } from '../lib/seoHead.ts';
+import { buildWebPageBreadcrumbJsonLdGraph } from '../lib/structuredData.ts';
 import { trackPublicVisit } from '../lib/trackVisit.ts';
 import type {
   AppChangelogItem,
@@ -39,12 +40,28 @@ export function ChangelogPage() {
       setSiteSettings(d.siteSettings);
       setCustomPages(d.customPages || []);
       setApps(d.apps || []);
+      const title = `App Changelogs — ${d.siteSettings.brandName}`;
+      const description = `Release history, version notes, and updates across ${d.siteSettings.brandName} apps.`;
+      const origin = window.location.origin;
       applySeoHead({
-        title: `App Changelogs — ${d.siteSettings.brandName}`,
-        description: `Release history, version notes, and updates across ${d.siteSettings.brandName} apps.`,
+        title,
+        description,
+        image: d.siteSettings.logoUrl || undefined,
+        imageAlt: title,
         url: '/changelog',
         type: 'website',
         siteName: d.siteSettings.brandName,
+        jsonLd: buildWebPageBreadcrumbJsonLdGraph({
+          origin,
+          siteName: d.siteSettings.brandName,
+          title,
+          description,
+          pageUrl: `${origin}/changelog`,
+          crumbs: [
+            { name: d.siteSettings.brandName, url: `${origin}/` },
+            { name: 'Changelog', url: `${origin}/changelog` },
+          ],
+        }),
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong');

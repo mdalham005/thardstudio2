@@ -14,6 +14,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useAuth } from '../../lib/authContext.tsx';
+import { buildRecommendedRobotsTxt } from '../../lib/robotsTxt.ts';
 import { applySiteFavicon } from '../../lib/seoHead.ts';
 import type { NotificationSettings, SiteSettings } from '../../types/cms.ts';
 import { MediaPickerModal } from './MediaModule.tsx';
@@ -612,10 +613,10 @@ export function SiteSettingsModule() {
           </div>
           <textarea
             id="site-robots-txt"
-            rows={4}
+            rows={6}
             value={form.robotsTxt || ''}
             onChange={(e) => setForm({ ...form, robotsTxt: e.target.value })}
-            placeholder={`User-agent: *\nAllow: /\nAllow: /assets/\nAllow: /uploads/\nDisallow: /admin\nDisallow: /admin/\nDisallow: /api/\n\nSitemap: ${window.location.origin}/sitemap.xml`}
+            placeholder={buildRecommendedRobotsTxt(window.location.origin).trim()}
             className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 text-xs font-mono leading-relaxed outline-none focus:border-[#7c3aed]"
           />
         </div>

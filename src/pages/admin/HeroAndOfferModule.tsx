@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2, Plus, Save, Trash2 } from 'lucide-react';
+import { getAppDownloadLinks } from '../../components/AppsShowcaseSection.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
+import { buildAppOfferHeadline } from '../../lib/offerHelpers.ts';
 import type { AppItem, HeroSettings, OfferSettings } from '../../types/cms.ts';
 
 function toLocalDatetimeInput(iso?: string | null): string {
@@ -16,6 +18,8 @@ export function HeroAndOfferModule() {
   const [hero, setHero] = useState<HeroSettings | null>(null);
   const [offer, setOffer] = useState<OfferSettings | null>(null);
   const [apps, setApps] = useState<AppItem[]>([]);
+  const [useCustomOfferLink, setUseCustomOfferLink] = useState(false);
+  const [customLinkDraft, setCustomLinkDraft] = useState('');
   const [loading, setLoading] = useState(true);
   const [savingHero, setSavingHero] = useState(false);
   const [savingOffer, setSavingOffer] = useState(false);
@@ -38,9 +42,20 @@ export function HeroAndOfferModule() {
         .catch(() => []),
     ])
       .then(([h, o, a]) => {
+        const appList: AppItem[] = Array.isArray(a) ? a : [];
+        const normalizedOffer: OfferSettings = { ...o, appId: o?.appId ?? null };
+        const matchedApp = normalizedOffer.appId
+          ? appList.find((item) => item.id === normalizedOffer.appId)
+          : undefined;
+        const currentHref = (normalizedOffer.linkHref || '').trim();
+        const isCustom = Boolean(
+          matchedApp && currentHref && currentHref !== `/apps/${matchedApp.slug}`,
+        );
         setHero({ ...h, floatingCardAppId: h?.floatingCardAppId ?? null });
-        setOffer(o);
-        setApps(Array.isArray(a) ? a : []);
+        setOffer(normalizedOffer);
+        setApps(appList);
+        setUseCustomOfferLink(isCustom);
+        setCustomLinkDraft(isCustom ? currentHref : '');
       })
       .catch(() => setError('Failed to load hero & offer settings'))
       .finally(() => setLoading(false));
@@ -75,19 +90,30 @@ export function HeroAndOfferModule() {
     setMessage(null);
     setError(null);
     try {
+      const selectedApp = offer.appId ? apps.find((a) => a.id === offer.appId) : undefined;
+      const effectiveHref = selectedApp
+        ? useCustomOfferLink
+          ? offer.linkHref.trim()
+          : `/apps/${selectedApp.slug}`
+        : offer.linkHref.trim();
       const res = await authFetch('/api/admin/offer', {
         method: 'PUT',
         body: JSON.stringify({
           enabled: offer.enabled,
+          appId: offer.appId ?? null,
           text: offer.text,
-          linkLabel: offer.linkLabel,
-          linkHref: offer.linkHref,
+          linkLabel: offer.linkLabel || 'Get the app',
+          linkHref: effectiveHref,
           endsAt: offer.endsAt || null,
         }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to save offer bar');
-      setOffer(json);
+      const savedOffer: OfferSettings = { ...json, appId: json?.appId ?? null };
+      setOffer(savedOffer);
+      if (selectedApp && savedOffer.linkHref && savedOffer.linkHref !== `/apps/${selectedApp.slug}`) {
+        setCustomLinkDraft(savedOffer.linkHref);
+      }
       setMessage('Offer bar updated.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Save failed');
@@ -122,94 +148,251 @@ export function HeroAndOfferModule() {
       )}
 
       {/* Offer Bar Editor */}
-      <form onSubmit={saveOffer} className="rounded-2xl border border-neutral-200 bg-white p-6 space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="font-display text-base font-bold text-neutral-950">Offer Bar</h2>
-            <p className="text-xs text-neutral-500">
-              Centered announcement strip right below the hero with optional countdown.
-            </p>
-          </div>
-          <label className="inline-flex items-center gap-2 text-sm font-medium cursor-pointer">
-            <input
-              type="checkbox"
-              checked={offer.enabled}
-              onChange={(e) => setOffer({ ...offer, enabled: e.target.checked })}
-              className="w-4 h-4 accent-[#7c3aed]"
-            />
-            <span>Enabled</span>
-          </label>
-        </div>
+      {(() => {
+        const selectedOfferApp = offer.appId
+          ? apps.find((a) => a.id === offer.appId)
+          : undefined;
+        const autoOfferHeadline = selectedOfferApp
+          ? buildAppOfferHeadline(selectedOfferApp)
+          : '';
+        return (
+          <form onSubmit={saveOffer} className="rounded-2xl border border-neutral-200 bg-white p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-display text-base font-bold text-neutral-950">Offer Bar</h2>
+                <p className="text-xs text-neutral-500">
+                  Centered announcement strip right below the hero with optional countdown.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 text-sm font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={offer.enabled}
+                  onChange={(e) => setOffer({ ...offer, enabled: e.target.checked })}
+                  className="w-4 h-4 accent-[#7c3aed]"
+                />
+                <span>Enabled</span>
+              </label>
+            </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="md:col-span-2">
-            <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
-              Announcement Text
-            </label>
-            <input
-              type="text"
-              required
-              value={offer.text}
-              onChange={(e) => setOffer({ ...offer, text: e.target.value })}
-              className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
-              Link Label
-            </label>
-            <input
-              type="text"
-              required
-              value={offer.linkLabel}
-              onChange={(e) => setOffer({ ...offer, linkLabel: e.target.value })}
-              className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
-              Link URL
-            </label>
-            <input
-              type="text"
-              required
-              value={offer.linkHref}
-              onChange={(e) => setOffer({ ...offer, linkHref: e.target.value })}
-              className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm font-mono"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
-              Countdown End Date (optional)
-            </label>
-            <input
-              type="datetime-local"
-              value={toLocalDatetimeInput(offer.endsAt)}
-              onChange={(e) => {
-                const raw = e.target.value;
-                if (!raw) {
-                  setOffer({ ...offer, endsAt: null });
-                  return;
-                }
-                const parsed = new Date(raw);
-                if (!Number.isNaN(parsed.getTime())) {
-                  setOffer({ ...offer, endsAt: parsed.toISOString() });
-                }
-              }}
-              className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm font-mono"
-            />
-          </div>
-        </div>
+            <div>
+              <label
+                htmlFor="offer-bar-app"
+                className="block text-xs font-semibold text-neutral-700 mb-1.5"
+              >
+                App shown in Offer Bar (from App Manager)
+              </label>
+              <select
+                id="offer-bar-app"
+                value={offer.appId ?? ''}
+                onChange={(e) => {
+                  const nextId = e.target.value ? Number(e.target.value) : null;
+                  if (nextId) {
+                    const picked = apps.find((a) => a.id === nextId);
+                    setUseCustomOfferLink(false);
+                    setOffer({
+                      ...offer,
+                      appId: nextId,
+                      text: '',
+                      linkHref: picked ? `/apps/${picked.slug}` : offer.linkHref,
+                    });
+                  } else {
+                    setUseCustomOfferLink(false);
+                    setOffer({
+                      ...offer,
+                      appId: null,
+                      text: offer.text.trim() ? offer.text : autoOfferHeadline,
+                    });
+                  }
+                }}
+                className="w-full md:max-w-md px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+              >
+                <option value="">Custom announcement (manual)</option>
+                {apps.map((app) => (
+                  <option key={app.id} value={app.id}>
+                    {(app.name?.trim() || app.slug) + (app.visible ? '' : ' (hidden)')}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-        <button
-          type="submit"
-          disabled={savingOffer}
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 cursor-pointer"
-        >
-          {savingOffer ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-          <span>Save Offer Bar</span>
-        </button>
-      </form>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="md:col-span-2">
+                <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                  Announcement Text
+                </label>
+                <input
+                  type="text"
+                  required={!offer.appId}
+                  value={offer.text}
+                  placeholder={
+                    selectedOfferApp
+                      ? `Optional override (leave blank for "${autoOfferHeadline}")`
+                      : 'Enter announcement text...'
+                  }
+                  onChange={(e) => setOffer({ ...offer, text: e.target.value })}
+                  className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
+                />
+                {selectedOfferApp && (
+                  <p className="text-[11px] text-neutral-500 mt-1">
+                    Leave blank to automatically show {selectedOfferApp.name?.trim() || selectedOfferApp.slug}&apos;s latest release &amp; summary.
+                  </p>
+                )}
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                  Link Label
+                </label>
+                <input
+                  type="text"
+                  required={!offer.appId}
+                  value={offer.linkLabel}
+                  placeholder={offer.appId ? 'Get the app' : ''}
+                  onChange={(e) => setOffer({ ...offer, linkLabel: e.target.value })}
+                  className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
+                />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <label className="block text-xs font-semibold text-neutral-700">
+                    Link URL
+                  </label>
+                  {selectedOfferApp && (
+                    <div
+                      role="group"
+                      aria-label="Offer bar link mode"
+                      className="inline-flex rounded-lg border border-neutral-200 bg-neutral-50 p-0.5 text-[11px] font-semibold"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (useCustomOfferLink) {
+                            setCustomLinkDraft(offer.linkHref);
+                          }
+                          setUseCustomOfferLink(false);
+                          setOffer({ ...offer, linkHref: `/apps/${selectedOfferApp.slug}` });
+                        }}
+                        className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                          !useCustomOfferLink
+                            ? 'bg-white text-neutral-950 shadow-xs'
+                            : 'text-neutral-500 hover:text-neutral-800'
+                        }`}
+                      >
+                        App Page URL
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUseCustomOfferLink(true);
+                          const isDefaultSlug =
+                            !offer.linkHref.trim() ||
+                            offer.linkHref.trim() === `/apps/${selectedOfferApp.slug}`;
+                          setOffer({
+                            ...offer,
+                            linkHref: isDefaultSlug ? customLinkDraft : offer.linkHref,
+                          });
+                        }}
+                        className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                          useCustomOfferLink
+                            ? 'bg-white text-neutral-950 shadow-xs'
+                            : 'text-neutral-500 hover:text-neutral-800'
+                        }`}
+                      >
+                        Custom Link
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {selectedOfferApp && !useCustomOfferLink ? (
+                  <>
+                    <input
+                      type="text"
+                      disabled
+                      value={`/apps/${selectedOfferApp.slug}`}
+                      className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm font-mono bg-neutral-50 text-neutral-500 cursor-not-allowed"
+                    />
+                    <p className="text-[11px] text-neutral-500 mt-1">
+                      Using the selected app&apos;s page link (switch to Custom Link to use Play Store or another URL)
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <input
+                      type="text"
+                      required
+                      value={offer.linkHref}
+                      placeholder={
+                        selectedOfferApp
+                          ? 'https://play.google.com/store/apps/... or /path'
+                          : '#apps or https://...'
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (selectedOfferApp) {
+                          setCustomLinkDraft(val);
+                        }
+                        setOffer({ ...offer, linkHref: val });
+                      }}
+                      className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm font-mono"
+                    />
+                    {selectedOfferApp && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        {getAppDownloadLinks(selectedOfferApp).map((btn, bIdx) => (
+                          <button
+                            key={bIdx}
+                            type="button"
+                            onClick={() => {
+                              setCustomLinkDraft(btn.url);
+                              setOffer({ ...offer, linkHref: btn.url });
+                            }}
+                            className="px-2 py-1 rounded-lg border border-neutral-200 bg-neutral-50 hover:border-[#7c3aed]/40 hover:bg-[#faf8ff] text-[11px] font-medium text-neutral-700 cursor-pointer"
+                          >
+                            Use {btn.label || btn.iconKey}
+                          </button>
+                        ))}
+                        <span className="text-[11px] text-neutral-500">
+                          Overrides the app page URL when active
+                        </span>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                  Countdown End Date (optional)
+                </label>
+                <input
+                  type="datetime-local"
+                  value={toLocalDatetimeInput(offer.endsAt)}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (!raw) {
+                      setOffer({ ...offer, endsAt: null });
+                      return;
+                    }
+                    const parsed = new Date(raw);
+                    if (!Number.isNaN(parsed.getTime())) {
+                      setOffer({ ...offer, endsAt: parsed.toISOString() });
+                    }
+                  }}
+                  className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm font-mono"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingOffer}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 cursor-pointer"
+            >
+              {savingOffer ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+              <span>Save Offer Bar</span>
+            </button>
+          </form>
+        );
+      })()}
 
       {/* Hero Editor */}
       <form onSubmit={saveHero} className="rounded-2xl border border-neutral-200 bg-white p-6 space-y-5">

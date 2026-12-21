@@ -4,6 +4,7 @@ import { ArrowLeft, Mail, ShieldCheck, Trash2 } from 'lucide-react';
 import { RichContent } from '../components/RichContent.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import { applySeoHead } from '../lib/seoHead.ts';
+import { buildWebPageBreadcrumbJsonLdGraph } from '../lib/structuredData.ts';
 import { trackPublicVisit } from '../lib/trackVisit.ts';
 import type { AppItem, CustomPage, PublicSiteData, SiteSettings } from '../types/cms.ts';
 import { NotFoundContent } from './NotFoundPage.tsx';
@@ -95,12 +96,30 @@ export function AppLegalPage() {
         ? `Privacy policy for ${appName} by ${brandName}.`
         : `Account and data deletion information for ${appName}.`;
 
+    const pathSuffix = matchedMode === 'privacy' ? privacySlug : dataDeletionSlug;
+    const origin = window.location.origin;
+    const pageUrl = `${origin}/apps/${encodeURIComponent(app.slug)}/${encodeURIComponent(pathSuffix)}`;
     applySeoHead({
       title,
       description,
-      url: `/apps/${app.slug}/${matchedMode === 'privacy' ? privacySlug : dataDeletionSlug}`,
+      image: app.featureImageUrl || app.iconUrl || undefined,
+      imageAlt: title,
+      url: `/apps/${app.slug}/${pathSuffix}`,
       type: 'website',
       siteName: brandName,
+      jsonLd: buildWebPageBreadcrumbJsonLdGraph({
+        origin,
+        siteName: brandName,
+        title,
+        description,
+        pageUrl,
+        crumbs: [
+          { name: brandName, url: `${origin}/` },
+          { name: 'Apps', url: `${origin}/apps` },
+          { name: appName, url: `${origin}/apps/${encodeURIComponent(app.slug)}` },
+          { name: matchedMode === 'privacy' ? 'Privacy Policy' : 'Account & Data Deletion', url: pageUrl },
+        ],
+      }),
     });
   }, [app, matchedMode, privacySlug, dataDeletionSlug, siteSettings]);
 

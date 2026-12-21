@@ -3,6 +3,7 @@ export interface SeoHeadInput {
   description: string;
   keywords?: string[];
   image?: string;
+  imageAlt?: string;
   url?: string;
   type?: 'website' | 'article';
   siteName?: string;
@@ -148,7 +149,9 @@ export function applySeoHead(input: SeoHeadInput) {
   upsertMeta(
     'name',
     'robots',
-    input.noIndex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large',
+    input.noIndex
+      ? 'noindex, nofollow'
+      : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
   );
 
   if (resolvedUrl) {
@@ -156,18 +159,27 @@ export function applySeoHead(input: SeoHeadInput) {
     upsertMeta('property', 'og:url', resolvedUrl);
   }
 
+  upsertMeta('property', 'og:locale', 'en_US');
   upsertMeta('property', 'og:type', input.type || 'website');
   if (input.siteName) {
     upsertMeta('property', 'og:site_name', input.siteName);
   }
 
   if (resolvedImage) {
+    const imgAlt = (input.imageAlt || title || input.siteName || '').trim();
     upsertMeta('property', 'og:image', resolvedImage);
     upsertMeta('name', 'twitter:image', resolvedImage);
+    if (imgAlt) {
+      upsertMeta('property', 'og:image:alt', imgAlt);
+      upsertMeta('name', 'twitter:image:alt', imgAlt);
+    }
     upsertMeta('name', 'twitter:card', 'summary_large_image');
   } else {
     removeMeta('property', 'og:image');
+    removeMeta('property', 'og:image:alt');
     removeMeta('name', 'twitter:image');
+    removeMeta('name', 'twitter:image:alt');
+    upsertMeta('name', 'twitter:card', 'summary');
   }
 
   if (input.type === 'article') {

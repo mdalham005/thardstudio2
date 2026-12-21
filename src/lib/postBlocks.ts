@@ -25,6 +25,7 @@ export interface TextPostBlock {
   body: string;
   fontSize: 'sm' | 'base' | 'lg';
   style: BlockSpacingStyle;
+  hidden?: boolean;
 }
 
 export interface ImagePostBlock {
@@ -38,6 +39,7 @@ export interface ImagePostBlock {
   imageRounded: number;
   shadow: 'none' | 'sm' | 'md' | 'lg';
   style: BlockSpacingStyle;
+  hidden?: boolean;
 }
 
 export interface ImageTextPostBlock {
@@ -55,6 +57,7 @@ export interface ImageTextPostBlock {
   gap: number;
   imageRounded: number;
   style: BlockSpacingStyle;
+  hidden?: boolean;
 }
 
 export interface QuotePostBlock {
@@ -64,6 +67,7 @@ export interface QuotePostBlock {
   author: string;
   accent: 'orange' | 'purple' | 'dark' | 'minimal';
   style: BlockSpacingStyle;
+  hidden?: boolean;
 }
 
 export interface CtaPostBlock {
@@ -75,6 +79,7 @@ export interface CtaPostBlock {
   buttonUrl: string;
   buttonAlign: 'left' | 'center' | 'right';
   style: BlockSpacingStyle;
+  hidden?: boolean;
 }
 
 export interface DividerPostBlock {
@@ -83,6 +88,7 @@ export interface DividerPostBlock {
   variant: 'line' | 'dots' | 'space';
   height: number;
   style: BlockSpacingStyle;
+  hidden?: boolean;
 }
 
 export interface HtmlPostBlock {
@@ -90,6 +96,7 @@ export interface HtmlPostBlock {
   type: 'html';
   html: string;
   style: BlockSpacingStyle;
+  hidden?: boolean;
 }
 
 export interface GridColumnItem {
@@ -124,6 +131,63 @@ export interface ColumnsPostBlock {
   equalHeight: boolean;
   items: GridColumnItem[];
   style: BlockSpacingStyle;
+  hidden?: boolean;
+}
+
+export type CodeLanguage =
+  | 'dart'
+  | 'javascript'
+  | 'typescript'
+  | 'python'
+  | 'php'
+  | 'html'
+  | 'css'
+  | 'java'
+  | 'kotlin'
+  | 'sql'
+  | 'json'
+  | 'xml'
+  | 'bash'
+  | 'yaml'
+  | 'plaintext';
+
+export const CODE_LANGUAGE_OPTIONS: ReadonlyArray<{ value: CodeLanguage; label: string }> = [
+  { value: 'dart', label: 'Dart' },
+  { value: 'javascript', label: 'JavaScript' },
+  { value: 'typescript', label: 'TypeScript' },
+  { value: 'python', label: 'Python' },
+  { value: 'php', label: 'PHP' },
+  { value: 'html', label: 'HTML' },
+  { value: 'css', label: 'CSS' },
+  { value: 'java', label: 'Java' },
+  { value: 'kotlin', label: 'Kotlin' },
+  { value: 'sql', label: 'SQL' },
+  { value: 'json', label: 'JSON' },
+  { value: 'xml', label: 'XML' },
+  { value: 'bash', label: 'Bash / Shell' },
+  { value: 'yaml', label: 'YAML' },
+  { value: 'plaintext', label: 'Plain Text' },
+];
+
+export interface CodePostBlock {
+  id: string;
+  type: 'code';
+  language: CodeLanguage;
+  title?: string;
+  code: string;
+  showLineNumbers: boolean;
+  style: BlockSpacingStyle;
+  hidden?: boolean;
+}
+
+export interface PromptPostBlock {
+  id: string;
+  type: 'prompt';
+  title: string;
+  description: string;
+  prompt: string;
+  style: BlockSpacingStyle;
+  hidden?: boolean;
 }
 
 export type PostBlock =
@@ -134,7 +198,9 @@ export type PostBlock =
   | CtaPostBlock
   | DividerPostBlock
   | HtmlPostBlock
-  | ColumnsPostBlock;
+  | ColumnsPostBlock
+  | CodePostBlock
+  | PromptPostBlock;
 
 export interface PostPageStyle {
   containerWidth: 'narrow' | 'medium' | 'wide' | 'full';
@@ -149,6 +215,11 @@ export interface PostPageStyle {
   coverRounded: 'none' | 'md' | 'xl' | '2xl';
 }
 
+export interface PostFaqItem {
+  question: string;
+  answer: string;
+}
+
 export interface PostSeoMeta {
   coverAlt: string;
   labels: string[];
@@ -158,6 +229,15 @@ export interface PostSeoMeta {
   showLabelsPublic?: boolean;
   showExcerptPublic?: boolean;
   showAuthorPublic?: boolean;
+  metaTitle?: string;
+  focusKeyword?: string;
+  secondaryKeywords?: string[];
+  ogTitle?: string;
+  ogDescription?: string;
+  faqs?: PostFaqItem[];
+  showFaqsPublic?: boolean;
+  originalPrompt?: string;
+  optimizedPrompt?: string;
 }
 
 export interface PostDocumentV2 {
@@ -335,6 +415,25 @@ export function makeDefaultBlock(type: PostBlock['type']): PostBlock {
         items: [makeDefaultGridCell(1), makeDefaultGridCell(2)],
         style: { ...DEFAULT_BLOCK_STYLE },
       };
+    case 'code':
+      return {
+        id,
+        type: 'code',
+        language: 'javascript',
+        title: '',
+        code: `function greetUser(name) {\n  const message = \`Hello, \${name}!\`;\n  console.log(message);\n  return message;\n}\n\ngreetUser('Thard Studio');`,
+        showLineNumbers: true,
+        style: { ...DEFAULT_BLOCK_STYLE },
+      };
+    case 'prompt':
+      return {
+        id,
+        type: 'prompt',
+        title: 'Blog Outline Prompt',
+        description: 'Paste this into your AI assistant and replace the bracketed topic.',
+        prompt: `Act as a senior technical writer.\nCreate a clear, structured outline for a practical guide about [YOUR TOPIC].\n\nInclude:\n- A compelling introduction\n- 4 actionable H2 sections\n- 3 frequently asked questions\n- A concise takeaway conclusion`,
+        style: { ...DEFAULT_BLOCK_STYLE },
+      };
   }
 }
 
@@ -461,6 +560,16 @@ function normalizeStringList(raw: unknown, maxItems = 20): string[] {
 }
 
 export function normalizePostMeta(raw: Partial<PostSeoMeta> | undefined): PostSeoMeta {
+  const rawFaqs = Array.isArray(raw?.faqs) ? raw.faqs : [];
+  const faqs: PostFaqItem[] = rawFaqs
+    .filter((f): f is PostFaqItem => Boolean(f && typeof f === 'object'))
+    .map((f) => ({
+      question: String(f.question || '').trim().slice(0, 240),
+      answer: String(f.answer || '').trim().slice(0, 800),
+    }))
+    .filter((f) => f.question && f.answer)
+    .slice(0, 12);
+
   return {
     coverAlt: typeof raw?.coverAlt === 'string' ? raw.coverAlt.trim().slice(0, 220) : '',
     labels: normalizeStringList(raw?.labels, 10),
@@ -470,6 +579,15 @@ export function normalizePostMeta(raw: Partial<PostSeoMeta> | undefined): PostSe
     showLabelsPublic: Boolean(raw?.showLabelsPublic),
     showExcerptPublic: raw?.showExcerptPublic !== false,
     showAuthorPublic: raw?.showAuthorPublic === true,
+    metaTitle: typeof raw?.metaTitle === 'string' ? raw.metaTitle.trim().slice(0, 140) : '',
+    focusKeyword: typeof raw?.focusKeyword === 'string' ? raw.focusKeyword.trim().slice(0, 100) : '',
+    secondaryKeywords: normalizeStringList(raw?.secondaryKeywords, 15),
+    ogTitle: typeof raw?.ogTitle === 'string' ? raw.ogTitle.trim().slice(0, 140) : '',
+    ogDescription: typeof raw?.ogDescription === 'string' ? raw.ogDescription.trim().slice(0, 300) : '',
+    faqs,
+    showFaqsPublic: raw?.showFaqsPublic !== false,
+    originalPrompt: typeof raw?.originalPrompt === 'string' ? raw.originalPrompt.slice(0, 4000) : '',
+    optimizedPrompt: typeof raw?.optimizedPrompt === 'string' ? raw.optimizedPrompt.slice(0, 6000) : '',
   };
 }
 
@@ -495,6 +613,7 @@ export function parsePostDocument(rawContent: string): PostDocumentV2 | null {
               body: String(blk.body || ''),
               fontSize: blk.fontSize === 'sm' || blk.fontSize === 'lg' ? blk.fontSize : 'base',
               style,
+              hidden: Boolean((blk as PostBlock).hidden),
             };
           }
           if (blk.type === 'image') {
@@ -515,6 +634,7 @@ export function parsePostDocument(rawContent: string): PostDocumentV2 | null {
                   ? blk.shadow
                   : 'sm',
               style,
+              hidden: Boolean((blk as PostBlock).hidden),
             };
           }
           if (blk.type === 'image_text') {
@@ -547,6 +667,7 @@ export function parsePostDocument(rawContent: string): PostDocumentV2 | null {
               gap: clampNum(blk.gap, 8, 64, 24),
               imageRounded: clampNum(blk.imageRounded, 0, 40, 16),
               style,
+              hidden: Boolean((blk as PostBlock).hidden),
             };
           }
           if (blk.type === 'quote') {
@@ -560,6 +681,7 @@ export function parsePostDocument(rawContent: string): PostDocumentV2 | null {
                   ? blk.accent
                   : 'orange',
               style,
+              hidden: Boolean((blk as PostBlock).hidden),
             };
           }
           if (blk.type === 'cta') {
@@ -575,6 +697,7 @@ export function parsePostDocument(rawContent: string): PostDocumentV2 | null {
                   ? blk.buttonAlign
                   : 'left',
               style,
+              hidden: Boolean((blk as PostBlock).hidden),
             };
           }
           if (blk.type === 'divider') {
@@ -584,6 +707,7 @@ export function parsePostDocument(rawContent: string): PostDocumentV2 | null {
               variant: blk.variant === 'dots' || blk.variant === 'space' ? blk.variant : 'line',
               height: clampNum(blk.height, 8, 120, 32),
               style,
+              hidden: Boolean((blk as PostBlock).hidden),
             };
           }
           if (blk.type === 'html') {
@@ -592,6 +716,7 @@ export function parsePostDocument(rawContent: string): PostDocumentV2 | null {
               type: 'html',
               html: String(blk.html || ''),
               style,
+              hidden: Boolean((blk as PostBlock).hidden),
             };
           }
           if (blk.type === 'columns') {
@@ -642,6 +767,33 @@ export function parsePostDocument(rawContent: string): PostDocumentV2 | null {
               equalHeight: blk.equalHeight !== false,
               items: items.length > 0 ? items : [makeDefaultGridCell(1), makeDefaultGridCell(2)],
               style,
+              hidden: Boolean((blk as PostBlock).hidden),
+            };
+          }
+          if (blk.type === 'code') {
+            const validLangs = new Set<string>(CODE_LANGUAGE_OPTIONS.map((o) => o.value));
+            const rawLang = typeof blk.language === 'string' ? blk.language.toLowerCase() : 'plaintext';
+            const language = (validLangs.has(rawLang) ? rawLang : 'plaintext') as CodeLanguage;
+            return {
+              id,
+              type: 'code',
+              language,
+              title: typeof blk.title === 'string' ? blk.title.slice(0, 120) : '',
+              code: typeof blk.code === 'string' ? blk.code : '',
+              showLineNumbers: blk.showLineNumbers !== false,
+              style,
+              hidden: Boolean((blk as PostBlock).hidden),
+            };
+          }
+          if (blk.type === 'prompt') {
+            return {
+              id,
+              type: 'prompt',
+              title: typeof blk.title === 'string' ? blk.title.slice(0, 160) : '',
+              description: typeof blk.description === 'string' ? blk.description.slice(0, 400) : '',
+              prompt: typeof blk.prompt === 'string' ? blk.prompt : '',
+              style,
+              hidden: Boolean((blk as PostBlock).hidden),
             };
           }
           return null;
@@ -770,6 +922,7 @@ export function extractPlainSummary(rawContent: string): string {
   const doc = parsePostDocument(rawContent);
   if (!doc) return rawContent || '';
   return doc.blocks
+    .filter((b) => !b.hidden)
     .map((b) => {
       if (b.type === 'text') return `${b.heading} ${b.body}`;
       if (b.type === 'image_text') return `${b.heading} ${b.body}`;
@@ -779,10 +932,26 @@ export function extractPlainSummary(rawContent: string): string {
       if (b.type === 'columns') {
         return `${b.heading} ${b.items.map((it) => `${it.title} ${it.body}`).join(' ')}`;
       }
+      if (b.type === 'code') {
+        return `${b.title || ''} ${b.language}`;
+      }
+      if (b.type === 'prompt') {
+        return `${b.title} ${b.description} ${b.prompt}`;
+      }
       return '';
     })
     .join(' ')
     .trim();
+}
+
+export function extractVisibleFaqs(rawContent: string): PostFaqItem[] {
+  const doc = parsePostDocument(rawContent);
+  if (!doc || !doc.meta || doc.meta.showFaqsPublic === false) return [];
+  const hasHiddenFaqBlock = doc.blocks.some(
+    (b) => b.hidden && b.type === 'text' && /\bfaq\b|\bfrequently asked\b/i.test(b.heading),
+  );
+  if (hasHiddenFaqBlock && (!doc.meta.faqs || doc.meta.faqs.length === 0)) return [];
+  return Array.isArray(doc.meta.faqs) ? doc.meta.faqs.filter((f) => f.question && f.answer) : [];
 }
 
 export interface HeadingOutlineItem {
@@ -844,6 +1013,7 @@ export function extractContentHeadings(rawContent: string): HeadingOutlineItem[]
   }
 
   for (const block of doc.blocks) {
+    if (block.hidden) continue;
     if (block.type === 'text') {
       if (block.heading.trim()) {
         const text = block.heading.trim();

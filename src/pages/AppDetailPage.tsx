@@ -27,6 +27,7 @@ import { ShareControl } from '../components/ShareControl.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import { sizedImageUrl } from '../lib/imageUrl.ts';
 import { applySeoHead } from '../lib/seoHead.ts';
+import { buildAppDetailJsonLdGraph } from '../lib/structuredData.ts';
 import { parseVideoEmbed, type ParsedVideoEmbed } from '../lib/videoEmbed.ts';
 import type {
   AppItem,
@@ -115,62 +116,22 @@ export function AppDetailPage() {
       app.shortDescription?.trim() || `Download ${appName} from ${brandName}.`;
     const image =
       app.featureImageUrl?.trim() || app.screenshotsJson?.[0] || app.iconUrl || undefined;
-
     const origin = window.location.origin;
-    const isGame = (app.category || '').toLowerCase().includes('game');
-    const storeUrls = [app.playStoreUrl, app.appStoreUrl, ...(app.downloadLinksJson || []).map((l) => l.url)].filter(
-      (u): u is string => Boolean(u && u.trim()),
-    );
-    const osList: string[] = [];
-    if (app.playStoreUrl || storeUrls.some((u) => /play\.google|apkpure|uptodown|aptoide|softonic/i.test(u))) {
-      osList.push('Android');
-    }
-    if (app.appStoreUrl || storeUrls.some((u) => /apps\.apple\.com|itunes\.apple/i.test(u))) {
-      osList.push('iOS');
-    }
-    const screenshots = (app.screenshotsJson || []).filter((s) => Boolean(s && s.trim()));
 
     applySeoHead({
-      title: `${appName} — ${brandName}`,
+      title: `${appName}${app.category ? ` — ${app.category}` : ''} | ${brandName}`,
       description,
       image,
+      imageAlt: appName,
       url: `/apps/${app.slug}`,
       type: 'website',
       siteName: brandName,
-      jsonLd: {
-        '@context': 'https://schema.org',
-        '@graph': [
-          {
-            '@type': isGame ? 'GameApplication' : 'MobileApplication',
-            name: appName,
-            applicationCategory: app.category || (isGame ? 'GameApplication' : 'UtilitiesApplication'),
-            operatingSystem: osList.length > 0 ? osList.join(', ') : 'Android, iOS',
-            description,
-            url: `${origin}/apps/${app.slug}`,
-            image: app.featureImageUrl?.trim() || app.iconUrl || undefined,
-            ...(screenshots.length > 0 ? { screenshot: screenshots.slice(0, 6) } : {}),
-            ...(storeUrls.length > 0 ? { downloadUrl: storeUrls[0] } : {}),
-            offers: {
-              '@type': 'Offer',
-              price: '0',
-              priceCurrency: 'USD',
-            },
-            publisher: {
-              '@type': 'Organization',
-              name: brandName,
-              url: origin,
-            },
-          },
-          {
-            '@type': 'BreadcrumbList',
-            itemListElement: [
-              { '@type': 'ListItem', position: 1, name: 'Home', item: origin },
-              { '@type': 'ListItem', position: 2, name: 'Apps', item: `${origin}/apps` },
-              { '@type': 'ListItem', position: 3, name: appName, item: `${origin}/apps/${app.slug}` },
-            ],
-          },
-        ],
-      },
+      jsonLd: buildAppDetailJsonLdGraph({
+        origin,
+        siteName: brandName,
+        app,
+        canonicalUrl: `${origin}/apps/${encodeURIComponent(app.slug)}`,
+      }),
     });
   }, [detail, siteSettings]);
 

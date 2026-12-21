@@ -7,6 +7,7 @@ import { HorizontalScrollStrip } from '../components/HorizontalScrollStrip.tsx';
 import { DynamicIcon } from '../components/Icons.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import { applySeoHead } from '../lib/seoHead.ts';
+import { buildBlogCollectionJsonLdGraph } from '../lib/structuredData.ts';
 import { trackPublicVisit } from '../lib/trackVisit.ts';
 import type { AppItem, BlogPost, CustomPage, PublicSiteData, SiteSettings } from '../types/cms.ts';
 
@@ -69,14 +70,6 @@ export function BlogListPage() {
         setSiteSettings(d.siteSettings);
         setCustomPages(d.customPages || []);
         setApps(d.apps || []);
-        applySeoHead({
-          title: `Blog — ${d.siteSettings.brandName}`,
-          description:
-            'Stories on mobile product design, everyday software craft, and updates across our app suite.',
-          url: '/blog',
-          type: 'website',
-          siteName: d.siteSettings.brandName,
-        });
       })
       .catch(() => {});
 
@@ -86,6 +79,37 @@ export function BlogListPage() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!siteSettings) return;
+    const title = `Blog — ${siteSettings.brandName}`;
+    const desc =
+      'Stories on mobile product design, everyday software craft, and updates across our app suite.';
+    const origin = window.location.origin;
+    applySeoHead({
+      title,
+      description: desc,
+      image: siteSettings.logoUrl || undefined,
+      imageAlt: title,
+      url: '/blog',
+      type: 'website',
+      siteName: siteSettings.brandName,
+      jsonLd: buildBlogCollectionJsonLdGraph({
+        origin,
+        siteName: siteSettings.brandName,
+        title,
+        description: desc,
+        pageUrl: `${origin}/blog`,
+        posts: posts.map((p) => ({
+          slug: p.slug,
+          title: p.title,
+          excerpt: p.excerpt,
+          parentSlug: p.parentSlug || null,
+        })),
+        breadcrumbName: 'Blog',
+      }),
+    });
+  }, [siteSettings, posts]);
 
   useEffect(() => {
     let active = true;

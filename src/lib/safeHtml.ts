@@ -159,9 +159,9 @@ const DEFAULT_TAG_CLASSES: Record<string, string> = {
 
 function isSafeHtmlUrl(raw: string, allowDataImage = false): boolean {
   const val = raw.trim();
-  if (!val) return false;
+  if (!val || /[\u0000-\u001f\u007f]/.test(val)) return false;
   if (
-    (val.startsWith('/') && !val.startsWith('//')) ||
+    (val.startsWith('/') && !val.startsWith('//') && !val.startsWith('/\\')) ||
     val.startsWith('#') ||
     val.startsWith('mailto:')
   ) {
@@ -193,9 +193,12 @@ function parseSafeStyle(styleAttr: string | null): React.CSSProperties | undefin
     const rawVal = decl.slice(colonIdx + 1).trim();
     if (!rawProp || !rawVal) continue;
 
-    // Block CSS injection vectors (including whitespace/escape obfuscation)
+    // Block CSS injection vectors (including comments, whitespace, and escape obfuscation)
+    const strippedComments = rawVal.replace(/\/\*[\s\S]*?\*\//g, '');
     if (
-      /url\s*\(|expression\s*\(|javascript\s*:|@import|-moz-binding|behavior\s*:/i.test(rawVal) ||
+      rawVal.includes('/*') ||
+      rawVal.includes('*/') ||
+      /url\s*\(|expression\s*\(|javascript\s*:|@import|-moz-binding|behavior\s*:/i.test(strippedComments) ||
       rawVal.includes('\\')
     ) {
       continue;

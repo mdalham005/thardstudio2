@@ -138,6 +138,7 @@ export interface HeroSettings {
 export interface OfferSettings {
   id: number;
   enabled: boolean;
+  appId: number | null;
   text: string;
   linkLabel: string;
   linkHref: string;
@@ -269,7 +270,7 @@ export interface BlogPost {
   authorAvatar: string | null;
   seoTitle: string;
   seoDescription: string;
-  status: 'draft' | 'published' | 'scheduled';
+  status: 'draft' | 'published' | 'scheduled' | 'archived';
   publishedAt: string;
   createdAt: string;
   updatedAt: string;

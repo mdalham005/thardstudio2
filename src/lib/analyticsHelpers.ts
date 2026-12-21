@@ -128,6 +128,10 @@ export function extractPostSearchData(rawContent: string): ExtractedPostSearchDa
       for (const item of block.items || []) {
         chunks.push(item.title || '', item.body || '', item.alt || '');
       }
+    } else if (block.type === 'code') {
+      chunks.push(block.title || '', block.language || '');
+    } else if (block.type === 'prompt') {
+      chunks.push(block.title || '', block.description || '', block.prompt || '');
     }
   }
 

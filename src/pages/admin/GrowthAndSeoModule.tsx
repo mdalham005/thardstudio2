@@ -14,6 +14,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useAuth } from '../../lib/authContext.tsx';
+import { buildRecommendedRobotsTxt } from '../../lib/robotsTxt.ts';
 import type { BetaSubscriber, SiteSettings, UrlRedirect } from '../../types/cms.ts';
 
 export function GrowthAndSeoModule() {
@@ -205,10 +206,7 @@ export function GrowthAndSeoModule() {
   };
 
   const applyDefaultRobots = () => {
-    const origin = window.location.origin.replace(/\/$/, '');
-    setRobotsTxt(
-      `User-agent: *\nAllow: /\nAllow: /assets/\nAllow: /uploads/\nAllow: /api/public/\nDisallow: /admin\nDisallow: /admin/\nDisallow: /api/\n\nSitemap: ${origin}/sitemap.xml\n`,
-    );
+    setRobotsTxt(buildRecommendedRobotsTxt(window.location.origin));
   };
 
   if (loading) {
@@ -632,10 +630,10 @@ export function GrowthAndSeoModule() {
             </div>
             <textarea
               id="admin-robots-txt"
-              rows={5}
+              rows={8}
               value={robotsTxt}
               onChange={(e) => setRobotsTxt(e.target.value)}
-              placeholder={`User-agent: *\nAllow: /\nAllow: /assets/\nAllow: /uploads/\nAllow: /api/public/\nDisallow: /admin\nDisallow: /admin/\nDisallow: /api/\n\nSitemap: ${window.location.origin}/sitemap.xml`}
+              placeholder={buildRecommendedRobotsTxt(window.location.origin).trim()}
               className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 bg-neutral-50/50 text-xs font-mono leading-relaxed focus:bg-white focus:border-[#7c3aed] outline-none"
             />
           </div>
@@ -664,6 +662,24 @@ export function GrowthAndSeoModule() {
               className="inline-flex items-center gap-1 hover:text-[#7c3aed]"
             >
               <span>/rss.xml</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            <a
+              href="/llms.txt"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 hover:text-[#7c3aed]"
+            >
+              <span>/llms.txt</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            <a
+              href="/llms-full.txt"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 hover:text-[#7c3aed]"
+            >
+              <span>/llms-full.txt</span>
               <ExternalLink className="w-3 h-3" />
             </a>
           </div>

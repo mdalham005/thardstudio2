@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
-import type { OfferSettings } from '../types/cms.ts';
+import { resolveOfferDisplay } from '../lib/offerHelpers.ts';
+import type { AppItem, CustomPage, OfferSettings } from '../types/cms.ts';
+import { DynamicIcon } from './Icons.tsx';
 
 function formatCountdown(targetIso: string | null): string | null {
   if (!targetIso) return null;
@@ -17,7 +19,15 @@ function formatCountdown(targetIso: string | null): string | null {
   return `${days}d ${pad(hours)}h ${pad(mins)}m ${pad(secs)}s`;
 }
 
-export function OfferBar({ offer }: { offer: OfferSettings }) {
+export function OfferBar({
+  offer,
+  apps = [],
+  customPages = [],
+}: {
+  offer: OfferSettings;
+  apps?: AppItem[];
+  customPages?: CustomPage[];
+}) {
   const [countdown, setCountdown] = useState<string | null>(() =>
     formatCountdown(offer.endsAt),
   );
@@ -33,12 +43,15 @@ export function OfferBar({ offer }: { offer: OfferSettings }) {
 
   if (!offer.enabled) return null;
 
+  const resolved = resolveOfferDisplay(offer, apps, customPages);
+  if (!resolved.text) return null;
+
   const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
-    if (offer.linkHref.startsWith('#')) {
+    if (resolved.linkHref.startsWith('#')) {
       e.preventDefault();
-      if (offer.linkHref.length > 1) {
+      if (resolved.linkHref.length > 1) {
         try {
-          document.querySelector(offer.linkHref)?.scrollIntoView({ behavior: 'smooth' });
+          document.querySelector(resolved.linkHref)?.scrollIntoView({ behavior: 'smooth' });
         } catch {
           // Ignore invalid selector
         }
@@ -46,7 +59,9 @@ export function OfferBar({ offer }: { offer: OfferSettings }) {
     }
   };
 
-  const isInternalRoute = offer.linkHref.startsWith('/') && !offer.linkHref.startsWith('//');
+  const isInternalRoute =
+    resolved.linkHref.startsWith('/') && !resolved.linkHref.startsWith('//');
+  const isExternalHttp = /^https?:\/\//i.test(resolved.linkHref);
 
   const ctaClasses =
     'group inline-flex items-center gap-1 font-display text-xs sm:text-sm font-semibold text-[#7c3aed] hover:text-[#f58a4f] transition-colors whitespace-nowrap shrink-0';
@@ -54,11 +69,32 @@ export function OfferBar({ offer }: { offer: OfferSettings }) {
   return (
     <div className="w-full bg-[#faf8ff] border-b border-[#ece7f7] px-4 sm:px-6 py-2.5 sm:py-3">
       <div className="max-w-[1400px] mx-auto flex flex-col sm:flex-row sm:flex-wrap items-center justify-center gap-1.5 sm:gap-x-3 sm:gap-y-1 text-center">
-        <p className="text-[13px] sm:text-sm font-medium text-neutral-800 leading-snug text-balance max-w-[42ch] sm:max-w-none">
-          {offer.text}
-        </p>
+        <div className="inline-flex items-center justify-center gap-2 min-w-0">
+          {resolved.selectedApp && (
+            resolved.selectedApp.iconUrl ? (
+              <img
+                src={resolved.selectedApp.iconUrl}
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                className="w-5 h-5 rounded-md object-cover shrink-0 ring-1 ring-black/[0.06]"
+              />
+            ) : (
+              <span
+                aria-hidden="true"
+                className="w-5 h-5 rounded-md text-white inline-flex items-center justify-center shrink-0"
+                style={{ backgroundColor: resolved.selectedApp.accentColor || '#7c3aed' }}
+              >
+                <DynamicIcon name={resolved.selectedApp.iconKey} className="w-3 h-3" />
+              </span>
+            )
+          )}
+          <p className="text-[13px] sm:text-sm font-medium text-neutral-800 leading-snug text-balance max-w-[42ch] sm:max-w-none">
+            {resolved.text}
+          </p>
+        </div>
 
-        {(countdown || offer.linkLabel) && (
+        {(countdown || resolved.linkLabel) && (
           <div className="flex items-center justify-center gap-2.5 sm:gap-3 shrink-0">
             {countdown && (
               <>
@@ -71,13 +107,19 @@ export function OfferBar({ offer }: { offer: OfferSettings }) {
             )}
 
             {isInternalRoute ? (
-              <Link to={offer.linkHref} className={ctaClasses}>
-                <span>{offer.linkLabel}</span>
+              <Link to={resolved.linkHref} className={ctaClasses}>
+                <span>{resolved.linkLabel}</span>
                 <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform duration-200" />
               </Link>
             ) : (
-              <a href={offer.linkHref} onClick={handleClick} className={ctaClasses}>
-                <span>{offer.linkLabel}</span>
+              <a
+                href={resolved.linkHref}
+                onClick={handleClick}
+                target={isExternalHttp ? '_blank' : undefined}
+                rel={isExternalHttp ? 'noopener noreferrer' : undefined}
+                className={ctaClasses}
+              >
+                <span>{resolved.linkLabel}</span>
                 <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform duration-200" />
               </a>
             )}

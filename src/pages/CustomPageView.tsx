@@ -12,6 +12,7 @@ import { ShareControl } from '../components/ShareControl.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import { getCoverMaxHeightClass, getCoverSizeClass } from '../lib/postBlocks.ts';
 import { applySeoHead } from '../lib/seoHead.ts';
+import { buildBlogCollectionJsonLdGraph } from '../lib/structuredData.ts';
 import { NotFoundContent } from './NotFoundPage.tsx';
 import type { AppItem, BlogPost, CustomPage, PublicSiteData, SiteSettings } from '../types/cms.ts';
 
@@ -106,15 +107,35 @@ export function CustomPageView() {
 
   useEffect(() => {
     if (!pageData) return;
+    const brandName = siteSettings?.brandName || 'Thard Studio';
+    const title = pageData.seoTitle || pageData.title;
+    const description = pageData.seoDescription || pageData.subtitle;
+    const origin = window.location.origin;
+    const pageUrl = `${origin}/${encodeURIComponent(pageData.slug)}`;
     applySeoHead({
-      title: pageData.seoTitle || pageData.title,
-      description: pageData.seoDescription || pageData.subtitle,
-      image: pageData.coverImage || undefined,
+      title,
+      description,
+      image: pageData.coverImage || siteSettings?.logoUrl || undefined,
+      imageAlt: pageData.title,
       url: `/${pageData.slug}`,
       type: 'website',
-      siteName: siteSettings?.brandName || 'Thard Studio',
+      siteName: brandName,
+      jsonLd: buildBlogCollectionJsonLdGraph({
+        origin,
+        siteName: brandName,
+        title,
+        description,
+        pageUrl,
+        posts: posts.map((p) => ({
+          slug: p.slug,
+          title: p.title,
+          excerpt: p.excerpt,
+          parentSlug: pageData.slug,
+        })),
+        breadcrumbName: pageData.title,
+      }),
     });
-  }, [pageData, siteSettings]);
+  }, [pageData, siteSettings, posts]);
 
   if (!siteSettings) {
     return (

@@ -6,6 +6,7 @@ import { HorizontalScrollStrip } from '../components/HorizontalScrollStrip.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import { UpcomingAppsSection } from '../components/UpcomingAppsSection.tsx';
 import { applySeoHead } from '../lib/seoHead.ts';
+import { buildAppsDirectoryJsonLdGraph } from '../lib/structuredData.ts';
 import { trackPublicVisit } from '../lib/trackVisit.ts';
 import type {
   AppItem,
@@ -39,12 +40,22 @@ export function AppsPage() {
         setCustomPages(d.customPages || []);
         setApps(d.apps || []);
         setUpcomingApps(d.upcomingApps || []);
+        const desc = `Explore every mobile app crafted by ${d.siteSettings.brandName}.`;
+        const visibleApps = (d.apps || []).filter((a) => a.visible !== false);
         applySeoHead({
           title: `Apps — ${d.siteSettings.brandName}`,
-          description: `Explore every mobile app crafted by ${d.siteSettings.brandName}.`,
+          description: desc,
+          image: d.siteSettings.logoUrl || undefined,
+          imageAlt: `${d.siteSettings.brandName} Apps`,
           url: '/apps',
           type: 'website',
           siteName: d.siteSettings.brandName,
+          jsonLd: buildAppsDirectoryJsonLdGraph({
+            origin: window.location.origin,
+            siteName: d.siteSettings.brandName,
+            description: desc,
+            apps: visibleApps,
+          }),
         });
       })
       .catch((err) => {

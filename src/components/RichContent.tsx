@@ -9,11 +9,16 @@ import {
   parsePostDocument,
 } from '../lib/postBlocks.ts';
 import { renderSafeHtmlToReact } from '../lib/safeHtml.ts';
+import { CodeBlockView, PromptBlockView } from './CopyableBlocks.tsx';
 import { ResilientImage } from './ResilientImage.tsx';
 
 function isAllowedHref(href: string): boolean {
   const trimmed = href.trim();
-  if ((trimmed.startsWith('/') && !trimmed.startsWith('//')) || trimmed.startsWith('#')) {
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+  if (
+    (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.startsWith('/\\')) ||
+    trimmed.startsWith('#')
+  ) {
     return true;
   }
   try {
@@ -82,11 +87,12 @@ function renderInline(text: string, onDark = false): React.ReactNode[] {
     } else if (token.startsWith('[')) {
       const m = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token);
       if (m && isAllowedHref(m[2])) {
-        const isExternal = m[2].startsWith('http');
+        const href = m[2].trim();
+        const isExternal = /^https?:\/\//i.test(href);
         tokens.push(
           <a
             key={key++}
-            href={m[2]}
+            href={href}
             target={isExternal ? '_blank' : undefined}
             rel={isExternal ? 'noopener noreferrer' : undefined}
             className={`underline underline-offset-4 transition-colors ${
@@ -157,13 +163,14 @@ export function RichMarkdown({
 
     const imgMatch = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(line);
     if (imgMatch && isAllowedHref(imgMatch[2])) {
+      const imgSrc = imgMatch[2].trim();
       blocks.push(
         <figure
           key={blockKey++}
           className="my-5 overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-50"
         >
           <img
-            src={imgMatch[2]}
+            src={imgSrc}
             alt={imgMatch[1] || 'Article illustration'}
             referrerPolicy="no-referrer"
             className="w-full h-auto object-cover"
@@ -725,6 +732,31 @@ function renderBlock(
     );
   }
 
+  if (block.type === 'code') {
+    return (
+      <div key={block.id} style={wrapperStyle} className={borderClass}>
+        <CodeBlockView
+          language={block.language}
+          title={block.title}
+          code={block.code}
+          showLineNumbers={block.showLineNumbers}
+        />
+      </div>
+    );
+  }
+
+  if (block.type === 'prompt') {
+    return (
+      <div key={block.id} style={wrapperStyle} className={borderClass}>
+        <PromptBlockView
+          title={block.title}
+          description={block.description}
+          prompt={block.prompt}
+        />
+      </div>
+    );
+  }
+
   if (block.type === 'columns') {
     const gridColsClass =
       block.columns === 1
@@ -901,12 +933,13 @@ function renderBlock(
 
 export function PostBlocksView({ doc }: { doc: PostDocumentV2 }) {
   const nextHeadingId = createHeadingIdFactory();
+  const visibleBlocks = doc.blocks.filter((block) => !block.hidden);
   return (
     <div
       style={{ gap: `${doc.pageStyle.blockGap}px` }}
       className="flex flex-col w-full min-w-0 break-words"
     >
-      {doc.blocks.map((block) => renderBlock(block, nextHeadingId))}
+      {visibleBlocks.map((block) => renderBlock(block, nextHeadingId))}
     </div>
   );
 }

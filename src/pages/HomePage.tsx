@@ -23,6 +23,7 @@ import { Reveal } from '../components/Reveal.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import { UpcomingAppsSection } from '../components/UpcomingAppsSection.tsx';
 import { applySeoHead } from '../lib/seoHead.ts';
+import { buildHomeJsonLdGraph } from '../lib/structuredData.ts';
 import type { PublicSiteData } from '../types/cms.ts';
 
 export function HomePage() {
@@ -56,12 +57,26 @@ export function HomePage() {
         setData(payload);
         if (payload.faq.length > 0) setOpenFaqId(payload.faq[0].id);
         if (payload.siteSettings) {
+          const desc = payload.siteSettings.seoDescription || payload.siteSettings.description;
+          const visibleApps = (payload.apps || []).filter((a) => a.visible !== false);
           applySeoHead({
             title: payload.siteSettings.seoTitle || payload.siteSettings.brandName,
-            description: payload.siteSettings.seoDescription || payload.siteSettings.description,
+            description: desc,
+            image: payload.siteSettings.logoUrl || undefined,
+            imageAlt: payload.siteSettings.brandName,
             url: '/',
             type: 'website',
             siteName: payload.siteSettings.brandName,
+            jsonLd: buildHomeJsonLdGraph({
+              origin: window.location.origin,
+              siteName: payload.siteSettings.brandName,
+              description: desc,
+              logoUrl: payload.siteSettings.logoUrl,
+              socialLinks: payload.siteSettings.socialLinksJson || [],
+              apps: visibleApps,
+              faqItems: payload.faq || [],
+              services: payload.services || [],
+            }),
           });
         }
       })
@@ -198,7 +213,9 @@ export function HomePage() {
       )}
 
       {/* 2. Offer Bar */}
-      {siteSettings.offerBarVisible !== false && <OfferBar offer={offerSettings} />}
+      {siteSettings.offerBarVisible !== false && (
+        <OfferBar offer={offerSettings} apps={apps} customPages={customPages} />
+      )}
 
       {/* 3. App / Partner Logo Strip */}
       {siteSettings.logoStripVisible !== false && apps.length > 0 && (

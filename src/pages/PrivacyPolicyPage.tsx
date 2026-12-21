@@ -4,6 +4,7 @@ import { AlertCircle, ArrowLeft, ArrowRight, ShieldCheck } from 'lucide-react';
 import { RichContent } from '../components/RichContent.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import { applySeoHead } from '../lib/seoHead.ts';
+import { buildWebPageBreadcrumbJsonLdGraph } from '../lib/structuredData.ts';
 import { normalizePrivacyPolicy } from '../lib/siteDefaults.ts';
 import { trackPublicVisit } from '../lib/trackVisit.ts';
 import type { AppItem, CustomPage, PublicSiteData, SiteSettings } from '../types/cms.ts';
@@ -29,17 +30,36 @@ export function PrivacyPolicyPage() {
         setApps(d.apps || []);
 
         const policy = normalizePrivacyPolicy(d.siteSettings.privacyPolicyJson);
+        const title = policy.seoTitle || `${policy.title} — ${d.siteSettings.brandName}`;
+        const description =
+          policy.seoDescription ||
+          policy.subtitle ||
+          d.siteSettings.seoDescription ||
+          d.siteSettings.description;
+        const origin = window.location.origin;
         applySeoHead({
-          title: policy.seoTitle || `${policy.title} — ${d.siteSettings.brandName}`,
-          description:
-            policy.seoDescription ||
-            policy.subtitle ||
-            d.siteSettings.seoDescription ||
-            d.siteSettings.description,
+          title,
+          description,
+          image: d.siteSettings.logoUrl || undefined,
+          imageAlt: title,
           url: '/privacy-policy',
           type: 'website',
           siteName: d.siteSettings.brandName,
           noIndex: policy.enabled === false,
+          jsonLd:
+            policy.enabled === false
+              ? null
+              : buildWebPageBreadcrumbJsonLdGraph({
+                  origin,
+                  siteName: d.siteSettings.brandName,
+                  title,
+                  description,
+                  pageUrl: `${origin}/privacy-policy`,
+                  crumbs: [
+                    { name: d.siteSettings.brandName, url: `${origin}/` },
+                    { name: policy.title || 'Privacy Policy', url: `${origin}/privacy-policy` },
+                  ],
+                }),
         });
       })
       .catch((err) => {

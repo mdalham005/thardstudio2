@@ -1,6 +1,8 @@
 import { count, sql } from 'drizzle-orm';
 import { db, isDbConfigured } from './index.ts';
 import {
+  aiProviders,
+  aiSettings,
   apps,
   blogPosts,
   contactMessages,
@@ -13,6 +15,11 @@ import {
   upcomingApps,
   users,
 } from './schema.ts';
+import {
+  BUILTIN_AI_PROVIDERS,
+  DEFAULT_AI_AUTOMATION_CONFIG,
+  DEFAULT_TASK_MODELS,
+} from '../lib/aiDefaults.ts';
 import {
   DEFAULT_FOOTER_CONFIG,
   DEFAULT_HEADER_CONFIG,
@@ -123,6 +130,9 @@ async function runSeed(): Promise<void> {
     sql`ALTER TABLE hero_settings ADD COLUMN IF NOT EXISTS floating_card_app_id integer`,
   );
   await db.execute(
+    sql`ALTER TABLE offer_settings ADD COLUMN IF NOT EXISTS app_id integer`,
+  );
+  await db.execute(
     sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url text`,
   );
   await db.execute(
@@ -164,6 +174,231 @@ async function runSeed(): Promise<void> {
       status_code integer NOT NULL DEFAULT 301,
       hits integer NOT NULL DEFAULT 0,
       created_at timestamp NOT NULL DEFAULT now()
+    )`,
+  );
+  await db.execute(
+    sql`CREATE TABLE IF NOT EXISTS ai_providers (
+      id serial PRIMARY KEY,
+      slug text NOT NULL UNIQUE,
+      name text NOT NULL,
+      provider_type text NOT NULL DEFAULT 'openai_compatible',
+      base_url text NOT NULL DEFAULT '',
+      enabled boolean NOT NULL DEFAULT true,
+      is_default boolean NOT NULL DEFAULT false,
+      priority integer NOT NULL DEFAULT 10,
+      default_light_model text NOT NULL,
+      default_standard_model text NOT NULL,
+      default_advanced_model text NOT NULL,
+      models_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+      rate_limit_rpm integer NOT NULL DEFAULT 30,
+      status text NOT NULL DEFAULT 'ready',
+      last_error text,
+      created_at timestamp NOT NULL DEFAULT now(),
+      updated_at timestamp NOT NULL DEFAULT now()
+    )`,
+  );
+  await db.execute(
+    sql`CREATE TABLE IF NOT EXISTS ai_credentials (
+      id serial PRIMARY KEY,
+      provider_id integer NOT NULL REFERENCES ai_providers(id) ON DELETE CASCADE,
+      label text NOT NULL,
+      encrypted_api_key text NOT NULL,
+      key_iv text NOT NULL,
+      key_auth_tag text NOT NULL,
+      key_last4 text NOT NULL,
+      enabled boolean NOT NULL DEFAULT true,
+      priority integer NOT NULL DEFAULT 1,
+      daily_token_limit integer NOT NULL DEFAULT 250000,
+      tokens_used_today integer NOT NULL DEFAULT 0,
+      last_reset_date text NOT NULL DEFAULT '',
+      error_count integer NOT NULL DEFAULT 0,
+      cooldown_until timestamp,
+      last_used_at timestamp,
+      last_error text,
+      created_at timestamp NOT NULL DEFAULT now(),
+      updated_at timestamp NOT NULL DEFAULT now()
+    )`,
+  );
+  await db.execute(
+    sql`CREATE TABLE IF NOT EXISTS ai_usage_logs (
+      id serial PRIMARY KEY,
+      provider_slug text NOT NULL,
+      credential_id integer,
+      model text NOT NULL,
+      task_type text NOT NULL,
+      complexity text NOT NULL DEFAULT 'light',
+      prompt_tokens integer NOT NULL DEFAULT 0,
+      completion_tokens integer NOT NULL DEFAULT 0,
+      total_tokens integer NOT NULL DEFAULT 0,
+      estimated_cost_usd text NOT NULL DEFAULT '0.000000',
+      cached boolean NOT NULL DEFAULT false,
+      latency_ms integer NOT NULL DEFAULT 0,
+      status text NOT NULL DEFAULT 'success',
+      error_message text,
+      created_at timestamp NOT NULL DEFAULT now()
+    )`,
+  );
+  await db.execute(
+    sql`CREATE TABLE IF NOT EXISTS ai_cache_entries (
+      id serial PRIMARY KEY,
+      cache_key text NOT NULL UNIQUE,
+      task_type text NOT NULL,
+      content_hash text NOT NULL,
+      model text NOT NULL,
+      response_text text NOT NULL,
+      prompt_tokens_saved integer NOT NULL DEFAULT 0,
+      hits integer NOT NULL DEFAULT 0,
+      expires_at timestamp NOT NULL,
+      created_at timestamp NOT NULL DEFAULT now()
+    )`,
+  );
+  await db.execute(
+    sql`CREATE TABLE IF NOT EXISTS seo_audit_reports (
+      id serial PRIMARY KEY,
+      overall_score integer NOT NULL DEFAULT 0,
+      analyzed_count integer NOT NULL DEFAULT 0,
+      critical_count integer NOT NULL DEFAULT 0,
+      warning_count integer NOT NULL DEFAULT 0,
+      passed_count integer NOT NULL DEFAULT 0,
+      duplicate_titles_count integer NOT NULL DEFAULT 0,
+      duplicate_descriptions_count integer NOT NULL DEFAULT 0,
+      robots_status text NOT NULL DEFAULT 'ok',
+      sitemap_status text NOT NULL DEFAULT 'ok',
+      structured_data_status text NOT NULL DEFAULT 'ok',
+      summary_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+      created_at timestamp NOT NULL DEFAULT now()
+    )`,
+  );
+  await db.execute(
+    sql`CREATE TABLE IF NOT EXISTS page_seo_scores (
+      id serial PRIMARY KEY,
+      report_id integer NOT NULL REFERENCES seo_audit_reports(id) ON DELETE CASCADE,
+      entity_type text NOT NULL,
+      entity_id integer,
+      url text NOT NULL,
+      title text NOT NULL,
+      score integer NOT NULL DEFAULT 0,
+      word_count integer NOT NULL DEFAULT 0,
+      focus_keyword text NOT NULL DEFAULT '',
+      keyword_density text NOT NULL DEFAULT '0.0%',
+      meta_title_length integer NOT NULL DEFAULT 0,
+      meta_description_length integer NOT NULL DEFAULT 0,
+      h1_count integer NOT NULL DEFAULT 0,
+      h2_count integer NOT NULL DEFAULT 0,
+      missing_alt_count integer NOT NULL DEFAULT 0,
+      internal_links_count integer NOT NULL DEFAULT 0,
+      has_canonical boolean NOT NULL DEFAULT true,
+      has_og_tags boolean NOT NULL DEFAULT true,
+      has_schema boolean NOT NULL DEFAULT true,
+      is_thin_content boolean NOT NULL DEFAULT false,
+      is_outdated boolean NOT NULL DEFAULT false,
+      issues_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+      recommendations_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+      ai_enhanced boolean NOT NULL DEFAULT false,
+      content_hash text NOT NULL DEFAULT '',
+      updated_at timestamp NOT NULL DEFAULT now()
+    )`,
+  );
+  await db.execute(
+    sql`CREATE TABLE IF NOT EXISTS ai_recommendations (
+      id serial PRIMARY KEY,
+      category text NOT NULL,
+      title text NOT NULL,
+      reason text NOT NULL,
+      seo_benefit text NOT NULL,
+      priority text NOT NULL DEFAULT 'medium',
+      suggested_action text NOT NULL,
+      keywords_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+      related_content_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+      status text NOT NULL DEFAULT 'open',
+      source text NOT NULL DEFAULT 'deterministic',
+      created_at timestamp NOT NULL DEFAULT now(),
+      updated_at timestamp NOT NULL DEFAULT now()
+    )`,
+  );
+  await db.execute(
+    sql`CREATE TABLE IF NOT EXISTS ai_blog_ideas (
+      id serial PRIMARY KEY,
+      title text NOT NULL,
+      focus_keyword text NOT NULL,
+      secondary_keywords_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+      search_intent text NOT NULL DEFAULT 'informational',
+      suggested_category text NOT NULL DEFAULT 'Guides',
+      slug text NOT NULL,
+      meta_description text NOT NULL,
+      headings_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+      outline_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+      related_internal_links_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+      why_publish text NOT NULL,
+      trend_relevance text NOT NULL DEFAULT '',
+      trend_source text NOT NULL DEFAULT 'site_content_analysis',
+      is_verified_trend boolean NOT NULL DEFAULT false,
+      opportunity_score integer NOT NULL DEFAULT 70,
+      is_favorite boolean NOT NULL DEFAULT false,
+      status text NOT NULL DEFAULT 'idea',
+      draft_post_id integer,
+      created_at timestamp NOT NULL DEFAULT now()
+    )`,
+  );
+  await db.execute(
+    sql`CREATE TABLE IF NOT EXISTS website_health_reports (
+      id serial PRIMARY KEY,
+      health_score integer NOT NULL DEFAULT 100,
+      security_score integer NOT NULL DEFAULT 100,
+      uptime_status text NOT NULL DEFAULT 'healthy',
+      avg_response_ms integer NOT NULL DEFAULT 0,
+      db_latency_ms integer NOT NULL DEFAULT 0,
+      broken_links_count integer NOT NULL DEFAULT 0,
+      http_errors_count integer NOT NULL DEFAULT 0,
+      missing_meta_count integer NOT NULL DEFAULT 0,
+      outdated_deps_count integer NOT NULL DEFAULT 0,
+      checks_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+      created_at timestamp NOT NULL DEFAULT now()
+    )`,
+  );
+  await db.execute(
+    sql`CREATE TABLE IF NOT EXISTS security_alerts (
+      id serial PRIMARY KEY,
+      severity text NOT NULL DEFAULT 'medium',
+      category text NOT NULL,
+      title text NOT NULL,
+      description text NOT NULL,
+      recommended_fix text NOT NULL,
+      requires_approval boolean NOT NULL DEFAULT true,
+      status text NOT NULL DEFAULT 'open',
+      resolved_by text,
+      created_at timestamp NOT NULL DEFAULT now(),
+      updated_at timestamp NOT NULL DEFAULT now()
+    )`,
+  );
+  await db.execute(
+    sql`CREATE TABLE IF NOT EXISTS ai_activity_logs (
+      id serial PRIMARY KEY,
+      actor_user_id integer,
+      actor_email text NOT NULL DEFAULT 'system',
+      action text NOT NULL,
+      task_type text NOT NULL,
+      summary text NOT NULL,
+      status text NOT NULL DEFAULT 'success',
+      tokens_used integer NOT NULL DEFAULT 0,
+      metadata_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+      created_at timestamp NOT NULL DEFAULT now()
+    )`,
+  );
+  await db.execute(
+    sql`CREATE TABLE IF NOT EXISTS ai_settings (
+      id serial PRIMARY KEY,
+      default_provider_slug text NOT NULL DEFAULT 'gemini',
+      fallback_order_json jsonb NOT NULL DEFAULT '["gemini","openai","openrouter","groq"]'::jsonb,
+      task_models_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+      daily_token_budget integer NOT NULL DEFAULT 150000,
+      monthly_cost_budget_usd text NOT NULL DEFAULT '15.00',
+      max_response_tokens integer NOT NULL DEFAULT 1200,
+      cache_ttl_minutes integer NOT NULL DEFAULT 720,
+      dedupe_window_seconds integer NOT NULL DEFAULT 60,
+      enable_ai_for_simple_tasks boolean NOT NULL DEFAULT false,
+      automation_config_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+      updated_at timestamp NOT NULL DEFAULT now()
     )`,
   );
   const [{ value: siteCount }] = await db.select({ value: count() }).from(siteSettings);
@@ -296,6 +531,7 @@ async function runSeed(): Promise<void> {
     const endsAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
     await db.insert(offerSettings).values({
       enabled: true,
+      appId: null,
       text: 'PulseDaily 2.4 just launched with interactive lock-screen widgets and offline sync',
       linkLabel: 'Get the app',
       linkHref: '#apps',
@@ -1251,6 +1487,46 @@ async function runSeed(): Promise<void> {
       email: 'admin@example.com',
       role: 'admin',
       avatarUrl: '/src/assets/images/studio_team_avatar_1797594593930.jpg',
+    });
+  }
+
+  const [{ value: aiProviderCount }] = await db.select({ value: count() }).from(aiProviders);
+  if (aiProviderCount === 0) {
+    await db.insert(aiProviders).values(
+      BUILTIN_AI_PROVIDERS.map((p) => ({
+        slug: p.slug,
+        name: p.name,
+        providerType: p.providerType,
+        baseUrl: p.baseUrl,
+        enabled: p.enabled,
+        isDefault: p.isDefault,
+        priority: p.priority,
+        defaultLightModel: p.defaultLightModel,
+        defaultStandardModel: p.defaultStandardModel,
+        defaultAdvancedModel: p.defaultAdvancedModel,
+        modelsJson: p.modelsJson,
+        rateLimitRpm: p.rateLimitRpm,
+        status: 'ready',
+      })),
+    );
+  }
+
+  const [{ value: aiSettingsCount }] = await db.select({ value: count() }).from(aiSettings);
+  if (aiSettingsCount === 0) {
+    await db.insert(aiSettings).values({
+      defaultProviderSlug: 'gemini',
+      fallbackOrderJson: ['gemini', 'openai', 'groq', 'openrouter'],
+      taskModelsJson: DEFAULT_TASK_MODELS,
+      dailyTokenBudget: 150000,
+      monthlyCostBudgetUsd: '15.00',
+      maxResponseTokens: 1200,
+      cacheTtlMinutes: 720,
+      dedupeWindowSeconds: 60,
+      enableAiForSimpleTasks: false,
+      automationConfigJson: DEFAULT_AI_AUTOMATION_CONFIG as unknown as Record<
+        string,
+        { enabled: boolean; intervalHours: number; lastRunAt: string | null; lastStatus: string | null }
+      >,
     });
   }
 }

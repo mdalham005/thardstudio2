@@ -26,6 +26,7 @@ import {
   ListOrdered,
   Loader2,
   Minus,
+  Monitor,
   MousePointerClick,
   Pencil,
   Pilcrow,
@@ -34,8 +35,11 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Smartphone,
+  Sparkles,
   Square,
   Table2,
+  Tablet,
   Tag,
   Trash2,
   Type,
@@ -44,16 +48,20 @@ import {
   X,
 } from 'lucide-react';
 import { CategorySelect, emitCategoriesUpdated } from '../../components/CategorySelect.tsx';
+import { CodeBlockView, PromptBlockView } from '../../components/CopyableBlocks.tsx';
 import { ResilientImage } from '../../components/ResilientImage.tsx';
 import { PostBlocksView, RichMarkdown } from '../../components/RichContent.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 import {
   type BlockSpacingStyle,
+  CODE_LANGUAGE_OPTIONS,
+  type CodeLanguage,
   convertContentToDocument,
   createBlockId,
   DEFAULT_BLOCK_STYLE,
   DEFAULT_PAGE_STYLE,
   DEFAULT_POST_META,
+  extractPlainSummary,
   extractPostMeta,
   getCoverAspectClass,
   getCoverSizeClass,
@@ -100,6 +108,8 @@ const BLOCK_TYPE_META: Record<PostBlock['type'], { label: string; badge: string 
   image: { label: 'Image Block', badge: 'Image' },
   image_text: { label: 'Image + Text', badge: 'Split / Stack' },
   columns: { label: 'Columns & Rows Grid', badge: 'Cols & Rows' },
+  code: { label: 'Code Block', badge: 'Code' },
+  prompt: { label: 'Prompt Block', badge: 'Prompt' },
   html: { label: 'HTML / Blogger Post Block', badge: 'HTML' },
   quote: { label: 'Quote Callout', badge: 'Quote' },
   cta: { label: 'Button / CTA', badge: 'Action' },
@@ -120,9 +130,13 @@ const PRESET_LABELS = [
 export function BlogModule({
   initialPageId,
   onClearInitialPage,
+  initialEditingPostId,
+  onClearInitialEditingPost,
 }: {
   initialPageId?: number | null;
   onClearInitialPage?: () => void;
+  initialEditingPostId?: number | null;
+  onClearInitialEditingPost?: () => void;
 }) {
   const { authFetch, user } = useAuth();
   const [posts, setPosts] = useState<BlogPost[]>([]);
@@ -130,9 +144,13 @@ export function BlogModule({
   const [apps, setApps] = useState<AppItem[]>([]);
   const [authors, setAuthors] = useState<AuthorOption[]>([]);
   const [filterPage, setFilterPage] = useState<string>('all');
-  const [filterStatus, setFilterStatus] = useState<'all' | 'published' | 'draft' | 'scheduled'>('all');
+  const [filterStatus, setFilterStatus] = useState<'all' | 'published' | 'draft' | 'scheduled' | 'archived'>('all');
   const [adminSearch, setAdminSearch] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [confirmDeleteBlockId, setConfirmDeleteBlockId] = useState<string | null>(null);
+  const [previewDevice, setPreviewDevice] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
+  const [seoAssisting, setSeoAssisting] = useState(false);
+  const [seoAssistNote, setSeoAssistNote] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<Partial<BlogPost> | null>(null);
   const [doc, setDoc] = useState<PostDocumentV2>({
@@ -302,6 +320,16 @@ export function BlogModule({
       onClearInitialPage?.();
     }
   }, [initialPageId, onClearInitialPage, startNewPost]);
+
+  useEffect(() => {
+    if (initialEditingPostId && posts.length > 0) {
+      const target = posts.find((p) => p.id === initialEditingPostId);
+      if (target) {
+        openExistingPost(target);
+        onClearInitialEditingPost?.();
+      }
+    }
+  }, [initialEditingPostId, posts, onClearInitialEditingPost]);
 
   const updatePageStyle = (patch: Partial<PostPageStyle>) => {
     setDoc((prev) => ({
@@ -900,7 +928,7 @@ export function BlogModule({
                     onChange={(e) =>
                       setEditing({
                         ...editing,
-                        status: e.target.value as 'draft' | 'published' | 'scheduled',
+                        status: e.target.value as 'draft' | 'published' | 'scheduled' | 'archived',
                       })
                     }
                     className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm bg-white"
@@ -908,6 +936,7 @@ export function BlogModule({
                     <option value="published">Published</option>
                     <option value="draft">Draft</option>
                     <option value="scheduled">Scheduled</option>
+                    <option value="archived">Archived</option>
                   </select>
                 </div>
                 <div>
@@ -1271,6 +1300,22 @@ export function BlogModule({
                   </button>
                   <button
                     type="button"
+                    onClick={() => addBlock('code')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-800 bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 cursor-pointer"
+                  >
+                    <Code className="w-3.5 h-3.5" />
+                    <span>+ Code Block</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addBlock('prompt')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#7c3aed]/40 bg-[#f5f3ff] text-[#6d28d9] text-xs font-semibold hover:bg-[#ede9fe] cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>+ Prompt Block</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => addBlock('html')}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#7c3aed]/40 bg-[#f5f3ff] text-[#6d28d9] text-xs font-semibold hover:bg-[#ede9fe] cursor-pointer"
                   >
@@ -1304,19 +1349,27 @@ export function BlogModule({
                           `${block.columns} Col × ${block.rows} Row Grid (${block.items.length} cells)`
                         : block.type === 'image'
                           ? block.caption || block.alt || 'Image block'
-                          : block.type === 'html'
-                            ? stripHtmlTags(block.html).slice(0, 55) || 'Custom HTML snippet'
-                            : block.type === 'quote'
-                              ? block.quote.slice(0, 50) || 'Quote'
-                              : block.type === 'cta'
-                                ? block.title || block.buttonLabel || 'Button CTA'
-                                : `${block.variant} (${block.height}px)`;
+                          : block.type === 'code'
+                            ? `${block.language.toUpperCase()}${block.title ? ` · ${block.title}` : ''}`
+                            : block.type === 'prompt'
+                              ? block.title || block.prompt.slice(0, 50) || 'Copyable Prompt'
+                              : block.type === 'html'
+                                ? stripHtmlTags(block.html).slice(0, 55) || 'Custom HTML snippet'
+                                : block.type === 'quote'
+                                  ? block.quote.slice(0, 50) || 'Quote'
+                                  : block.type === 'cta'
+                                    ? block.title || block.buttonLabel || 'Button CTA'
+                                    : `${block.variant} (${block.height}px)`;
 
                 return (
                   <div
                     key={block.id}
                     className={`rounded-2xl border bg-white transition-colors ${
-                      isOpen ? 'border-[#7c3aed]/50 shadow-sm' : 'border-neutral-200'
+                      block.hidden
+                        ? 'opacity-65 border-dashed border-amber-300 bg-amber-50/20'
+                        : isOpen
+                          ? 'border-[#7c3aed]/50 shadow-sm'
+                          : 'border-neutral-200'
                     }`}
                   >
                     {/* Block Header */}
@@ -1332,12 +1385,31 @@ export function BlogModule({
                         <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-neutral-100 text-neutral-700 shrink-0">
                           {meta.badge}
                         </span>
+                        {block.hidden && (
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 shrink-0">
+                            Hidden
+                          </span>
+                        )}
                         <span className="font-display text-sm font-semibold text-neutral-950 truncate">
                           {summaryTitle}
                         </span>
                       </button>
 
                       <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateBlock(block.id, (b) => ({ ...b, hidden: !b.hidden }))
+                          }
+                          title={block.hidden ? 'Show section publicly' : 'Hide section from public'}
+                          className={`p-1.5 rounded-lg cursor-pointer ${
+                            block.hidden
+                              ? 'bg-amber-100 text-amber-800 hover:bg-amber-200'
+                              : 'text-neutral-500 hover:bg-neutral-100'
+                          }`}
+                        >
+                          {block.hidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
                         <button
                           type="button"
                           onClick={() => moveBlock(idx, -1)}
@@ -1364,14 +1436,36 @@ export function BlogModule({
                         >
                           <Copy className="w-3.5 h-3.5" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => removeBlock(block.id)}
-                          title="Delete block"
-                          className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {confirmDeleteBlockId === block.id ? (
+                          <div className="inline-flex items-center gap-1 bg-red-50 border border-red-200 rounded-lg px-1.5 py-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                removeBlock(block.id);
+                                setConfirmDeleteBlockId(null);
+                              }}
+                              className="text-[11px] font-bold text-red-700 hover:underline cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteBlockId(null)}
+                              className="text-[11px] text-neutral-500 hover:text-neutral-800 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteBlockId(block.id)}
+                            title="Delete block"
+                            className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -3418,6 +3512,182 @@ export function BlogModule({
                           );
                         })()}
 
+                        {block.type === 'code' && (
+                          <div className="space-y-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Language
+                                </label>
+                                <select
+                                  value={block.language}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'code'
+                                        ? { ...b, language: e.target.value as CodeLanguage }
+                                        : b,
+                                    )
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                >
+                                  {CODE_LANGUAGE_OPTIONS.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Filename / Label (optional)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={block.title || ''}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'code' ? { ...b, title: e.target.value } : b,
+                                    )
+                                  }
+                                  placeholder="e.g. main.dart or api.js"
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm font-mono"
+                                />
+                              </div>
+                              <label className="inline-flex items-center gap-2 text-xs font-semibold text-neutral-700 h-10 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={block.showLineNumbers}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'code'
+                                        ? { ...b, showLineNumbers: e.target.checked }
+                                        : b,
+                                    )
+                                  }
+                                  className="rounded border-neutral-300 accent-[#7c3aed]"
+                                />
+                                <span>Show line numbers</span>
+                              </label>
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                Code Content (indentation &amp; spacing preserved · Tab inserts 2 spaces)
+                              </label>
+                              <textarea
+                                rows={10}
+                                spellCheck={false}
+                                value={block.code}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Tab') {
+                                    e.preventDefault();
+                                    const target = e.currentTarget;
+                                    const start = target.selectionStart;
+                                    const end = target.selectionEnd;
+                                    const nextCode =
+                                      block.code.slice(0, start) + '  ' + block.code.slice(end);
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'code' ? { ...b, code: nextCode } : b,
+                                    );
+                                    window.requestAnimationFrame(() => {
+                                      target.selectionStart = start + 2;
+                                      target.selectionEnd = start + 2;
+                                    });
+                                  }
+                                }}
+                                onChange={(e) =>
+                                  updateBlock(block.id, (b) =>
+                                    b.type === 'code' ? { ...b, code: e.target.value } : b,
+                                  )
+                                }
+                                placeholder="Paste or type your code here..."
+                                className="w-full px-3.5 py-3 rounded-xl border border-neutral-800 bg-[#0d1117] text-[#e6edf3] text-[13px] leading-6 font-mono resize-y outline-none focus:border-[#7c3aed]"
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <span className="text-[11px] font-semibold text-neutral-500">
+                                Live Reader Preview
+                              </span>
+                              <CodeBlockView
+                                language={block.language}
+                                title={block.title}
+                                code={block.code}
+                                showLineNumbers={block.showLineNumbers}
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {block.type === 'prompt' && (
+                          <div className="space-y-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Prompt Title (optional)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={block.title}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'prompt' ? { ...b, title: e.target.value } : b,
+                                    )
+                                  }
+                                  placeholder="e.g. SEO Blog Outline Prompt"
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Description / Usage Instructions (optional)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={block.description}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'prompt'
+                                        ? { ...b, description: e.target.value }
+                                        : b,
+                                    )
+                                  }
+                                  placeholder="How readers should customize or run this prompt"
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                />
+                              </div>
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                Prompt Text (exact formatting preserved — only this text is copied)
+                              </label>
+                              <textarea
+                                rows={7}
+                                value={block.prompt}
+                                onChange={(e) =>
+                                  updateBlock(block.id, (b) =>
+                                    b.type === 'prompt' ? { ...b, prompt: e.target.value } : b,
+                                  )
+                                }
+                                placeholder="Write the reusable AI prompt here..."
+                                className="w-full px-3.5 py-2.5 rounded-xl border border-[#7c3aed]/30 bg-[#faf8ff] text-neutral-900 text-sm leading-relaxed resize-y outline-none focus:border-[#7c3aed]"
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <span className="text-[11px] font-semibold text-neutral-500">
+                                Live Reader Preview
+                              </span>
+                              <PromptBlockView
+                                title={block.title}
+                                description={block.description}
+                                prompt={block.prompt}
+                              />
+                            </div>
+                          </div>
+                        )}
+
                         {block.type === 'divider' && (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
@@ -3682,9 +3952,273 @@ export function BlogModule({
           ).trim();
           const titleLen = effectiveTitle.length;
           const descLen = effectiveDesc.length;
+          const plainContent = extractPlainSummary(serializePostDocument(doc));
+          const wordCount = plainContent.split(/\s+/).filter(Boolean).length;
+          const charCount = plainContent.length;
+          const hiddenCount = doc.blocks.filter((b) => b.hidden).length;
+          const checks = [
+            { label: 'SEO Title (30–65 chars)', ok: titleLen >= 30 && titleLen <= 65 },
+            { label: 'Meta Description (110–165 chars)', ok: descLen >= 110 && descLen <= 165 },
+            { label: 'Focus Keyword set', ok: Boolean(meta.focusKeyword?.trim()) },
+            { label: 'Cover Alt Text set', ok: Boolean(meta.coverAlt?.trim()) },
+            { label: 'Depth (300+ visible words)', ok: wordCount >= 300 },
+            { label: 'URL Slug defined', ok: Boolean(editing.slug?.trim()) },
+            { label: 'SEO Tags (2+)', ok: meta.seoTags.length >= 2 },
+            { label: 'FAQ Schema entries (1+)', ok: (meta.faqs?.length || 0) >= 1 },
+          ];
+          const seoScore = Math.round((checks.filter((c) => c.ok).length / checks.length) * 100);
+          const faqs = Array.isArray(meta.faqs) ? meta.faqs : [];
+
+          const handleAiSeoAssist = async () => {
+            setSeoAssisting(true);
+            setSeoAssistNote(null);
+            try {
+              const res = await authFetch('/api/admin/ai/writer/seo-assist', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  title: editing.title || effectiveTitle,
+                  excerpt: editing.excerpt || '',
+                  contentText: plainContent.slice(0, 6000),
+                  focusKeyword: meta.focusKeyword || '',
+                  secondaryKeywords: meta.secondaryKeywords || [],
+                  useAi: true,
+                }),
+              });
+              const data = await res.json();
+              if (!res.ok) throw new Error(data.error || 'SEO assist failed');
+              const s = data.seo;
+              setEditing({
+                ...editing,
+                seoTitle: s.seoTitle || editing.seoTitle,
+                seoDescription: s.metaDescription || editing.seoDescription,
+                slug: editing.slug || s.slug,
+              });
+              updatePostMeta({
+                metaTitle: s.metaTitle || meta.metaTitle,
+                focusKeyword: s.focusKeyword || meta.focusKeyword,
+                secondaryKeywords: s.secondaryKeywords?.length ? s.secondaryKeywords : meta.secondaryKeywords,
+                coverAlt: meta.coverAlt || s.coverAlt,
+                seoTags: s.tags?.length ? s.tags : meta.seoTags,
+                ogTitle: s.seoTitle || meta.ogTitle,
+                ogDescription: s.metaDescription || meta.ogDescription,
+                faqs: faqs.length ? faqs : s.faqs || [],
+              });
+              setSeoAssistNote('Suggested SEO fields applied to editor. Review and click Save Post.');
+            } catch (err) {
+              setSeoAssistNote(err instanceof Error ? err.message : 'SEO assist error');
+            } finally {
+              setSeoAssisting(false);
+            }
+          };
 
           return (
             <div className="space-y-5">
+              {/* Live Built-in SEO Score Card (works manually without AI) */}
+              <div className="rounded-2xl border border-neutral-200 bg-white p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-display text-base font-bold text-neutral-950">
+                      Built-in On-Page SEO Score
+                    </h3>
+                    <p className="text-xs text-neutral-500 mt-0.5">
+                      Works manually without AI · {wordCount.toLocaleString()} visible words · {charCount.toLocaleString()} chars
+                      {hiddenCount > 0 ? ` · ${hiddenCount} hidden block${hiddenCount === 1 ? '' : 's'} excluded` : ''}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span
+                      className={`font-display text-2xl font-extrabold tabular-nums ${
+                        seoScore >= 80
+                          ? 'text-emerald-600'
+                          : seoScore >= 55
+                            ? 'text-amber-600'
+                            : 'text-red-600'
+                      }`}
+                    >
+                      {seoScore}/100
+                    </span>
+                    <button
+                      type="button"
+                      disabled={seoAssisting}
+                      onClick={() => void handleAiSeoAssist()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 disabled:opacity-50 cursor-pointer"
+                    >
+                      {seoAssisting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                      <span>{seoAssisting ? 'Assisting...' : 'AI SEO Assist'}</span>
+                    </button>
+                  </div>
+                </div>
+                <div className="h-2 rounded-full bg-neutral-100 overflow-hidden">
+                  <div
+                    className={`h-full transition-all ${
+                      seoScore >= 80 ? 'bg-emerald-500' : seoScore >= 55 ? 'bg-amber-500' : 'bg-red-500'
+                    }`}
+                    style={{ width: `${seoScore}%` }}
+                  />
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                  {checks.map((chk) => (
+                    <div
+                      key={chk.label}
+                      className={`rounded-lg px-2.5 py-1.5 border ${
+                        chk.ok
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-neutral-50 border-neutral-200 text-neutral-600'
+                      }`}
+                    >
+                      {chk.ok ? '✓ ' : '○ '}
+                      {chk.label}
+                    </div>
+                  ))}
+                </div>
+                {seoAssistNote && (
+                  <div className="rounded-xl bg-[#f5f3ff] border border-[#7c3aed]/20 px-3.5 py-2 text-xs text-[#5b21b6]">
+                    {seoAssistNote}
+                  </div>
+                )}
+              </div>
+
+              {/* Extended Keywords, OpenGraph & FAQ Schema */}
+              <div className="rounded-2xl border border-neutral-200 bg-white p-6 space-y-4">
+                <h3 className="font-display text-base font-bold text-neutral-950">
+                  Focus Keywords, Meta Title, Social Preview &amp; FAQ Schema
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                      Meta Title (optional override)
+                    </label>
+                    <input
+                      type="text"
+                      value={meta.metaTitle || ''}
+                      onChange={(e) => updatePostMeta({ metaTitle: e.target.value })}
+                      placeholder="Optional alternate browser / SERP title"
+                      className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                      Focus Keyword
+                    </label>
+                    <input
+                      type="text"
+                      value={meta.focusKeyword || ''}
+                      onChange={(e) => updatePostMeta({ focusKeyword: e.target.value })}
+                      placeholder="e.g. daily habit tracker app"
+                      className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                      Secondary Keywords (comma separated)
+                    </label>
+                    <input
+                      type="text"
+                      value={(meta.secondaryKeywords || []).join(', ')}
+                      onChange={(e) =>
+                        updatePostMeta({
+                          secondaryKeywords: e.target.value
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        })
+                      }
+                      placeholder="routine tips, focus apps, android widgets"
+                      className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                      Open Graph / Social Title
+                    </label>
+                    <input
+                      type="text"
+                      value={meta.ogTitle || ''}
+                      onChange={(e) => updatePostMeta({ ogTitle: e.target.value })}
+                      placeholder="Defaults to SEO title"
+                      className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                    Open Graph / Social Description
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={meta.ogDescription || ''}
+                    onChange={(e) => updatePostMeta({ ogDescription: e.target.value })}
+                    placeholder="Defaults to SEO meta description"
+                    className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
+                  />
+                </div>
+                <div className="pt-2 border-t border-neutral-100 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-neutral-800">
+                      Structured FAQ Items (emits FAQPage JSON-LD when shown publicly)
+                    </label>
+                    <div className="flex items-center gap-3">
+                      <label className="inline-flex items-center gap-1.5 text-xs text-neutral-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={meta.showFaqsPublic !== false}
+                          onChange={(e) => updatePostMeta({ showFaqsPublic: e.target.checked })}
+                          className="accent-[#7c3aed]"
+                        />
+                        <span>Show FAQs publicly</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updatePostMeta({
+                            faqs: [...faqs, { question: '', answer: '' }],
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-neutral-100 text-neutral-800 text-xs font-semibold hover:bg-neutral-200 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add FAQ</span>
+                      </button>
+                    </div>
+                  </div>
+                  {faqs.map((faq, fIdx) => (
+                    <div key={fIdx} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-start bg-neutral-50 rounded-xl p-3">
+                      <input
+                        type="text"
+                        value={faq.question}
+                        onChange={(e) => {
+                          const next = [...faqs];
+                          next[fIdx] = { ...next[fIdx], question: e.target.value };
+                          updatePostMeta({ faqs: next });
+                        }}
+                        placeholder="Question"
+                        className="md:col-span-5 px-3 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs"
+                      />
+                      <textarea
+                        rows={1}
+                        value={faq.answer}
+                        onChange={(e) => {
+                          const next = [...faqs];
+                          next[fIdx] = { ...next[fIdx], answer: e.target.value };
+                          updatePostMeta({ faqs: next });
+                        }}
+                        placeholder="Concise answer"
+                        className="md:col-span-6 px-3 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updatePostMeta({ faqs: faqs.filter((_, i) => i !== fIdx) })
+                        }
+                        className="md:col-span-1 p-1.5 text-neutral-400 hover:text-red-600 cursor-pointer justify-self-end"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
               {/* Post Labels */}
               <div className="rounded-2xl border border-neutral-200 bg-white p-6 space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -4135,12 +4669,45 @@ export function BlogModule({
         )}
 
         {/* TAB 3: LIVE PAGE PREVIEW */}
-        {editorTab === 'preview' && (
-          <div className="rounded-2xl border border-neutral-200 overflow-hidden shadow-xs">
-            <div className="bg-neutral-100 border-b border-neutral-200 px-4 py-2.5 flex items-center justify-between text-xs text-neutral-600">
-              <span>Live Post Page Preview · Width: {ps.containerWidth} · Cover: {ps.coverSize || 'md'}</span>
-              <span className="font-mono text-[11px]">{getPublicPostUrl(editing)}</span>
+        {editorTab === 'preview' && (() => {
+          const hiddenPreviewCount = doc.blocks.filter((b) => b.hidden).length;
+          const deviceWrapClass =
+            previewDevice === 'mobile'
+              ? 'max-w-[390px] mx-auto border-x border-neutral-200 shadow-sm'
+              : previewDevice === 'tablet'
+                ? 'max-w-[768px] mx-auto border-x border-neutral-200 shadow-sm'
+                : 'w-full';
+          return (
+          <div className="rounded-2xl border border-neutral-200 overflow-hidden shadow-xs bg-neutral-100/60">
+            <div className="bg-neutral-100 border-b border-neutral-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-600">
+              <span>
+                Live Preview · Width: {ps.containerWidth} · Cover: {ps.coverSize || 'md'}
+                {hiddenPreviewCount > 0 ? ` · ${hiddenPreviewCount} hidden section${hiddenPreviewCount === 1 ? '' : 's'} excluded` : ''}
+              </span>
+              <div className="flex items-center gap-2">
+                <div className="inline-flex rounded-lg border border-neutral-200 bg-white p-0.5">
+                  {([
+                    { id: 'desktop', label: 'Desktop', Icon: Monitor },
+                    { id: 'tablet', label: 'Tablet', Icon: Tablet },
+                    { id: 'mobile', label: 'Mobile', Icon: Smartphone },
+                  ] as const).map(({ id, label, Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setPreviewDevice(id)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                        previewDevice === id ? 'bg-neutral-950 text-white' : 'text-neutral-600 hover:bg-neutral-100'
+                      }`}
+                    >
+                      <Icon className="w-3 h-3" />
+                      <span className="hidden sm:inline">{label}</span>
+                    </button>
+                  ))}
+                </div>
+                <span className="font-mono text-[11px] hidden md:inline">{getPublicPostUrl(editing)}</span>
+              </div>
             </div>
+            <div className={deviceWrapClass}>
             <div
               style={{
                 paddingTop: `${ps.topPadding}px`,
@@ -4248,8 +4815,10 @@ export function BlogModule({
                 })()}
               </div>
             </div>
+            </div>
           </div>
-        )}
+          );
+        })()}
 
         <MediaPickerModal
           open={pickerTarget !== null}
@@ -4407,7 +4976,9 @@ export function BlogModule({
             aria-label="Filter posts by status"
             value={filterStatus}
             onChange={(e) =>
-              setFilterStatus(e.target.value as 'all' | 'published' | 'draft' | 'scheduled')
+              setFilterStatus(
+                e.target.value as 'all' | 'published' | 'draft' | 'scheduled' | 'archived',
+              )
             }
             className="px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-semibold text-neutral-700 shrink-0"
           >
@@ -4415,6 +4986,7 @@ export function BlogModule({
             <option value="published">Published</option>
             <option value="draft">Draft</option>
             <option value="scheduled">Scheduled</option>
+            <option value="archived">Archived</option>
           </select>
         </div>
       </div>

@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, ExternalLink, Eye, EyeOff, GripVertical, ImagePlus, Loader2, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ExternalLink, Eye, EyeOff, GripVertical, ImagePlus, Loader2, Megaphone, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { CategorySelect, emitCategoriesUpdated } from '../../components/CategorySelect.tsx';
 import { DownloadButtonIcon, DynamicIcon } from '../../components/Icons.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
+import { buildAppOfferHeadline } from '../../lib/offerHelpers.ts';
 import { parseVideoEmbed } from '../../lib/videoEmbed.ts';
-import type { AppChangelogItem, AppDownloadLink, AppItem, CustomPage } from '../../types/cms.ts';
+import type { AppChangelogItem, AppDownloadLink, AppItem, CustomPage, OfferSettings } from '../../types/cms.ts';
 import { MediaPickerModal } from './MediaModule.tsx';
 
 const DEFAULT_DOWNLOAD_LINKS: AppDownloadLink[] = [
@@ -115,6 +116,10 @@ export function AppsModule() {
   const { authFetch } = useAuth();
   const [apps, setApps] = useState<AppItem[]>([]);
   const [pages, setPages] = useState<CustomPage[]>([]);
+  const [offer, setOffer] = useState<OfferSettings | null>(null);
+  const [featureInOfferBar, setFeatureInOfferBar] = useState(false);
+  const [offerBusyId, setOfferBusyId] = useState<number | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [editing, setEditing] = useState<Omit<AppItem, 'id'> & { id?: number }>(EMPTY_APP);
   const [showForm, setShowForm] = useState(false);
   const [mediaTarget, setMediaTarget] = useState<'icon' | 'featureImage' | 'screenshot' | null>(null);
@@ -137,9 +142,10 @@ export function AppsModule() {
     setLoading(true);
     setError(null);
     try {
-      const [appsRes, pagesRes] = await Promise.all([
+      const [appsRes, pagesRes, offerRes] = await Promise.all([
         authFetch('/api/admin/apps'),
         authFetch('/api/admin/pages'),
+        authFetch('/api/admin/offer'),
       ]);
       if (!appsRes.ok) throw new Error('Failed to load apps');
       const data = await appsRes.json();
@@ -147,6 +153,10 @@ export function AppsModule() {
       if (pagesRes.ok) {
         const pData = await pagesRes.json();
         setPages(Array.isArray(pData) ? pData : []);
+      }
+      if (offerRes.ok) {
+        const oData = await offerRes.json();
+        setOffer({ ...oData, appId: oData?.appId ?? null });
       }
     } catch {
       setError('Failed to load apps');
@@ -302,14 +312,105 @@ export function AppsModule() {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Save failed');
+
+      if (offer) {
+        const isCurrentlySelected = offer.appId === json.id;
+        if (featureInOfferBar) {
+          const prevAppSlug = apps.find((a) => a.id === json.id)?.slug;
+          const hasCustomHref =
+            isCurrentlySelected &&
+            Boolean(offer.linkHref?.trim()) &&
+            offer.linkHref !== `/apps/${prevAppSlug || json.slug}`;
+          const offerRes = await authFetch('/api/admin/offer', {
+            method: 'PUT',
+            body: JSON.stringify({
+              enabled: true,
+              appId: json.id,
+              text: isCurrentlySelected ? offer.text : '',
+              linkLabel: offer.linkLabel || 'Get the app',
+              linkHref: hasCustomHref ? offer.linkHref : `/apps/${json.slug}`,
+              endsAt: offer.endsAt || null,
+            }),
+          });
+          if (offerRes.ok) {
+            const updatedOffer = await offerRes.json();
+            setOffer({ ...updatedOffer, appId: updatedOffer?.appId ?? null });
+          }
+        } else if (isCurrentlySelected) {
+          const fallbackText = offer.text?.trim() || buildAppOfferHeadline(json);
+          const offerRes = await authFetch('/api/admin/offer', {
+            method: 'PUT',
+            body: JSON.stringify({
+              enabled: offer.enabled,
+              appId: null,
+              text: fallbackText,
+              linkLabel: offer.linkLabel || 'Get the app',
+              linkHref: '#apps',
+              endsAt: offer.endsAt || null,
+            }),
+          });
+          if (offerRes.ok) {
+            const updatedOffer = await offerRes.json();
+            setOffer({ ...updatedOffer, appId: updatedOffer?.appId ?? null });
+          }
+        }
+      }
+
       emitCategoriesUpdated();
       setShowForm(false);
       setEditing(EMPTY_APP);
+      setFeatureInOfferBar(false);
       await loadApps();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Save failed');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const toggleOfferBarApp = async (app: AppItem) => {
+    setOfferBusyId(app.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const currentOffer = offer;
+      const isSelected = Boolean(currentOffer && currentOffer.enabled && currentOffer.appId === app.id);
+      const nextPayload = isSelected
+        ? {
+            enabled: currentOffer?.enabled ?? true,
+            appId: null,
+            text: currentOffer?.text?.trim() || buildAppOfferHeadline(app),
+            linkLabel: currentOffer?.linkLabel || 'Get the app',
+            linkHref: '#apps',
+            endsAt: currentOffer?.endsAt || null,
+          }
+        : {
+            enabled: true,
+            appId: app.id,
+            text: '',
+            linkLabel: currentOffer?.linkLabel || 'Get the app',
+            linkHref: `/apps/${app.slug}`,
+            endsAt: currentOffer?.endsAt || null,
+          };
+      const res = await authFetch('/api/admin/offer', {
+        method: 'PUT',
+        body: JSON.stringify(nextPayload),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to update Offer Bar');
+      setOffer({ ...json, appId: json?.appId ?? null });
+      if (editing.id === app.id) {
+        setFeatureInOfferBar(!isSelected);
+      }
+      setNotice(
+        isSelected
+          ? `Removed ${app.name || app.slug} from Offer Bar selection.`
+          : `${app.name || app.slug} is now selected for the Offer Bar.`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update Offer Bar');
+    } finally {
+      setOfferBusyId(null);
     }
   };
 
@@ -390,6 +491,7 @@ export function AppsModule() {
               ...EMPTY_APP,
               downloadLinksJson: DEFAULT_DOWNLOAD_LINKS.map((b) => ({ ...b })),
             });
+            setFeatureInOfferBar(false);
             setShowForm(true);
           }}
           className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-neutral-950 text-white text-xs font-semibold shrink-0 cursor-pointer"
@@ -398,6 +500,12 @@ export function AppsModule() {
           <span>Add App</span>
         </button>
       </div>
+
+      {notice && (
+        <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs text-emerald-700">
+          {notice}
+        </div>
+      )}
 
       {error && (
         <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-700">
@@ -1236,6 +1344,16 @@ export function AppsModule() {
                   />
                   <span>Feature in Hero tiles</span>
                 </label>
+
+                <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={featureInOfferBar}
+                    onChange={(e) => setFeatureInOfferBar(e.target.checked)}
+                    className="w-4 h-4 accent-[#7c3aed]"
+                  />
+                  <span>Show in Offer Bar</span>
+                </label>
               </div>
 
               <div className="flex items-center gap-3">
@@ -1340,6 +1458,11 @@ export function AppsModule() {
                       {app.category && (
                         <span className="font-normal text-xs text-neutral-500">· {app.category}</span>
                       )}
+                      {offer?.appId === app.id && (
+                        <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-[#7c3aed]/10 text-[#7c3aed]">
+                          {offer.enabled ? 'Offer Bar' : 'Offer Bar (paused)'}
+                        </span>
+                      )}
                       {app.iconOnly && (
                         <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-neutral-100 text-neutral-700">
                           Icon-only
@@ -1359,6 +1482,32 @@ export function AppsModule() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5 shrink-0 self-end sm:self-center">
+                  <button
+                    type="button"
+                    disabled={offerBusyId === app.id}
+                    onClick={() => toggleOfferBarApp(app)}
+                    aria-label={
+                      offer?.appId === app.id && offer?.enabled
+                        ? `Remove ${app.name || app.slug} from Offer Bar`
+                        : `Feature ${app.name || app.slug} in Offer Bar`
+                    }
+                    title={
+                      offer?.appId === app.id && offer?.enabled
+                        ? 'Featured in Offer Bar (click to clear)'
+                        : 'Select for Offer Bar'
+                    }
+                    className={`p-2 rounded-lg border cursor-pointer disabled:opacity-50 ${
+                      offer?.appId === app.id && offer?.enabled
+                        ? 'border-[#7c3aed]/40 bg-[#7c3aed]/10 text-[#7c3aed]'
+                        : 'border-neutral-200 text-neutral-600 hover:text-[#7c3aed] hover:bg-neutral-50'
+                    }`}
+                  >
+                    {offerBusyId === app.id ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Megaphone className="w-3.5 h-3.5" />
+                    )}
+                  </button>
                   <button
                     type="button"
                     onClick={() => toggleAppVisibility(app)}
@@ -1424,6 +1573,7 @@ export function AppsModule() {
                         iconOnly: Boolean(app.iconOnly),
                         downloadLinksJson: deriveEditableLinks(app),
                       });
+                      setFeatureInOfferBar(Boolean(offer && offer.enabled && offer.appId === app.id));
                       setShowForm(true);
                     }}
                     aria-label={`Edit ${app.name || app.slug}`}

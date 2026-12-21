@@ -3,6 +3,26 @@ import {
   DEFAULT_HEADER_CONFIG,
   DEFAULT_PRIVACY_POLICY,
 } from '../lib/siteDefaults.ts';
+import {
+  BUILTIN_AI_PROVIDERS,
+  DEFAULT_AI_AUTOMATION_CONFIG,
+  DEFAULT_TASK_MODELS,
+} from '../lib/aiDefaults.ts';
+import type {
+  AiActivityLogItem,
+  AiBlogIdeaItem,
+  AiImagePromptItem,
+  AiProviderItem,
+  AiRecommendationItem,
+  AiSettingsConfig,
+  AiTaskCheckpointItem,
+  AiTaskItem,
+  AiUsageLogItem,
+  PageSeoScoreItem,
+  SecurityAlertItem,
+  SeoAuditReportItem,
+  WebsiteHealthReportItem,
+} from '../types/ai.ts';
 import type { AppChangelogItem, AppDownloadLink } from './schema.ts';
 
 const now = Date.now();
@@ -124,6 +144,7 @@ export const mockStore = {
   offerSettings: {
     id: 1,
     enabled: true,
+    appId: null as number | null,
     text: 'PulseDaily 2.4 just launched with interactive lock-screen widgets and offline sync',
     linkLabel: 'Get the app',
     linkHref: '#apps',
@@ -640,7 +661,7 @@ export const mockStore = {
       seoTitle: 'Why Calm Interfaces Win Daily Habit Apps | Thard Studio',
       seoDescription:
         'How removing visual clutter and mandatory sign-ups creates higher daily retention in mobile apps.',
-      status: 'published' as 'draft' | 'published' | 'scheduled',
+      status: 'published' as 'draft' | 'published' | 'scheduled' | 'archived',
       publishedAt: new Date(now - 2 * 24 * 60 * 60 * 1000),
       createdAt: new Date(now - 2 * 24 * 60 * 60 * 1000),
       updatedAt: new Date(now - 2 * 24 * 60 * 60 * 1000),
@@ -753,7 +774,7 @@ export const mockStore = {
       seoTitle: 'Inside Our 4-Week Mobile Sketch-to-Store Workflow | Thard Studio',
       seoDescription:
         'See how Thard Studio takes mobile apps from early wireframes to polished iOS and Android releases.',
-      status: 'published' as 'draft' | 'published' | 'scheduled',
+      status: 'published' as 'draft' | 'published' | 'scheduled' | 'archived',
       publishedAt: new Date(now - 6 * 24 * 60 * 60 * 1000),
       createdAt: new Date(now - 6 * 24 * 60 * 60 * 1000),
       updatedAt: new Date(now - 6 * 24 * 60 * 60 * 1000),
@@ -864,7 +885,7 @@ export const mockStore = {
       seoTitle: 'Crafting Tactile Audio & Focus Timers in SleepTide | Thard Studio',
       seoDescription:
         'Explore the design and engineering behind SleepTide’s gapless ambient audio and restful UI.',
-      status: 'published' as 'draft' | 'published' | 'scheduled',
+      status: 'published' as 'draft' | 'published' | 'scheduled' | 'archived',
       publishedAt: new Date(now - 12 * 24 * 60 * 60 * 1000),
       createdAt: new Date(now - 12 * 24 * 60 * 60 * 1000),
       updatedAt: new Date(now - 12 * 24 * 60 * 60 * 1000),
@@ -1014,7 +1035,7 @@ export const mockStore = {
       seoTitle: 'What We Learned Launching Four Consumer Apps | Thard Studio',
       seoDescription:
         'Studio lessons on focus, design systems, and shipping user-friendly mobile apps.',
-      status: 'published' as 'draft' | 'published' | 'scheduled',
+      status: 'published' as 'draft' | 'published' | 'scheduled' | 'archived',
       publishedAt: new Date(now - 20 * 24 * 60 * 60 * 1000),
       createdAt: new Date(now - 20 * 24 * 60 * 60 * 1000),
       updatedAt: new Date(now - 20 * 24 * 60 * 60 * 1000),
@@ -1109,7 +1130,7 @@ export const mockStore = {
       seoTitle: 'Why Offline-First Apps Feel Twice as Fast | Thard Studio',
       seoDescription:
         'How local-first mobile persistence delivers instant speed and offline reliability.',
-      status: 'published' as 'draft' | 'published' | 'scheduled',
+      status: 'published' as 'draft' | 'published' | 'scheduled' | 'archived',
       publishedAt: new Date(now - 26 * 24 * 60 * 60 * 1000),
       createdAt: new Date(now - 26 * 24 * 60 * 60 * 1000),
       updatedAt: new Date(now - 26 * 24 * 60 * 60 * 1000),
@@ -1239,4 +1260,80 @@ export const mockStore = {
     hits: number;
     createdAt: Date;
   }>,
+  aiProviders: BUILTIN_AI_PROVIDERS.map((p, idx) => ({
+    id: idx + 1,
+    slug: p.slug,
+    name: p.name,
+    providerType: p.providerType,
+    baseUrl: p.baseUrl,
+    enabled: p.enabled,
+    isDefault: p.isDefault,
+    priority: p.priority,
+    defaultLightModel: p.defaultLightModel,
+    defaultStandardModel: p.defaultStandardModel,
+    defaultAdvancedModel: p.defaultAdvancedModel,
+    modelsJson: p.modelsJson,
+    rateLimitRpm: p.rateLimitRpm,
+    status: 'ready',
+    lastError: null as string | null,
+    createdAt: new Date(now),
+    updatedAt: new Date(now),
+  })) as AiProviderItem[],
+  aiCredentials: [] as Array<{
+    id: number;
+    providerId: number;
+    label: string;
+    encryptedApiKey: string;
+    keyIv: string;
+    keyAuthTag: string;
+    keyLast4: string;
+    enabled: boolean;
+    priority: number;
+    dailyTokenLimit: number;
+    tokensUsedToday: number;
+    lastResetDate: string;
+    errorCount: number;
+    cooldownUntil: Date | null;
+    lastUsedAt: Date | null;
+    lastError: string | null;
+    createdAt: Date;
+    updatedAt: Date;
+  }>,
+  aiUsageLogs: [] as AiUsageLogItem[],
+  aiCacheEntries: [] as Array<{
+    id: number;
+    cacheKey: string;
+    taskType: string;
+    contentHash: string;
+    model: string;
+    responseText: string;
+    promptTokensSaved: number;
+    hits: number;
+    expiresAt: Date;
+    createdAt: Date;
+  }>,
+  seoAuditReports: [] as SeoAuditReportItem[],
+  pageSeoScores: [] as PageSeoScoreItem[],
+  aiRecommendations: [] as AiRecommendationItem[],
+  aiBlogIdeas: [] as AiBlogIdeaItem[],
+  websiteHealthReports: [] as WebsiteHealthReportItem[],
+  securityAlerts: [] as SecurityAlertItem[],
+  aiActivityLogs: [] as AiActivityLogItem[],
+  aiTasks: [] as AiTaskItem[],
+  aiTaskCheckpoints: [] as AiTaskCheckpointItem[],
+  aiImagePrompts: [] as AiImagePromptItem[],
+  aiSettings: {
+    id: 1,
+    defaultProviderSlug: 'gemini',
+    fallbackOrderJson: ['gemini', 'openai', 'anthropic', 'groq', 'openrouter'],
+    taskModelsJson: { ...DEFAULT_TASK_MODELS },
+    dailyTokenBudget: 150000,
+    monthlyCostBudgetUsd: '15.00',
+    maxResponseTokens: 1200,
+    cacheTtlMinutes: 720,
+    dedupeWindowSeconds: 60,
+    enableAiForSimpleTasks: false,
+    automationConfigJson: { ...DEFAULT_AI_AUTOMATION_CONFIG },
+    updatedAt: new Date(now),
+  } as AiSettingsConfig,
 };

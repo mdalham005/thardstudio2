@@ -78,8 +78,9 @@ export function verifySessionToken(token: string): SessionPayload | null {
 export function isSafeUrl(url: string): boolean {
   if (!url) return true;
   const trimmed = url.trim();
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return false;
   if (
-    (trimmed.startsWith('/') && !trimmed.startsWith('//')) ||
+    (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.startsWith('/\\')) ||
     trimmed.startsWith('#') ||
     trimmed.startsWith('mailto:')
   ) {

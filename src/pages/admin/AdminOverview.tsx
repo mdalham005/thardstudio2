@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  Activity,
+  Bot,
   DatabaseBackup,
   ExternalLink,
   Eye,
   FileText,
+  Lightbulb,
   Loader2,
   Mail,
   RefreshCw,
   Route as RouteIcon,
+  SearchCheck,
+  ShieldAlert,
   Smartphone,
   Users,
 } from 'lucide-react';
@@ -184,6 +189,63 @@ export function AdminOverview({
             </button>
           );
         })}
+      </div>
+
+      {/* AI Operations & SEO Command Center Shortcuts */}
+      <div className="rounded-2xl border border-neutral-200 bg-white p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div className="flex items-center gap-2">
+            <Bot className="w-4 h-4 text-[#7c3aed]" />
+            <h2 className="font-display text-sm font-bold text-neutral-950">
+              AI SEO, Content &amp; Health Command Center
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('ai-dashboard')}
+            className="text-xs font-semibold text-[#7c3aed] hover:underline cursor-pointer"
+          >
+            Open AI Dashboard →
+          </button>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <button
+            type="button"
+            onClick={() => onNavigate('ai-seo-growth')}
+            className="flex items-center gap-2.5 p-3 rounded-xl border border-neutral-200 hover:bg-neutral-50 text-left cursor-pointer"
+          >
+            <SearchCheck className="w-4 h-4 text-[#7c3aed] shrink-0" />
+            <span className="font-semibold text-neutral-800">AI SEO &amp; Growth</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('ai-content-studio')}
+            className="flex items-center gap-2.5 p-3 rounded-xl border border-neutral-200 hover:bg-neutral-50 text-left cursor-pointer"
+          >
+            <Lightbulb className="w-4 h-4 text-[#f58a4f] shrink-0" />
+            <span className="font-semibold text-neutral-800">AI Content Studio</span>
+          </button>
+          {user?.role === 'admin' && (
+            <>
+              <button
+                type="button"
+                onClick={() => onNavigate('ai-system')}
+                className="flex items-center gap-2.5 p-3 rounded-xl border border-neutral-200 hover:bg-neutral-50 text-left cursor-pointer"
+              >
+                <Activity className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span className="font-semibold text-neutral-800">AI System &amp; API</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('ai-health-security')}
+                className="flex items-center gap-2.5 p-3 rounded-xl border border-neutral-200 hover:bg-neutral-50 text-left cursor-pointer"
+              >
+                <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
+                <span className="font-semibold text-neutral-800">Health &amp; Security</span>
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

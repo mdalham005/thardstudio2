@@ -14,6 +14,7 @@ import {
   extractContentHeadings,
   extractPlainSummary,
   extractPostMeta,
+  extractVisibleFaqs,
   getCoverAspectClass,
   getCoverSizeClass,
   parsePostDocument,
@@ -151,8 +152,9 @@ export function BlogDetailPage() {
   useEffect(() => {
     if (!post) return;
     const meta = extractPostMeta(post.content);
+    const visibleFaqs = extractVisibleFaqs(post.content);
     const brandName = siteSettings?.brandName || 'Thard Studio';
-    const title = post.seoTitle || post.title;
+    const title = meta.metaTitle || post.seoTitle || post.title;
     const description = post.seoDescription || post.excerpt;
     const articlePath = pageSlug
       ? `/${pageSlug}/${post.slug}`
@@ -160,7 +162,14 @@ export function BlogDetailPage() {
         ? `/${parentPage.slug}/${post.slug}`
         : `/blog/${post.slug}`;
 
-    const combinedKeywords = Array.from(new Set([...meta.seoTags, ...meta.labels]));
+    const combinedKeywords = Array.from(
+      new Set([
+        ...(meta.focusKeyword ? [meta.focusKeyword] : []),
+        ...(meta.secondaryKeywords || []),
+        ...meta.seoTags,
+        ...meta.labels,
+      ]),
+    );
 
     const origin = window.location.origin;
     const breadcrumbItems = [
@@ -171,12 +180,67 @@ export function BlogDetailPage() {
       { '@type': 'ListItem', position: 3, name: post.title, item: `${origin}${articlePath}` },
     ];
 
+    const graphNodes: Record<string, unknown>[] = [
+      {
+        '@type': 'BlogPosting',
+        '@id': `${origin}${articlePath}#article`,
+        headline: title,
+        description,
+        url: `${origin}${articlePath}`,
+        inLanguage: 'en',
+        image: post.coverImage ? [post.coverImage] : undefined,
+        keywords: combinedKeywords.length > 0 ? combinedKeywords.join(', ') : undefined,
+        articleSection: post.category,
+        timeRequired: `PT${Math.max(1, Math.ceil((extractPlainSummary(post.content).split(/\s+/).filter(Boolean).length || 300) / 220))}M`,
+        author: meta.showAuthorPublic
+          ? {
+              '@type': 'Person',
+              name: post.authorName,
+            }
+          : {
+              '@type': 'Organization',
+              name: brandName,
+              url: origin,
+            },
+        publisher: {
+          '@type': 'Organization',
+          name: brandName,
+          url: origin,
+        },
+        mainEntityOfPage: {
+          '@type': 'WebPage',
+          '@id': `${origin}${articlePath}`,
+        },
+        datePublished: post.publishedAt,
+        dateModified: post.updatedAt || post.publishedAt,
+      },
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: breadcrumbItems,
+      },
+    ];
+
+    if (visibleFaqs.length > 0) {
+      graphNodes.push({
+        '@type': 'FAQPage',
+        mainEntity: visibleFaqs.map((faq) => ({
+          '@type': 'Question',
+          name: faq.question,
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: faq.answer,
+          },
+        })),
+      });
+    }
+
     applySeoHead({
-      title,
-      description,
+      title: meta.ogTitle || title,
+      description: meta.ogDescription || description,
       keywords: combinedKeywords,
       tags: combinedKeywords,
       image: post.coverImage,
+      imageAlt: meta.coverAlt || post.title,
       url: meta.canonicalUrl || articlePath,
       type: 'article',
       siteName: brandName,
@@ -186,37 +250,7 @@ export function BlogDetailPage() {
       section: post.category,
       jsonLd: {
         '@context': 'https://schema.org',
-        '@graph': [
-          {
-            '@type': 'BlogPosting',
-            headline: title,
-            description,
-            url: `${origin}${articlePath}`,
-            image: post.coverImage ? [post.coverImage] : undefined,
-            keywords: combinedKeywords.length > 0 ? combinedKeywords.join(', ') : undefined,
-            articleSection: post.category,
-            author: meta.showAuthorPublic
-              ? {
-                  '@type': 'Person',
-                  name: post.authorName,
-                }
-              : {
-                  '@type': 'Organization',
-                  name: brandName,
-                },
-            publisher: {
-              '@type': 'Organization',
-              name: brandName,
-              url: origin,
-            },
-            datePublished: post.publishedAt,
-            dateModified: post.updatedAt || post.publishedAt,
-          },
-          {
-            '@type': 'BreadcrumbList',
-            itemListElement: breadcrumbItems,
-          },
-        ],
+        '@graph': graphNodes,
       },
     });
   }, [post, siteSettings, pageSlug, parentPage]);
@@ -452,6 +486,39 @@ export function BlogDetailPage() {
             )}
 
             <RichContent content={post.content} />
+
+            {(() => {
+              const visibleFaqs = extractVisibleFaqs(post.content);
+              if (visibleFaqs.length === 0) return null;
+              return (
+                <section
+                  aria-label="Frequently Asked Questions"
+                  className="mt-10 rounded-2xl border border-neutral-200 bg-neutral-50/60 p-5 sm:p-7 space-y-4"
+                >
+                  <h2 className="font-display text-xl sm:text-2xl font-bold text-neutral-950">
+                    Frequently Asked Questions
+                  </h2>
+                  <div className="space-y-3">
+                    {visibleFaqs.map((faq, idx) => (
+                      <details
+                        key={idx}
+                        className="group rounded-xl border border-neutral-200 bg-white px-4 py-3"
+                      >
+                        <summary className="font-display text-sm font-semibold text-neutral-950 cursor-pointer list-none flex items-center justify-between gap-2">
+                          <span>{faq.question}</span>
+                          <span className="text-[#7c3aed] text-base leading-none group-open:rotate-45 transition-transform">
+                            +
+                          </span>
+                        </summary>
+                        <p className="mt-2 text-sm text-neutral-600 leading-relaxed">
+                          {faq.answer}
+                        </p>
+                      </details>
+                    ))}
+                  </div>
+                </section>
+              );
+            })()}
 
             {resolvedLinkedApp && (() => {
               const appTitle = resolvedLinkedApp.name?.trim() || resolvedLinkedApp.slug;

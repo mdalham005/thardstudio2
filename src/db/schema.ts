@@ -181,6 +181,7 @@ export const heroSettings = pgTable('hero_settings', {
 export const offerSettings = pgTable('offer_settings', {
   id: serial('id').primaryKey(),
   enabled: boolean('enabled').default(true).notNull(),
+  appId: integer('app_id'),
   text: text('text').notNull(),
   linkLabel: text('link_label').notNull(),
   linkHref: text('link_href').notNull(),
@@ -373,3 +374,315 @@ export const urlRedirects = pgTable('url_redirects', {
   hits: integer('hits').default(0).notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
+
+// ============================================================================
+// AI MANAGEMENT, SEO, CONTENT RECOMMENDATIONS, HEALTH & SECURITY TABLES
+// ============================================================================
+
+export const aiProviders = pgTable('ai_providers', {
+  id: serial('id').primaryKey(),
+  slug: text('slug').notNull().unique(),
+  name: text('name').notNull(),
+  providerType: text('provider_type').notNull().default('openai_compatible'), // 'gemini' | 'openai' | 'openai_compatible'
+  baseUrl: text('base_url').notNull().default(''),
+  enabled: boolean('enabled').default(true).notNull(),
+  isDefault: boolean('is_default').default(false).notNull(),
+  priority: integer('priority').default(10).notNull(),
+  defaultLightModel: text('default_light_model').notNull(),
+  defaultStandardModel: text('default_standard_model').notNull(),
+  defaultAdvancedModel: text('default_advanced_model').notNull(),
+  modelsJson: jsonb('models_json').$type<Array<{
+    id: string;
+    label: string;
+    tier: 'light' | 'standard' | 'advanced';
+    inputPer1MTokensUsd: number | null;
+    outputPer1MTokensUsd: number | null;
+    freeTierAvailable: boolean;
+    pricingNote: string;
+  }>>().default([]).notNull(),
+  rateLimitRpm: integer('rate_limit_rpm').default(30).notNull(),
+  status: text('status').default('ready').notNull(),
+  lastError: text('last_error'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const aiCredentials = pgTable('ai_credentials', {
+  id: serial('id').primaryKey(),
+  providerId: integer('provider_id').references(() => aiProviders.id, { onDelete: 'cascade' }).notNull(),
+  label: text('label').notNull(),
+  encryptedApiKey: text('encrypted_api_key').notNull(),
+  keyIv: text('key_iv').notNull(),
+  keyAuthTag: text('key_auth_tag').notNull(),
+  keyLast4: text('key_last4').notNull(),
+  enabled: boolean('enabled').default(true).notNull(),
+  priority: integer('priority').default(1).notNull(),
+  dailyTokenLimit: integer('daily_token_limit').default(250000).notNull(),
+  tokensUsedToday: integer('tokens_used_today').default(0).notNull(),
+  lastResetDate: text('last_reset_date').default('').notNull(),
+  errorCount: integer('error_count').default(0).notNull(),
+  cooldownUntil: timestamp('cooldown_until'),
+  lastUsedAt: timestamp('last_used_at'),
+  lastError: text('last_error'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const aiUsageLogs = pgTable('ai_usage_logs', {
+  id: serial('id').primaryKey(),
+  providerSlug: text('provider_slug').notNull(),
+  credentialId: integer('credential_id'),
+  model: text('model').notNull(),
+  taskType: text('task_type').notNull(),
+  complexity: text('complexity').notNull().default('light'),
+  promptTokens: integer('prompt_tokens').default(0).notNull(),
+  completionTokens: integer('completion_tokens').default(0).notNull(),
+  totalTokens: integer('total_tokens').default(0).notNull(),
+  estimatedCostUsd: text('estimated_cost_usd').default('0.000000').notNull(),
+  cached: boolean('cached').default(false).notNull(),
+  latencyMs: integer('latency_ms').default(0).notNull(),
+  status: text('status').default('success').notNull(),
+  errorMessage: text('error_message'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const aiCacheEntries = pgTable('ai_cache_entries', {
+  id: serial('id').primaryKey(),
+  cacheKey: text('cache_key').notNull().unique(),
+  taskType: text('task_type').notNull(),
+  contentHash: text('content_hash').notNull(),
+  model: text('model').notNull(),
+  responseText: text('response_text').notNull(),
+  promptTokensSaved: integer('prompt_tokens_saved').default(0).notNull(),
+  hits: integer('hits').default(0).notNull(),
+  expiresAt: timestamp('expires_at').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const seoAuditReports = pgTable('seo_audit_reports', {
+  id: serial('id').primaryKey(),
+  overallScore: integer('overall_score').default(0).notNull(),
+  analyzedCount: integer('analyzed_count').default(0).notNull(),
+  criticalCount: integer('critical_count').default(0).notNull(),
+  warningCount: integer('warning_count').default(0).notNull(),
+  passedCount: integer('passed_count').default(0).notNull(),
+  duplicateTitlesCount: integer('duplicate_titles_count').default(0).notNull(),
+  duplicateDescriptionsCount: integer('duplicate_descriptions_count').default(0).notNull(),
+  robotsStatus: text('robots_status').default('ok').notNull(),
+  sitemapStatus: text('sitemap_status').default('ok').notNull(),
+  structuredDataStatus: text('structured_data_status').default('ok').notNull(),
+  summaryJson: jsonb('summary_json').$type<Record<string, unknown>>().default({}).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const pageSeoScores = pgTable('page_seo_scores', {
+  id: serial('id').primaryKey(),
+  reportId: integer('report_id').references(() => seoAuditReports.id, { onDelete: 'cascade' }).notNull(),
+  entityType: text('entity_type').notNull(),
+  entityId: integer('entity_id'),
+  url: text('url').notNull(),
+  title: text('title').notNull(),
+  score: integer('score').default(0).notNull(),
+  wordCount: integer('word_count').default(0).notNull(),
+  focusKeyword: text('focus_keyword').default('').notNull(),
+  keywordDensity: text('keyword_density').default('0.0%').notNull(),
+  metaTitleLength: integer('meta_title_length').default(0).notNull(),
+  metaDescriptionLength: integer('meta_description_length').default(0).notNull(),
+  h1Count: integer('h1_count').default(0).notNull(),
+  h2Count: integer('h2_count').default(0).notNull(),
+  missingAltCount: integer('missing_alt_count').default(0).notNull(),
+  internalLinksCount: integer('internal_links_count').default(0).notNull(),
+  hasCanonical: boolean('has_canonical').default(true).notNull(),
+  hasOgTags: boolean('has_og_tags').default(true).notNull(),
+  hasSchema: boolean('has_schema').default(true).notNull(),
+  isThinContent: boolean('is_thin_content').default(false).notNull(),
+  isOutdated: boolean('is_outdated').default(false).notNull(),
+  issuesJson: jsonb('issues_json').$type<Array<{
+    severity: 'critical' | 'warning' | 'info';
+    code: string;
+    title: string;
+    description: string;
+    fix: string;
+  }>>().default([]).notNull(),
+  recommendationsJson: jsonb('recommendations_json').$type<string[]>().default([]).notNull(),
+  aiEnhanced: boolean('ai_enhanced').default(false).notNull(),
+  contentHash: text('content_hash').default('').notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const aiRecommendations = pgTable('ai_recommendations', {
+  id: serial('id').primaryKey(),
+  category: text('category').notNull(),
+  title: text('title').notNull(),
+  reason: text('reason').notNull(),
+  seoBenefit: text('seo_benefit').notNull(),
+  priority: text('priority').default('medium').notNull(),
+  suggestedAction: text('suggested_action').notNull(),
+  keywordsJson: jsonb('keywords_json').$type<string[]>().default([]).notNull(),
+  relatedContentJson: jsonb('related_content_json').$type<Array<{ title: string; url: string; type: string }>>().default([]).notNull(),
+  status: text('status').default('open').notNull(),
+  source: text('source').default('deterministic').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const aiBlogIdeas = pgTable('ai_blog_ideas', {
+  id: serial('id').primaryKey(),
+  title: text('title').notNull(),
+  focusKeyword: text('focus_keyword').notNull(),
+  secondaryKeywordsJson: jsonb('secondary_keywords_json').$type<string[]>().default([]).notNull(),
+  searchIntent: text('search_intent').default('informational').notNull(),
+  suggestedCategory: text('suggested_category').default('Guides').notNull(),
+  slug: text('slug').notNull(),
+  metaDescription: text('meta_description').notNull(),
+  headingsJson: jsonb('headings_json').$type<string[]>().default([]).notNull(),
+  outlineJson: jsonb('outline_json').$type<string[]>().default([]).notNull(),
+  relatedInternalLinksJson: jsonb('related_internal_links_json').$type<Array<{ title: string; url: string }>>().default([]).notNull(),
+  whyPublish: text('why_publish').notNull(),
+  trendRelevance: text('trend_relevance').default('').notNull(),
+  trendSource: text('trend_source').default('site_content_analysis').notNull(),
+  isVerifiedTrend: boolean('is_verified_trend').default(false).notNull(),
+  opportunityScore: integer('opportunity_score').default(70).notNull(),
+  isFavorite: boolean('is_favorite').default(false).notNull(),
+  status: text('status').default('idea').notNull(), // 'idea' | 'draft_created' | 'dismissed'
+  draftPostId: integer('draft_post_id'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const websiteHealthReports = pgTable('website_health_reports', {
+  id: serial('id').primaryKey(),
+  healthScore: integer('health_score').default(100).notNull(),
+  securityScore: integer('security_score').default(100).notNull(),
+  uptimeStatus: text('uptime_status').default('healthy').notNull(),
+  avgResponseMs: integer('avg_response_ms').default(0).notNull(),
+  dbLatencyMs: integer('db_latency_ms').default(0).notNull(),
+  brokenLinksCount: integer('broken_links_count').default(0).notNull(),
+  httpErrorsCount: integer('http_errors_count').default(0).notNull(),
+  missingMetaCount: integer('missing_meta_count').default(0).notNull(),
+  outdatedDepsCount: integer('outdated_deps_count').default(0).notNull(),
+  checksJson: jsonb('checks_json').$type<Array<{
+    id: string;
+    category: 'health' | 'security';
+    name: string;
+    status: 'pass' | 'warn' | 'fail';
+    detail: string;
+    metric?: string;
+    recommendedFix?: string;
+    priority: 'critical' | 'high' | 'medium' | 'low';
+  }>>().default([]).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const securityAlerts = pgTable('security_alerts', {
+  id: serial('id').primaryKey(),
+  severity: text('severity').default('medium').notNull(),
+  category: text('category').notNull(),
+  title: text('title').notNull(),
+  description: text('description').notNull(),
+  recommendedFix: text('recommended_fix').notNull(),
+  requiresApproval: boolean('requires_approval').default(true).notNull(),
+  status: text('status').default('open').notNull(), // 'open' | 'acknowledged' | 'resolved'
+  resolvedBy: text('resolved_by'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const aiActivityLogs = pgTable('ai_activity_logs', {
+  id: serial('id').primaryKey(),
+  actorUserId: integer('actor_user_id'),
+  actorEmail: text('actor_email').default('system').notNull(),
+  action: text('action').notNull(),
+  taskType: text('task_type').notNull(),
+  summary: text('summary').notNull(),
+  status: text('status').default('success').notNull(),
+  tokensUsed: integer('tokens_used').default(0).notNull(),
+  metadataJson: jsonb('metadata_json').$type<Record<string, unknown>>().default({}).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const aiSettings = pgTable('ai_settings', {
+  id: serial('id').primaryKey(),
+  defaultProviderSlug: text('default_provider_slug').default('gemini').notNull(),
+  fallbackOrderJson: jsonb('fallback_order_json').$type<string[]>().default(['gemini', 'openai', 'openrouter', 'groq']).notNull(),
+  taskModelsJson: jsonb('task_models_json').$type<Record<string, { complexity: 'light' | 'standard' | 'advanced'; providerSlug: string; model: string }>>().default({}).notNull(),
+  dailyTokenBudget: integer('daily_token_budget').default(150000).notNull(),
+  monthlyCostBudgetUsd: text('monthly_cost_budget_usd').default('15.00').notNull(),
+  maxResponseTokens: integer('max_response_tokens').default(1200).notNull(),
+  cacheTtlMinutes: integer('cache_ttl_minutes').default(720).notNull(),
+  dedupeWindowSeconds: integer('dedupe_window_seconds').default(60).notNull(),
+  enableAiForSimpleTasks: boolean('enable_ai_for_simple_tasks').default(false).notNull(),
+  automationConfigJson: jsonb('automation_config_json').$type<Record<string, { enabled: boolean; intervalHours: number; lastRunAt: string | null; lastStatus: string | null }>>().default({}).notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+// ============================================================================
+// V5: PERSISTENT AI TASK MANAGER, CHECKPOINTS & IMAGE PROMPT STUDIO
+// ============================================================================
+
+export const aiTasks = pgTable('ai_tasks', {
+  id: serial('id').primaryKey(),
+  taskKey: text('task_key').notNull(),
+  idempotencyKey: text('idempotency_key').notNull().unique(),
+  taskType: text('task_type').notNull(),
+  title: text('title').notNull(),
+  originalPrompt: text('original_prompt').default('').notNull(),
+  optimizedPrompt: text('optimized_prompt').default('').notNull(),
+  selectedProviderSlug: text('selected_provider_slug').default('gemini').notNull(),
+  selectedModel: text('selected_model').default('gemini-helium').notNull(),
+  currentProviderSlug: text('current_provider_slug').default('gemini').notNull(),
+  currentModel: text('current_model').default('gemini-helium').notNull(),
+  completedStepsJson: jsonb('completed_steps_json').$type<string[]>().default([]).notNull(),
+  currentStep: text('current_step').default('').notNull(),
+  remainingStepsJson: jsonb('remaining_steps_json').$type<string[]>().default([]).notNull(),
+  outputJson: jsonb('output_json').$type<Record<string, unknown>>().default({}).notNull(),
+  configJson: jsonb('config_json').$type<Record<string, unknown>>().default({}).notNull(),
+  totalPromptTokens: integer('total_prompt_tokens').default(0).notNull(),
+  totalCompletionTokens: integer('total_completion_tokens').default(0).notNull(),
+  totalTokens: integer('total_tokens').default(0).notNull(),
+  estimatedCostUsd: text('estimated_cost_usd').default('0.000000').notNull(),
+  retryCount: integer('retry_count').default(0).notNull(),
+  maxRetries: integer('max_retries').default(3).notNull(),
+  errorHistoryJson: jsonb('error_history_json').$type<Array<{
+    at: string;
+    stepKey: string;
+    providerSlug: string;
+    model: string;
+    message: string;
+  }>>().default([]).notNull(),
+  status: text('status').default('pending').notNull(),
+  draftPostId: integer('draft_post_id'),
+  actorEmail: text('actor_email').default('admin').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const aiTaskCheckpoints = pgTable('ai_task_checkpoints', {
+  id: serial('id').primaryKey(),
+  taskId: integer('task_id').references(() => aiTasks.id, { onDelete: 'cascade' }).notNull(),
+  stepKey: text('step_key').notNull(),
+  providerSlug: text('provider_slug').notNull(),
+  model: text('model').notNull(),
+  contentJson: jsonb('content_json').$type<Record<string, unknown>>().default({}).notNull(),
+  tokensUsed: integer('tokens_used').default(0).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const aiImagePrompts = pgTable('ai_image_prompts', {
+  id: serial('id').primaryKey(),
+  postId: integer('post_id'),
+  title: text('title').notNull(),
+  purpose: text('purpose').default('featured_image').notNull(),
+  visualStyle: text('visual_style').default('Editorial photography').notNull(),
+  aspectRatio: text('aspect_ratio').default('16:9').notNull(),
+  sourceContext: text('source_context').default('').notNull(),
+  generatedPrompt: text('generated_prompt').default('').notNull(),
+  editedPrompt: text('edited_prompt').default('').notNull(),
+  providerSlug: text('provider_slug').default('gemini').notNull(),
+  model: text('model').default('gemini-3.1-flash-lite-image').notNull(),
+  imageUrl: text('image_url'),
+  estimatedCostUsd: text('estimated_cost_usd').default('0.000000').notNull(),
+  status: text('status').default('prompt_ready').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
