@@ -247,14 +247,26 @@ export async function runHealthAndSecurityScan(actorEmail = 'system'): Promise<{
       knownValidRoutes.add(`/apps/${app.slug}/${app.dataDeletionSlug || 'delete-account'}`);
     }
   }
-  const pageSlugMap = new Map(siteData.pages.map((p) => [p.id, p.slug]));
+  const publishedPageSlugMap = new Map<number, string>();
   for (const pg of siteData.pages) {
-    if (pg.status === 'published') knownValidRoutes.add(`/${pg.slug}`);
+    if (pg.status === 'published') {
+      knownValidRoutes.add(`/${pg.slug}`);
+      publishedPageSlugMap.set(pg.id, pg.slug);
+    }
   }
+  const nowMs = Date.now();
   for (const post of siteData.posts) {
-    if (post.status !== 'published') continue;
-    const pSlug = post.pageId ? pageSlugMap.get(post.pageId) : null;
-    knownValidRoutes.add(pSlug ? `/${pSlug}/${post.slug}` : `/blog/${post.slug}`);
+    const isLive =
+      post.status === 'published' ||
+      (post.status === 'scheduled' && new Date(post.publishedAt).getTime() <= nowMs);
+    if (!isLive) continue;
+    if (post.pageId !== null && post.pageId !== undefined) {
+      const pSlug = publishedPageSlugMap.get(post.pageId);
+      if (!pSlug) continue;
+      knownValidRoutes.add(`/${pSlug}/${post.slug}`);
+    } else {
+      knownValidRoutes.add(`/blog/${post.slug}`);
+    }
   }
 
   const referencedPaths = extractInternalPathsFromSite({

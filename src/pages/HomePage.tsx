@@ -55,7 +55,6 @@ export function HomePage() {
       .then((payload) => {
         if (!active) return;
         setData(payload);
-        if (payload.faq.length > 0) setOpenFaqId(payload.faq[0].id);
         if (payload.siteSettings) {
           const desc = payload.siteSettings.seoDescription || payload.siteSettings.description;
           const visibleApps = (payload.apps || []).filter((a) => a.visible !== false);

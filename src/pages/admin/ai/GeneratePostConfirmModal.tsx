@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Code,
   Image as ImageIcon,
@@ -58,9 +58,17 @@ export function GeneratePostConfirmModal({
 }) {
   const [config, setConfig] = useState<BlogPostRequirements | null>(null);
   const [saveAsDefault, setSaveAsDefault] = useState(false);
+  const lastInitKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!open || !idea) return;
+    if (!open || !idea) {
+      lastInitKeyRef.current = null;
+      return;
+    }
+    const initKey = `${idea.id}`;
+    if (lastInitKeyRef.current === initKey) return;
+    lastInitKeyRef.current = initKey;
+
     const base: BlogPostRequirements = baseRequirements || {
       targetAudience: 'Mobile app users, makers, and productivity-minded readers',
       language: 'English',

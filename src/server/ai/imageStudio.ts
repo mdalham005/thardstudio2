@@ -335,9 +335,36 @@ export async function saveGeneratedImageToMedia(
     throw new Error('Generated image not found. Generate an image first.');
   }
 
-  const filename = `${existing.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48) || 'studio-visual'}.png`;
+  const rawUrl = existing.imageUrl.trim();
+  const dataUriMatch = /^data:(image\/(png|jpeg|jpg|webp|gif));base64,(.+)$/i.exec(rawUrl);
+  let mimeType = 'image/png';
+  let ext = 'png';
+  let sizeBytes = 0;
+
+  if (dataUriMatch) {
+    const rawSub = dataUriMatch[2].toLowerCase();
+    mimeType = rawSub === 'jpg' ? 'image/jpeg' : `image/${rawSub}`;
+    ext = rawSub === 'jpeg' ? 'jpg' : rawSub;
+    sizeBytes = Buffer.byteLength(dataUriMatch[3], 'base64');
+  } else {
+    const pathPart = rawUrl.split(/[?#]/)[0].toLowerCase();
+    if (pathPart.endsWith('.jpg') || pathPart.endsWith('.jpeg')) {
+      mimeType = 'image/jpeg';
+      ext = 'jpg';
+    } else if (pathPart.endsWith('.webp')) {
+      mimeType = 'image/webp';
+      ext = 'webp';
+    } else if (pathPart.endsWith('.gif')) {
+      mimeType = 'image/gif';
+      ext = 'gif';
+    }
+  }
+
+  const baseName =
+    existing.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) ||
+    'studio-visual';
+  const filename = `${baseName}.${ext}`;
   const alt = (altText || existing.title).slice(0, 180);
-  const sizeBytes = Math.round(existing.imageUrl.length * 0.75);
 
   let mediaId = 0;
   if (!isDbConfigured) {
@@ -345,7 +372,7 @@ export async function saveGeneratedImageToMedia(
       id: nextMockId(),
       filename,
       url: existing.imageUrl,
-      mimeType: 'image/png',
+      mimeType,
       sizeBytes,
       altText: alt,
       createdAt: new Date(),
@@ -360,7 +387,7 @@ export async function saveGeneratedImageToMedia(
       .values({
         filename,
         url: existing.imageUrl,
-        mimeType: 'image/png',
+        mimeType,
         sizeBytes,
         altText: alt,
       })

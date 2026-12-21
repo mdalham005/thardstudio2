@@ -187,9 +187,10 @@ export function HeroAndOfferModule() {
                 value={offer.appId ?? ''}
                 onChange={(e) => {
                   const nextId = e.target.value ? Number(e.target.value) : null;
+                  setCustomLinkDraft('');
+                  setUseCustomOfferLink(false);
                   if (nextId) {
                     const picked = apps.find((a) => a.id === nextId);
-                    setUseCustomOfferLink(false);
                     setOffer({
                       ...offer,
                       appId: nextId,
@@ -197,7 +198,6 @@ export function HeroAndOfferModule() {
                       linkHref: picked ? `/apps/${picked.slug}` : offer.linkHref,
                     });
                   } else {
-                    setUseCustomOfferLink(false);
                     setOffer({
                       ...offer,
                       appId: null,

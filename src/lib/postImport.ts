@@ -725,6 +725,12 @@ function parseTxtOrMdPosts(
   return drafts;
 }
 
+function stripDangerousHtmlContainers(html: string): string {
+  return html
+    .replace(/<(script|style|iframe|object|embed|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(iframe|object|embed)\b[^>]*\/?>/gi, '');
+}
+
 // ---------- HTML PARSER ----------
 function parseHtmlPosts(
   rawHtml: string,
@@ -737,9 +743,9 @@ function parseHtmlPosts(
     const descMatch = /<meta[^>]*name=["']description["'][^>]*content=["']([^"']*)["']/i.exec(rawHtml);
     const bodyMatch = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(rawHtml);
     const extractedTitle = stripHtmlTags(h1Match?.[1] || titleMatch?.[1] || '');
-    const bodyHtml = (bodyMatch?.[1] || rawHtml)
-      .replace(/<h1[^>]*>[\s\S]*?<\/h1>/i, '')
-      .trim();
+    const bodyHtml = stripDangerousHtmlContainers(
+      (bodyMatch?.[1] || rawHtml).replace(/<h1[^>]*>[\s\S]*?<\/h1>/i, ''),
+    ).trim();
     return [
       finalizeDraft(
         {
@@ -747,7 +753,7 @@ function parseHtmlPosts(
           sourceFileName: fileName,
           title: extractedTitle,
           excerpt: descMatch?.[1] || '',
-          rawContent: bodyHtml || rawHtml,
+          rawContent: bodyHtml || stripDangerousHtmlContainers(rawHtml),
         },
         defaults,
         0,
@@ -766,13 +772,16 @@ function parseHtmlPosts(
     doc.querySelector('meta[name="author"]')?.getAttribute('content')?.trim() || '';
   const firstImgSrc = doc.querySelector('body img')?.getAttribute('src')?.trim() || '';
 
-  // Remove duplicate leading H1 from body if it matches the extracted post title
+  // Remove dangerous/non-content tags and duplicate leading H1 from body
   const bodyClone = doc.body.cloneNode(true) as HTMLElement;
+  bodyClone
+    .querySelectorAll('script, style, iframe, object, embed, noscript')
+    .forEach((node) => node.remove());
   const firstH1 = bodyClone.querySelector('h1');
   if (firstH1 && h1Text && firstH1.textContent?.trim() === h1Text) {
     firstH1.remove();
   }
-  const bodyHtml = bodyClone.innerHTML.trim() || rawHtml.trim();
+  const bodyHtml = bodyClone.innerHTML.trim() || stripDangerousHtmlContainers(rawHtml).trim();
 
   return [
     finalizeDraft(

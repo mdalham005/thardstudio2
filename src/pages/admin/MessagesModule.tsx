@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Download, Mail, Trash2 } from 'lucide-react';
 import { useAuth } from '../../lib/authContext.tsx';
 import type { ContactMessage } from '../../types/cms.ts';
@@ -10,6 +10,7 @@ export function MessagesModule() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const hasLoadedRef = useRef(false);
 
   const emitUnreadCount = useCallback((list: ContactMessage[]) => {
     const unreadCount = list.filter((m) => !m.isRead).length;
@@ -24,18 +25,23 @@ export function MessagesModule() {
       if (!res.ok) throw new Error('Failed to load contact messages');
       const data = await res.json();
       const list: ContactMessage[] = Array.isArray(data) ? data : [];
+      hasLoadedRef.current = true;
       setMessages(list);
-      emitUnreadCount(list);
     } catch {
       setError('Failed to load contact messages');
     } finally {
       setLoading(false);
     }
-  }, [authFetch, emitUnreadCount]);
+  }, [authFetch]);
 
   useEffect(() => {
     loadMessages();
   }, [loadMessages]);
+
+  useEffect(() => {
+    if (!hasLoadedRef.current) return;
+    emitUnreadCount(messages);
+  }, [messages, emitUnreadCount]);
 
   const toggleRead = async (msg: ContactMessage) => {
     setError(null);
@@ -48,11 +54,9 @@ export function MessagesModule() {
         const json = await res.json().catch(() => ({}));
         throw new Error(json.error || 'Failed to update message status');
       }
-      setMessages((prev) => {
-        const next = prev.map((m) => (m.id === msg.id ? { ...m, isRead: !m.isRead } : m));
-        emitUnreadCount(next);
-        return next;
-      });
+      setMessages((prev) =>
+        prev.map((m) => (m.id === msg.id ? { ...m, isRead: !m.isRead } : m)),
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update message status');
     }
@@ -67,11 +71,7 @@ export function MessagesModule() {
         throw new Error(json.error || 'Failed to delete message');
       }
       setConfirmDeleteId(null);
-      setMessages((prev) => {
-        const next = prev.filter((m) => m.id !== id);
-        emitUnreadCount(next);
-        return next;
-      });
+      setMessages((prev) => prev.filter((m) => m.id !== id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete message');
     }

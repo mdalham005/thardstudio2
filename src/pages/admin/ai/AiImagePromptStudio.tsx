@@ -7,9 +7,29 @@ import {
   Loader2,
   Sparkles,
 } from 'lucide-react';
+import { copyTextToClipboard } from '../../../components/CopyableBlocks.tsx';
 import { useAuth } from '../../../lib/authContext.tsx';
 import type { AiImagePromptItem, AiImagePurpose } from '../../../types/ai.ts';
 import type { BlogPost } from '../../../types/cms.ts';
+
+function getImageExtensionFromSrc(src: string): string {
+  const dataMatch = /^data:image\/([a-z0-9+.-]+);/i.exec(src);
+  if (dataMatch) {
+    const sub = dataMatch[1].toLowerCase();
+    if (sub === 'jpeg' || sub === 'jpg') return 'jpg';
+    if (sub === 'webp') return 'webp';
+    if (sub === 'gif') return 'gif';
+    if (sub === 'svg+xml') return 'svg';
+    return 'png';
+  }
+  const cleanPath = src.split(/[?#]/)[0];
+  const extMatch = /\.(png|jpe?g|webp|gif|svg)$/i.exec(cleanPath);
+  if (extMatch) {
+    const ext = extMatch[1].toLowerCase();
+    return ext === 'jpeg' ? 'jpg' : ext;
+  }
+  return 'png';
+}
 
 export function AiImagePromptStudio() {
   const { authFetch } = useAuth();
@@ -318,8 +338,14 @@ export function AiImagePromptStudio() {
                   <button
                     type="button"
                     onClick={() => {
-                      void navigator.clipboard.writeText(promptVal);
-                      setNotice('Copied image prompt to clipboard.');
+                      setError(null);
+                      void copyTextToClipboard(promptVal).then((ok) => {
+                        if (ok) {
+                          setNotice('Copied image prompt to clipboard.');
+                        } else {
+                          setError('Could not copy prompt. Please copy it manually.');
+                        }
+                      });
                     }}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 text-xs font-medium text-neutral-700 hover:bg-neutral-50 cursor-pointer"
                   >
@@ -380,7 +406,7 @@ export function AiImagePromptStudio() {
                       <div className="flex flex-wrap gap-2">
                         <a
                           href={item.imageUrl}
-                          download={`${item.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'image'}.png`}
+                          download={`${item.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'image'}.${getImageExtensionFromSrc(item.imageUrl)}`}
                           className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-neutral-200 bg-white font-semibold text-neutral-800 hover:bg-neutral-50"
                         >
                           <Download className="w-3.5 h-3.5" />

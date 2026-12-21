@@ -593,9 +593,38 @@ export async function runFullSeoAudit(actorEmail = 'system'): Promise<{
     robotsRecommendations.push('Dynamic /robots.txt is active and includes Disallow: /admin and Sitemap link.');
   }
 
+  const nowMs = Date.now();
+  const publishedPageIds = new Set(
+    catalog.pages.filter((pg) => pg.status === 'published').map((pg) => pg.id),
+  );
+  const liveIndexablePostCount = catalog.posts.filter((p) => {
+    const isLive =
+      p.status === 'published' ||
+      (p.status === 'scheduled' && new Date(p.publishedAt).getTime() <= nowMs);
+    if (!isLive) return false;
+    if (p.pageId !== null && p.pageId !== undefined && !publishedPageIds.has(p.pageId)) {
+      return false;
+    }
+    return !parsePostDocument(p.content || '')?.meta?.noIndex;
+  }).length;
+  const visibleAppsCount = catalog.apps.filter((a) => a.visible).length;
+  const appSubpageCount = catalog.apps
+    .filter((a) => a.visible)
+    .reduce(
+      (sum, a) =>
+        sum +
+        (a.privacyEnabled && a.privacyPolicy?.trim() ? 1 : 0) +
+        (a.dataDeletionEnabled && a.dataDeletionInfo?.trim() ? 1 : 0),
+      0,
+    );
+  const coreStaticCount =
+    4 + (catalog.site.privacyPolicyJson?.enabled !== false ? 1 : 0);
+  const publishedSitemapUrlCount =
+    coreStaticCount + visibleAppsCount + appSubpageCount + publishedPageIds.size + liveIndexablePostCount;
+
   const sitemapStatus = 'ok';
   sitemapRecommendations.push(
-    `Dynamic XML sitemap at /sitemap.xml automatically indexes ${entities.length - catalog.posts.filter((p) => p.status !== 'published').length} published URLs.`,
+    `Dynamic XML sitemap at /sitemap.xml automatically indexes ${publishedSitemapUrlCount} published URLs.`,
   );
 
   if (catalog.apps.length > 0) {

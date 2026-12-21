@@ -13,6 +13,7 @@ import {
   Tablet,
   Trash2,
 } from 'lucide-react';
+import { copyTextToClipboard } from '../../../components/CopyableBlocks.tsx';
 import { useAuth } from '../../../lib/authContext.tsx';
 import type {
   AiProviderItem,
@@ -97,8 +98,14 @@ export function AiBlogWriterPanel({
   }, [loadProviders]);
 
   const copyText = (text: string, label: string) => {
-    void navigator.clipboard.writeText(text);
-    setStatusNote(`Copied ${label} to clipboard.`);
+    setError(null);
+    void copyTextToClipboard(text).then((ok) => {
+      if (ok) {
+        setStatusNote(`Copied ${label} to clipboard.`);
+      } else {
+        setError(`Could not copy ${label}. Please copy it manually.`);
+      }
+    });
   };
 
   const handleOptimizePrompt = async () => {

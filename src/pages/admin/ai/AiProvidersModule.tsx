@@ -438,13 +438,20 @@ export function AiProvidersModule() {
 
   const toggleCredential = async (cred: AiCredentialMasked) => {
     setBusyCredId(cred.id);
+    setError(null);
     try {
       const res = await authFetch(`/api/admin/ai/credentials/${cred.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: !cred.enabled, resetCooldown: !cred.enabled }),
       });
-      if (res.ok) await load();
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error || 'Failed to update key status');
+      }
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update key status');
     } finally {
       setBusyCredId(null);
     }
@@ -618,39 +625,52 @@ export function AiProvidersModule() {
 
   const deleteCred = async (id: number) => {
     setBusyCredId(id);
+    setError(null);
     try {
       const res = await authFetch(`/api/admin/ai/credentials/${id}`, { method: 'DELETE' });
-      if (res.ok) {
-        if (editingCredId === id) cancelEdit();
-        await load();
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error || 'Failed to delete key');
       }
+      if (editingCredId === id) cancelEdit();
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete key');
     } finally {
       setBusyCredId(null);
     }
   };
 
   const setDefaultProvider = async (prov: AiProviderItem) => {
-    const res = await authFetch('/api/admin/ai/providers', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        id: prov.id,
-        slug: prov.slug,
-        name: prov.name,
-        providerType: prov.providerType,
-        baseUrl: prov.baseUrl,
-        enabled: true,
-        isDefault: true,
-        priority: prov.priority,
-        defaultLightModel: prov.defaultLightModel,
-        defaultStandardModel: prov.defaultStandardModel,
-        defaultAdvancedModel: prov.defaultAdvancedModel,
-        rateLimitRpm: prov.rateLimitRpm,
-      }),
-    });
-    if (res.ok) {
+    setBanner(null);
+    setError(null);
+    try {
+      const res = await authFetch('/api/admin/ai/providers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: prov.id,
+          slug: prov.slug,
+          name: prov.name,
+          providerType: prov.providerType,
+          baseUrl: prov.baseUrl,
+          enabled: true,
+          isDefault: true,
+          priority: prov.priority,
+          defaultLightModel: prov.defaultLightModel,
+          defaultStandardModel: prov.defaultStandardModel,
+          defaultAdvancedModel: prov.defaultAdvancedModel,
+          rateLimitRpm: prov.rateLimitRpm,
+        }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error || 'Failed to set default provider');
+      }
       setBanner(`Default AI provider set to ${prov.name}.`);
       await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to set default provider');
     }
   };
 

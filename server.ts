@@ -6703,6 +6703,7 @@ function renderPostContentSsrHtml(origin: string, rawContent: string): string {
   }
   const parts: string[] = [];
   for (const block of doc.blocks) {
+    if (block.hidden) continue;
     if (block.type === 'text') {
       if (block.heading?.trim()) parts.push(`<h2>${escapeSsrText(block.heading)}</h2>`);
       if (block.body?.trim()) parts.push(renderSsrParagraphs(block.body));
@@ -6733,6 +6734,18 @@ function renderPostContentSsrHtml(origin: string, rawContent: string): string {
       if (titleHtml || descHtml || btnHtml) parts.push(`<div>${titleHtml}${descHtml}${btnHtml}</div>`);
     } else if (block.type === 'html') {
       parts.push(renderSsrParagraphs(block.html || ''));
+    } else if (block.type === 'code') {
+      const lang = (block.language || 'code').toUpperCase();
+      const titleHtml = block.title?.trim()
+        ? `<h3>${escapeSsrText(block.title)} (${escapeSsrText(lang)})</h3>`
+        : `<p><strong>${escapeSsrText(lang)}</strong></p>`;
+      const codeHtml = block.code ? `<pre><code>${escapeSsrText(block.code)}</code></pre>` : '';
+      if (codeHtml) parts.push(`<div>${titleHtml}${codeHtml}</div>`);
+    } else if (block.type === 'prompt') {
+      const titleHtml = block.title?.trim() ? `<h3>${escapeSsrText(block.title)}</h3>` : '<h3>Prompt</h3>';
+      const descHtml = block.description?.trim() ? `<p>${escapeSsrText(block.description)}</p>` : '';
+      const promptHtml = block.prompt ? `<pre>${escapeSsrText(block.prompt)}</pre>` : '';
+      if (promptHtml) parts.push(`<div>${titleHtml}${descHtml}${promptHtml}</div>`);
     } else if (block.type === 'columns') {
       if (block.heading?.trim()) parts.push(`<h2>${escapeSsrText(block.heading)}</h2>`);
       for (const item of block.items || []) {

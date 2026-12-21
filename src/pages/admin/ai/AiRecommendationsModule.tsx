@@ -61,14 +61,18 @@ export function AiRecommendationsModule() {
   };
 
   const setStatus = async (id: number, status: 'pending' | 'in_progress' | 'completed' | 'dismissed') => {
-    const res = await authFetch(`/api/admin/ai/recommendations/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status }),
-    });
-    if (res.ok) {
-      const d = await res.json();
+    setError(null);
+    try {
+      const res = await authFetch(`/api/admin/ai/recommendations/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'Failed to update recommendation status');
       setItems((prev) => prev.map((it) => (it.id === id ? d.recommendation : it)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update recommendation status');
     }
   };
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, ChevronLeft, ChevronRight, RefreshCw, Search, X } from 'lucide-react';
 import { resolveAppDetailHref } from '../components/AppsShowcaseSection.tsx';
@@ -33,6 +33,7 @@ export function BlogListPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const prevFilterKeyRef = useRef(`${urlQuery.trim()}|${urlTag}|${urlCategory}`);
 
   useEffect(() => {
     setSearchInput(urlQuery);
@@ -44,8 +45,12 @@ export function BlogListPage() {
   useEffect(() => {
     const t = window.setTimeout(() => {
       const next = searchInput.trim();
+      const nextKey = `${next}|${activeTag}|${activeCategory}`;
+      if (nextKey !== prevFilterKeyRef.current) {
+        prevFilterKeyRef.current = nextKey;
+        setPage(1);
+      }
       setDebouncedSearch(next);
-      setPage(1);
       const nextParams = new URLSearchParams(searchParams);
       if (next) nextParams.set('q', next);
       else nextParams.delete('q');

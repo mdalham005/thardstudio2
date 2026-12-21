@@ -87,11 +87,15 @@ export function sanitizePromptInput(raw: string, maxLen = 4000): string {
 export function sanitizeAiGeneratedHtml(rawHtml: string): string {
   return String(rawHtml || '')
     .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<script\b[^>]*\/?>/gi, '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
     .replace(/<iframe[\s\S]*?<\/iframe>/gi, '')
+    .replace(/<iframe\b[^>]*\/?>/gi, '')
     .replace(/<object[\s\S]*?<\/object>/gi, '')
-    .replace(/<embed[^>]*>/gi, '')
+    .replace(/<embed\b[^>]*\/?>/gi, '')
     .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
     .replace(/(href|src)\s*=\s*(["'])\s*(?:javascript|data|vbscript):[\s\S]*?\2/gi, '$1="#"')
+    .replace(/(href|src)\s*=\s*(?:javascript|data|vbscript):[^\s>]+/gi, '$1="#"')
     .trim();
 }
 
@@ -106,21 +110,28 @@ export function isSafeProviderBaseUrl(rawUrl: string): boolean {
   }
   if (parsed.protocol !== 'https:') return false;
   const host = parsed.hostname.toLowerCase();
+  const bareHost = host.replace(/^\[|\]$/g, '');
   if (
-    host === 'localhost' ||
-    host === '0.0.0.0' ||
-    host.endsWith('.local') ||
-    host.endsWith('.internal')
+    bareHost === 'localhost' ||
+    bareHost === '0.0.0.0' ||
+    bareHost.endsWith('.local') ||
+    bareHost.endsWith('.internal')
   ) {
     return false;
   }
-  if (net.isIP(host)) {
-    const parts = host.split('.').map(Number);
+  let normalizedIpHost = bareHost.startsWith('::ffff:') ? bareHost.slice(7) : bareHost;
+  if (bareHost.startsWith('::ffff:') && /^[0-9a-f]{1,4}:[0-9a-f]{1,4}$/.test(normalizedIpHost)) {
+    const [hi, lo] = normalizedIpHost.split(':').map((h) => Number.parseInt(h, 16));
+    normalizedIpHost = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+  }
+  if (net.isIP(bareHost) || net.isIP(normalizedIpHost)) {
+    const parts = normalizedIpHost.split('.').map(Number);
     if (
-      host === '::1' ||
-      host.startsWith('fc') ||
-      host.startsWith('fd') ||
-      host.startsWith('fe80') ||
+      bareHost === '::1' ||
+      bareHost === '::' ||
+      bareHost.startsWith('fc') ||
+      bareHost.startsWith('fd') ||
+      bareHost.startsWith('fe80') ||
       parts[0] === 127 ||
       parts[0] === 10 ||
       parts[0] === 0 ||

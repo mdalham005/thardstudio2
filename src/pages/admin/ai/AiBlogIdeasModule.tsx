@@ -524,6 +524,10 @@ export function AiBlogIdeasModule({
                 if (e.key === 'Enter') {
                   e.preventDefault();
                   void handleAddCustomCategory();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setShowAddCategory(false);
+                  setNewCategoryInput('');
                 }
               }}
               maxLength={60}

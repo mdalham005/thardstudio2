@@ -24,6 +24,7 @@ import type {
   CompletePostDraftPayload,
   CompletePostSection,
 } from '../../../types/ai.ts';
+import { copyTextToClipboard } from '../../../components/CopyableBlocks.tsx';
 import { MediaPickerModal } from '../MediaModule.tsx';
 import {
   ASPECT_RATIO_OPTIONS,
@@ -46,8 +47,42 @@ function markdownBodyToHtmlPreview(body: string): string {
   const lines = String(body || '').split('\n');
   const out: string[] = [];
   let inList = false;
+  let inCodeFence = false;
+  let codeFenceLang = '';
+  let codeLines: string[] = [];
+
+  const flushCode = () => {
+    const cls =
+      codeFenceLang && /^[a-z0-9_-]+$/i.test(codeFenceLang)
+        ? ` class="language-${codeFenceLang.toLowerCase()}"`
+        : '';
+    out.push(`<pre><code${cls}>${escapeHtmlClient(codeLines.join('\n'))}</code></pre>`);
+    codeLines = [];
+    codeFenceLang = '';
+    inCodeFence = false;
+  };
+
   for (const rawLine of lines) {
-    const line = rawLine.trim();
+    const trimmed = rawLine.trim();
+    if (trimmed.startsWith('```')) {
+      if (inList) {
+        out.push('</ul>');
+        inList = false;
+      }
+      if (!inCodeFence) {
+        inCodeFence = true;
+        codeFenceLang = trimmed.slice(3).trim().split(/\s+/)[0] || '';
+        codeLines = [];
+      } else {
+        flushCode();
+      }
+      continue;
+    }
+    if (inCodeFence) {
+      codeLines.push(rawLine);
+      continue;
+    }
+    const line = trimmed;
     if (!line) {
       if (inList) {
         out.push('</ul>');
@@ -69,6 +104,7 @@ function markdownBodyToHtmlPreview(body: string): string {
     }
     out.push(`<p>${escapeHtmlClient(line)}</p>`);
   }
+  if (inCodeFence) flushCode();
   if (inList) out.push('</ul>');
   return out.join('\n');
 }
@@ -158,11 +194,20 @@ export function CompletePostPreviewModal({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !mediaOpen) onClose();
+      if (
+        e.key === 'Escape' &&
+        !mediaOpen &&
+        !savingMode &&
+        !regeneratingFull &&
+        !regenCoverBusy &&
+        !regenSectionKey
+      ) {
+        onClose();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, mediaOpen, onClose]);
+  }, [open, mediaOpen, savingMode, regeneratingFull, regenCoverBusy, regenSectionKey, onClose]);
 
   const htmlOutput = useMemo(() => (post ? buildHtmlSnapshot(post) : ''), [post]);
 
@@ -229,22 +274,28 @@ export function CompletePostPreviewModal({
       if (!res.ok) throw new Error(data.error || 'Section regeneration failed');
       const updated = data.section as { heading?: string; body?: string };
       if (target === 'intro') {
-        setPost({ ...post, intro: updated.body || post.intro });
+        setPost((prev) => (prev ? { ...prev, intro: updated.body || prev.intro } : prev));
       } else if (target === 'conclusion') {
-        setPost({ ...post, conclusion: updated.body || post.conclusion });
+        setPost((prev) =>
+          prev ? { ...prev, conclusion: updated.body || prev.conclusion } : prev,
+        );
       } else {
-        setPost({
-          ...post,
-          sections: post.sections.map((s) =>
-            s.key === target
-              ? {
-                  ...s,
-                  heading: updated.heading || s.heading,
-                  body: updated.body || s.body,
-                }
-              : s,
-          ),
-        });
+        setPost((prev) =>
+          prev
+            ? {
+                ...prev,
+                sections: prev.sections.map((s) =>
+                  s.key === target
+                    ? {
+                        ...s,
+                        heading: updated.heading || s.heading,
+                        body: updated.body || s.body,
+                      }
+                    : s,
+                ),
+              }
+            : prev,
+        );
       }
       setNotice(
         data.usedAi
@@ -281,10 +332,7 @@ export function CompletePostPreviewModal({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Cover regeneration failed');
-      setPost({
-        ...post,
-        coverImage: data.coverImage,
-      });
+      setPost((prev) => (prev ? { ...prev, coverImage: data.coverImage } : prev));
       setNotice('Generated a fresh cover image with your prompt.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Cover generation error');
@@ -389,11 +437,11 @@ export function CompletePostPreviewModal({
   };
 
   const handleCopyHtml = async () => {
-    try {
-      await navigator.clipboard.writeText(htmlOutput);
+    const ok = await copyTextToClipboard(htmlOutput);
+    if (ok) {
       setCopiedHtml(true);
       window.setTimeout(() => setCopiedHtml(false), 1800);
-    } catch {
+    } else {
       setError('Clipboard unavailable.');
     }
   };
@@ -436,7 +484,7 @@ export function CompletePostPreviewModal({
         ? 'max-w-[768px]'
         : 'max-w-3xl';
 
-  const busy = Boolean(savingMode || regeneratingFull || regenCoverBusy);
+  const busy = Boolean(savingMode || regeneratingFull || regenCoverBusy || regenSectionKey);
 
   return (
     <>
@@ -444,7 +492,9 @@ export function CompletePostPreviewModal({
         role="dialog"
         aria-modal="true"
         aria-label="Preview and Publish Complete AI Post"
-        onClick={onClose}
+        onClick={() => {
+          if (!busy) onClose();
+        }}
         className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-2 sm:p-4"
       >
         <div
@@ -468,9 +518,10 @@ export function CompletePostPreviewModal({
             </div>
             <button
               type="button"
+              disabled={busy}
               onClick={onClose}
               aria-label="Close preview"
-              className="p-2 rounded-xl hover:bg-neutral-100 text-neutral-600 cursor-pointer shrink-0"
+              className="p-2 rounded-xl hover:bg-neutral-100 text-neutral-600 disabled:opacity-40 cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
@@ -767,9 +818,9 @@ export function CompletePostPreviewModal({
                     <span className="text-xs font-bold text-neutral-900">Introduction</span>
                     <button
                       type="button"
-                      disabled={Boolean(regenSectionKey)}
+                      disabled={busy}
                       onClick={() => void handleRegenerateSection('intro')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-neutral-200 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-neutral-200 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-50 cursor-pointer"
                     >
                       {regenSectionKey === 'intro' ? (
                         <Loader2 className="w-3 h-3 animate-spin" />
@@ -811,9 +862,9 @@ export function CompletePostPreviewModal({
                         />
                         <button
                           type="button"
-                          disabled={Boolean(regenSectionKey)}
+                          disabled={busy}
                           onClick={() => void handleRegenerateSection(sec.key)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-50 cursor-pointer"
                         >
                           {regenSectionKey === sec.key ? (
                             <Loader2 className="w-3 h-3 animate-spin" />
@@ -847,9 +898,9 @@ export function CompletePostPreviewModal({
                     <span className="text-xs font-bold text-neutral-900">Conclusion</span>
                     <button
                       type="button"
-                      disabled={Boolean(regenSectionKey)}
+                      disabled={busy}
                       onClick={() => void handleRegenerateSection('conclusion')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-neutral-200 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-neutral-200 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-50 cursor-pointer"
                     >
                       {regenSectionKey === 'conclusion' ? (
                         <Loader2 className="w-3 h-3 animate-spin" />
@@ -1250,16 +1301,20 @@ export function CompletePostPreviewModal({
         open={mediaOpen}
         onClose={() => setMediaOpen(false)}
         onSelect={(url, altText) => {
-          setPost({
-            ...post,
-            coverImage: {
-              ...post.coverImage,
-              imageUrl: url,
-              altText: altText || post.coverImage.altText,
-              generatedByAi: false,
-              note: 'Selected from Media Library.',
-            },
-          });
+          setPost((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  coverImage: {
+                    ...prev.coverImage,
+                    imageUrl: url,
+                    altText: altText || prev.coverImage.altText,
+                    generatedByAi: false,
+                    note: 'Selected from Media Library.',
+                  },
+                }
+              : prev,
+          );
           setNotice('Updated cover image from Media Library.');
         }}
       />

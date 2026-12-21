@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, lte, or } from 'drizzle-orm';
 import { db, isDbConfigured } from '../../db/index.ts';
 import { mockStore, nextMockId } from '../../db/mockStore.ts';
 import { apps, blogPosts } from '../../db/schema.ts';
@@ -874,9 +874,23 @@ export async function generateSeoAssist(input: {
   const allApps = !isDbConfigured
     ? mockStore.apps.filter((a) => a.visible)
     : await (ensureSeeded(), db.select().from(apps).where(eq(apps.visible, true)));
+  const now = new Date();
+  const nowTime = now.getTime();
   const allPosts = !isDbConfigured
-    ? mockStore.blogPosts.filter((p) => p.status === 'published')
-    : await db.select().from(blogPosts).where(eq(blogPosts.status, 'published'));
+    ? mockStore.blogPosts.filter(
+        (p) =>
+          p.status === 'published' ||
+          (p.status === 'scheduled' && new Date(p.publishedAt).getTime() <= nowTime),
+      )
+    : await db
+        .select()
+        .from(blogPosts)
+        .where(
+          or(
+            eq(blogPosts.status, 'published'),
+            and(eq(blogPosts.status, 'scheduled'), lte(blogPosts.publishedAt, now)),
+          ),
+        );
 
   const title = input.title.trim() || 'Untitled Guide';
   const focusKeyword = (

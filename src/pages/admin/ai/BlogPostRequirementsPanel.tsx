@@ -11,6 +11,7 @@ import type {
   BlogPostContentFormat,
   BlogPostCoverAspectRatio,
   BlogPostRequirements,
+  BlogPostSeoStrength,
 } from '../../../types/ai.ts';
 
 export const COVER_STYLE_OPTIONS = [
@@ -208,7 +209,12 @@ export function BlogPostRequirementsPanel({
               max={8}
               disabled={!draft.includeFaqs}
               value={draft.faqCount}
-              onChange={(e) => setDraft({ ...draft, faqCount: Number(e.target.value) || 0 })}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  faqCount: Math.max(1, Math.min(8, Number(e.target.value) || 4)),
+                })
+              }
               aria-label="FAQ count"
               className="w-16 px-2 py-1.5 rounded-lg border border-neutral-200 text-xs disabled:opacity-50"
             />
@@ -249,22 +255,38 @@ export function BlogPostRequirementsPanel({
           <span className="text-[11px] font-semibold text-neutral-800">
             SEO Optimization Preferences
           </span>
-          <div className="flex items-center gap-2">
-            <label className="text-[11px] text-neutral-600">Target Density:</label>
-            <input
-              type="text"
-              value={draft.seoPreferences.keywordDensityTarget}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  seoPreferences: {
-                    ...draft.seoPreferences,
-                    keywordDensityTarget: e.target.value,
-                  },
-                })
-              }
-              className="w-28 px-2 py-1 rounded-lg border border-neutral-200 bg-white text-[11px]"
-            />
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <label className="text-[11px] text-neutral-600">SEO Strength:</label>
+              <select
+                value={draft.seoStrength || 'normal'}
+                onChange={(e) =>
+                  setDraft({ ...draft, seoStrength: e.target.value as BlogPostSeoStrength })
+                }
+                className="px-2 py-1 rounded-lg border border-neutral-200 bg-white text-[11px]"
+              >
+                <option value="regular">Regular</option>
+                <option value="normal">Normal</option>
+                <option value="strong">Strong</option>
+              </select>
+            </div>
+            <div className="flex items-center gap-2">
+              <label className="text-[11px] text-neutral-600">Target Density:</label>
+              <input
+                type="text"
+                value={draft.seoPreferences.keywordDensityTarget}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    seoPreferences: {
+                      ...draft.seoPreferences,
+                      keywordDensityTarget: e.target.value,
+                    },
+                  })
+                }
+                className="w-28 px-2 py-1 rounded-lg border border-neutral-200 bg-white text-[11px]"
+              />
+            </div>
           </div>
         </div>
         <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-neutral-700">
@@ -335,6 +357,28 @@ export function BlogPostRequirementsPanel({
               className="rounded border-neutral-300"
             />
             <span>Generate meta tags &amp; slug</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(draft.includeCodeBlocks)}
+              onChange={(e) =>
+                setDraft({ ...draft, includeCodeBlocks: e.target.checked })
+              }
+              className="rounded border-neutral-300"
+            />
+            <span>Include code examples</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(draft.includePromptBlock)}
+              onChange={(e) =>
+                setDraft({ ...draft, includePromptBlock: e.target.checked })
+              }
+              className="rounded border-neutral-300"
+            />
+            <span>Include copyable prompt</span>
           </label>
         </div>
       </div>

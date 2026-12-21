@@ -1,4 +1,4 @@
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq, lte, or } from 'drizzle-orm';
 import { db, isDbConfigured } from '../../db/index.ts';
 import { mockStore, nextMockId } from '../../db/mockStore.ts';
 import {
@@ -15,6 +15,7 @@ import {
   DEFAULT_POST_META,
   createBlockId,
   serializePostDocument,
+  type CodeLanguage,
   type PostBlock,
   type PostDocumentV2,
 } from '../../lib/postBlocks.ts';
@@ -284,8 +285,41 @@ function renderMarkdownParagraphsToHtml(body: string): string {
       );
   };
 
+  let inCodeFence = false;
+  let codeFenceLang = '';
+  let codeLines: string[] = [];
+
+  const flushCode = () => {
+    const cls = codeFenceLang && /^[a-z0-9_-]+$/i.test(codeFenceLang)
+      ? ` class="language-${codeFenceLang.toLowerCase()}"`
+      : '';
+    out.push(`<pre><code${cls}>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
+    codeLines = [];
+    codeFenceLang = '';
+    inCodeFence = false;
+  };
+
   for (const rawLine of lines) {
-    const line = rawLine.trim();
+    const trimmed = rawLine.trim();
+    if (trimmed.startsWith('```')) {
+      if (inList) {
+        out.push('</ul>');
+        inList = false;
+      }
+      if (!inCodeFence) {
+        inCodeFence = true;
+        codeFenceLang = trimmed.slice(3).trim().split(/\s+/)[0] || '';
+        codeLines = [];
+      } else {
+        flushCode();
+      }
+      continue;
+    }
+    if (inCodeFence) {
+      codeLines.push(rawLine);
+      continue;
+    }
+    const line = trimmed;
     if (!line) {
       if (inList) {
         out.push('</ul>');
@@ -313,8 +347,162 @@ function renderMarkdownParagraphsToHtml(body: string): string {
       out.push(`<p>${formatInline(line)}</p>`);
     }
   }
+  if (inCodeFence) flushCode();
   if (inList) out.push('</ul>');
   return out.join('\n');
+}
+
+const CODE_LANG_ALIAS: Record<string, CodeLanguage> = {
+  dart: 'dart',
+  flutter: 'dart',
+  js: 'javascript',
+  jsx: 'javascript',
+  javascript: 'javascript',
+  ts: 'typescript',
+  tsx: 'typescript',
+  typescript: 'typescript',
+  py: 'python',
+  python: 'python',
+  php: 'php',
+  html: 'html',
+  htm: 'html',
+  css: 'css',
+  scss: 'css',
+  java: 'java',
+  kt: 'kotlin',
+  kotlin: 'kotlin',
+  sql: 'sql',
+  json: 'json',
+  xml: 'xml',
+  svg: 'xml',
+  sh: 'bash',
+  shell: 'bash',
+  zsh: 'bash',
+  bash: 'bash',
+  yml: 'yaml',
+  yaml: 'yaml',
+  text: 'plaintext',
+  txt: 'plaintext',
+  plaintext: 'plaintext',
+};
+
+function resolveCodeLanguage(raw: string): CodeLanguage {
+  const key = raw.trim().toLowerCase();
+  return CODE_LANG_ALIAS[key] || 'plaintext';
+}
+
+function splitMarkdownIntoPostBlocks(
+  heading: string,
+  body: string,
+  headingSize: 'sm' | 'md' = 'md',
+): PostBlock[] {
+  const cleanHeading = heading.trim();
+  const lines = String(body || '').replace(/\r\n/g, '\n').split('\n');
+  const blocks: PostBlock[] = [];
+  let textBuffer: string[] = [];
+  let headingUsed = false;
+  let inFence = false;
+  let fenceTag = '';
+  let fenceLines: string[] = [];
+
+  const pushTextBuffer = () => {
+    const text = textBuffer.join('\n').trim();
+    textBuffer = [];
+    if (!text) return;
+    blocks.push({
+      id: createBlockId(),
+      type: 'text',
+      heading: !headingUsed && cleanHeading ? cleanHeading : '',
+      headingSize,
+      body: text,
+      fontSize: 'base',
+      style: { ...DEFAULT_BLOCK_STYLE },
+      hidden: false,
+    });
+    headingUsed = true;
+  };
+
+  const pushFence = () => {
+    const content = fenceLines.join('\n').replace(/\n+$/, '');
+    const tag = fenceTag.toLowerCase();
+    fenceLines = [];
+    fenceTag = '';
+    inFence = false;
+    if (!content.trim()) return;
+
+    if (!headingUsed && cleanHeading) {
+      blocks.push({
+        id: createBlockId(),
+        type: 'text',
+        heading: cleanHeading,
+        headingSize,
+        body: '',
+        fontSize: 'base',
+        style: { ...DEFAULT_BLOCK_STYLE },
+        hidden: false,
+      });
+      headingUsed = true;
+    }
+
+    if (tag === 'prompt') {
+      blocks.push({
+        id: createBlockId(),
+        type: 'prompt',
+        title: cleanHeading ? `${cleanHeading} Prompt` : 'Copyable Prompt',
+        description: '',
+        prompt: content,
+        style: { ...DEFAULT_BLOCK_STYLE },
+        hidden: false,
+      });
+    } else {
+      blocks.push({
+        id: createBlockId(),
+        type: 'code',
+        language: resolveCodeLanguage(tag),
+        title: '',
+        code: content,
+        showLineNumbers: true,
+        style: { ...DEFAULT_BLOCK_STYLE },
+        hidden: false,
+      });
+    }
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (trimmed.startsWith('```')) {
+      if (!inFence) {
+        pushTextBuffer();
+        inFence = true;
+        fenceTag = trimmed.slice(3).trim().split(/\s+/)[0] || '';
+        fenceLines = [];
+      } else {
+        pushFence();
+      }
+      continue;
+    }
+    if (inFence) {
+      fenceLines.push(rawLine);
+    } else {
+      textBuffer.push(rawLine);
+    }
+  }
+  if (inFence) pushFence();
+  pushTextBuffer();
+
+  if (blocks.length === 0 && cleanHeading) {
+    blocks.push({
+      id: createBlockId(),
+      type: 'text',
+      heading: cleanHeading,
+      headingSize,
+      body: '',
+      fontSize: 'base',
+      style: { ...DEFAULT_BLOCK_STYLE },
+      hidden: false,
+    });
+  }
+  return blocks;
 }
 
 export function buildPublicationHtml(params: {
@@ -381,16 +569,32 @@ async function getIdeaById(ideaId: number): Promise<AiBlogIdeaItem | null> {
 }
 
 async function getCatalogContext() {
+  const now = new Date();
+  const nowTime = now.getTime();
   if (!isDbConfigured) {
     return {
       apps: mockStore.apps.filter((a) => a.visible),
-      posts: mockStore.blogPosts.filter((p) => p.status === 'published'),
+      posts: mockStore.blogPosts.filter(
+        (p) =>
+          p.status === 'published' ||
+          (p.status === 'scheduled' && new Date(p.publishedAt).getTime() <= nowTime),
+      ),
     };
   }
   await ensureSeeded();
   const [appRows, postRows] = await Promise.all([
     db.select().from(apps).where(eq(apps.visible, true)),
-    db.select().from(blogPosts).where(eq(blogPosts.status, 'published')).orderBy(desc(blogPosts.updatedAt)).limit(20),
+    db
+      .select()
+      .from(blogPosts)
+      .where(
+        or(
+          eq(blogPosts.status, 'published'),
+          and(eq(blogPosts.status, 'scheduled'), lte(blogPosts.publishedAt, now)),
+        ),
+      )
+      .orderBy(desc(blogPosts.updatedAt))
+      .limit(20),
   ]);
   return { apps: appRows, posts: postRows };
 }
@@ -537,10 +741,10 @@ export async function generateCompletePostFromIdea(params: {
 
   const extrasInstructions = [
     req.includeCodeBlocks
-      ? 'Include at least 1–2 concise, practical code examples formatted cleanly in the relevant section(s).'
+      ? 'Include at least 1–2 concise, practical code examples wrapped in fenced markdown blocks with the language tag (e.g. ```dart, ```javascript, ```python).'
       : '',
     req.includePromptBlock
-      ? 'Include a practical, reusable copy-ready AI prompt template inside one of the sections.'
+      ? 'Include a practical, reusable copy-ready AI prompt template wrapped in a ```prompt ... ``` fenced block inside one of the sections.'
       : '',
   ]
     .filter(Boolean)
@@ -838,7 +1042,7 @@ export async function regenerateCoverForIdea(params: {
 function isSafeCoverUrl(url: string): boolean {
   const clean = (url || '').trim();
   if (!clean) return false;
-  if (clean.startsWith('/')) return true;
+  if (clean.startsWith('/') && !clean.startsWith('//')) return true;
   if (/^https?:\/\//i.test(clean)) return true;
   if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(clean)) {
     return Math.round(clean.length * 0.75) <= MAX_DATA_IMAGE_BYTES;
@@ -852,6 +1056,13 @@ function detectMimeFromDataUrl(dataUrl: string): string {
   return m[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : m[1].toLowerCase();
 }
 
+function mimeToExtension(mimeType: string): string {
+  if (mimeType === 'image/jpeg') return '.jpg';
+  if (mimeType === 'image/webp') return '.webp';
+  if (mimeType === 'image/gif') return '.gif';
+  return '.png';
+}
+
 async function storeCoverInMediaIfDataUrl(params: {
   imageUrl: string;
   filename: string;
@@ -863,11 +1074,14 @@ async function storeCoverInMediaIfDataUrl(params: {
   }
 
   const mimeType = detectMimeFromDataUrl(url);
-  const safeFilename =
+  const cleanedName =
     params.filename
       .trim()
       .replace(/[^a-zA-Z0-9._-]+/g, '-')
-      .slice(0, 80) || `cover-${Date.now()}.png`;
+      .slice(0, 74) || `cover-${Date.now()}`;
+  const safeFilename = /\.(png|jpe?g|webp|gif)$/i.test(cleanedName)
+    ? cleanedName
+    : `${cleanedName}${mimeToExtension(mimeType)}`;
   const sizeBytes = Math.round(url.length * 0.75);
   const altText = params.altText.trim().slice(0, 200) || safeFilename;
 
@@ -962,41 +1176,14 @@ export async function publishOrSaveCompletePost(params: {
 
   const blocks: PostBlock[] = [];
   if (p.intro.trim()) {
-    blocks.push({
-      id: createBlockId(),
-      type: 'text',
-      heading: '',
-      headingSize: 'sm',
-      body: p.intro.trim(),
-      fontSize: 'base',
-      style: { ...DEFAULT_BLOCK_STYLE },
-      hidden: false,
-    });
+    blocks.push(...splitMarkdownIntoPostBlocks('', p.intro.trim(), 'sm'));
   }
   for (const sec of p.sections) {
     if (!sec.heading.trim() && !sec.body.trim()) continue;
-    blocks.push({
-      id: createBlockId(),
-      type: 'text',
-      heading: sec.heading.trim(),
-      headingSize: 'md',
-      body: sec.body.trim(),
-      fontSize: 'base',
-      style: { ...DEFAULT_BLOCK_STYLE },
-      hidden: false,
-    });
+    blocks.push(...splitMarkdownIntoPostBlocks(sec.heading, sec.body, 'md'));
   }
   if (p.conclusion.trim()) {
-    blocks.push({
-      id: createBlockId(),
-      type: 'text',
-      heading: 'Conclusion',
-      headingSize: 'md',
-      body: p.conclusion.trim(),
-      fontSize: 'base',
-      style: { ...DEFAULT_BLOCK_STYLE },
-      hidden: false,
-    });
+    blocks.push(...splitMarkdownIntoPostBlocks('Conclusion', p.conclusion.trim(), 'md'));
   }
 
   const tags = Array.from(new Set(p.tags.map((t) => t.trim()).filter(Boolean))).slice(0, 12);

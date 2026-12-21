@@ -336,7 +336,7 @@ export function AppsModule() {
             const updatedOffer = await offerRes.json();
             setOffer({ ...updatedOffer, appId: updatedOffer?.appId ?? null });
           }
-        } else if (isCurrentlySelected) {
+        } else if (offer.enabled && isCurrentlySelected) {
           const fallbackText = offer.text?.trim() || buildAppOfferHeadline(json);
           const offerRes = await authFetch('/api/admin/offer', {
             method: 'PUT',

@@ -47,15 +47,15 @@ export function AiSeoCenterModule() {
       const data = await res.json();
       setReport(data.report || null);
       setPages(data.pages || []);
-      if (data.pages?.length && !selectedPage) {
-        setSelectedPage(data.pages[0]);
+      if (data.pages?.length) {
+        setSelectedPage((prev) => prev || data.pages[0]);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Load failed');
     } finally {
       setLoading(false);
     }
-  }, [authFetch, selectedPage]);
+  }, [authFetch]);
 
   useEffect(() => {
     void loadSeo();

@@ -58,14 +58,18 @@ export function SecurityMonitorModule() {
     id: number,
     status: 'open' | 'acknowledged' | 'resolved',
   ) => {
-    const res = await authFetch(`/api/admin/ai/security/alerts/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status }),
-    });
-    if (res.ok) {
-      const d = await res.json();
+    setError(null);
+    try {
+      const res = await authFetch(`/api/admin/ai/security/alerts/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'Failed to update security alert');
       setAlerts((prev) => prev.map((a) => (a.id === id ? d.alert : a)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update security alert');
     }
   };
 
