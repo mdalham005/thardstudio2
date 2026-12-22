@@ -1,4 +1,4 @@
-import { count, sql } from 'drizzle-orm';
+import { count, eq, inArray, sql } from 'drizzle-orm';
 import { db, isDbConfigured } from './index.ts';
 import {
   aiProviders,
@@ -18,7 +18,10 @@ import {
 import {
   BUILTIN_AI_PROVIDERS,
   DEFAULT_AI_AUTOMATION_CONFIG,
+  DEFAULT_FREE_FALLBACK_ORDER,
   DEFAULT_TASK_MODELS,
+  PAID_ONLY_MODEL_IDS,
+  PAID_ONLY_PROVIDER_SLUGS,
 } from '../lib/aiDefaults.ts';
 import {
   DEFAULT_FOOTER_CONFIG,
@@ -389,7 +392,7 @@ async function runSeed(): Promise<void> {
     sql`CREATE TABLE IF NOT EXISTS ai_settings (
       id serial PRIMARY KEY,
       default_provider_slug text NOT NULL DEFAULT 'gemini',
-      fallback_order_json jsonb NOT NULL DEFAULT '["gemini","openai","openrouter","groq"]'::jsonb,
+      fallback_order_json jsonb NOT NULL DEFAULT '["gemini","groq","cerebras","sambanova","mistral","github-models","huggingface","openrouter","cohere","nvidia-nim","zhipu"]'::jsonb,
       task_models_json jsonb NOT NULL DEFAULT '{}'::jsonb,
       daily_token_budget integer NOT NULL DEFAULT 150000,
       monthly_cost_budget_usd text NOT NULL DEFAULT '15.00',
@@ -400,6 +403,111 @@ async function runSeed(): Promise<void> {
       automation_config_json jsonb NOT NULL DEFAULT '{}'::jsonb,
       updated_at timestamp NOT NULL DEFAULT now()
     )`,
+  );
+  await db.execute(
+    sql`CREATE TABLE IF NOT EXISTS ai_tasks (
+      id serial PRIMARY KEY,
+      task_key text NOT NULL,
+      idempotency_key text NOT NULL UNIQUE,
+      task_type text NOT NULL,
+      title text NOT NULL,
+      original_prompt text NOT NULL DEFAULT '',
+      optimized_prompt text NOT NULL DEFAULT '',
+      selected_provider_slug text NOT NULL DEFAULT 'gemini',
+      selected_model text NOT NULL DEFAULT 'gemini-helium',
+      current_provider_slug text NOT NULL DEFAULT 'gemini',
+      current_model text NOT NULL DEFAULT 'gemini-helium',
+      completed_steps_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+      current_step text NOT NULL DEFAULT '',
+      remaining_steps_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+      output_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+      config_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+      total_prompt_tokens integer NOT NULL DEFAULT 0,
+      total_completion_tokens integer NOT NULL DEFAULT 0,
+      total_tokens integer NOT NULL DEFAULT 0,
+      estimated_cost_usd text NOT NULL DEFAULT '0.000000',
+      retry_count integer NOT NULL DEFAULT 0,
+      max_retries integer NOT NULL DEFAULT 3,
+      error_history_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+      status text NOT NULL DEFAULT 'pending',
+      draft_post_id integer,
+      actor_email text NOT NULL DEFAULT 'admin',
+      created_at timestamp NOT NULL DEFAULT now(),
+      updated_at timestamp NOT NULL DEFAULT now()
+    )`,
+  );
+  await db.execute(
+    sql`CREATE TABLE IF NOT EXISTS ai_task_checkpoints (
+      id serial PRIMARY KEY,
+      task_id integer NOT NULL REFERENCES ai_tasks(id) ON DELETE CASCADE,
+      step_key text NOT NULL,
+      provider_slug text NOT NULL,
+      model text NOT NULL,
+      content_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+      tokens_used integer NOT NULL DEFAULT 0,
+      created_at timestamp NOT NULL DEFAULT now()
+    )`,
+  );
+  await db.execute(
+    sql`CREATE TABLE IF NOT EXISTS ai_image_prompts (
+      id serial PRIMARY KEY,
+      post_id integer,
+      title text NOT NULL,
+      purpose text NOT NULL DEFAULT 'featured_image',
+      visual_style text NOT NULL DEFAULT 'Editorial photography',
+      aspect_ratio text NOT NULL DEFAULT '16:9',
+      source_context text NOT NULL DEFAULT '',
+      generated_prompt text NOT NULL DEFAULT '',
+      edited_prompt text NOT NULL DEFAULT '',
+      provider_slug text NOT NULL DEFAULT 'gemini',
+      model text NOT NULL DEFAULT 'gemini-3.1-flash-lite-image',
+      image_url text,
+      estimated_cost_usd text NOT NULL DEFAULT '0.000000',
+      status text NOT NULL DEFAULT 'prompt_ready',
+      created_at timestamp NOT NULL DEFAULT now(),
+      updated_at timestamp NOT NULL DEFAULT now()
+    )`,
+  );
+  await db.execute(
+    sql`CREATE TABLE IF NOT EXISTS ad_units (
+      id serial PRIMARY KEY,
+      key text NOT NULL UNIQUE,
+      name text NOT NULL,
+      ad_type text NOT NULL DEFAULT 'html',
+      placement text NOT NULL DEFAULT 'post_inline',
+      code text NOT NULL DEFAULT '',
+      render_mode text NOT NULL DEFAULT 'iframe',
+      device_target text NOT NULL DEFAULT 'all',
+      enabled boolean NOT NULL DEFAULT true,
+      label text NOT NULL DEFAULT 'Advertisement',
+      show_label boolean NOT NULL DEFAULT true,
+      align text NOT NULL DEFAULT 'center',
+      max_width integer NOT NULL DEFAULT 0,
+      min_height integer NOT NULL DEFAULT 0,
+      notes text NOT NULL DEFAULT '',
+      created_at timestamp NOT NULL DEFAULT now(),
+      updated_at timestamp NOT NULL DEFAULT now()
+    )`,
+  );
+  await db.execute(
+    sql`ALTER TABLE ad_units ADD COLUMN IF NOT EXISTS device_target text NOT NULL DEFAULT 'all'`,
+  );
+  await db.execute(
+    sql`CREATE TABLE IF NOT EXISTS ad_events (
+      id serial PRIMARY KEY,
+      ad_unit_key text NOT NULL,
+      event_type text NOT NULL,
+      page_path text NOT NULL DEFAULT '/',
+      page_type text NOT NULL DEFAULT 'other',
+      device_type text NOT NULL DEFAULT 'desktop',
+      created_at timestamp NOT NULL DEFAULT now()
+    )`,
+  );
+  await db.execute(
+    sql`CREATE INDEX IF NOT EXISTS idx_ad_events_key_created ON ad_events (ad_unit_key, created_at)`,
+  );
+  await db.execute(
+    sql`CREATE INDEX IF NOT EXISTS idx_ad_events_created ON ad_events (created_at)`,
   );
   const [{ value: siteCount }] = await db.select({ value: count() }).from(siteSettings);
   // Demo content (apps, posts, messages, ...) is inserted ONLY on a brand-new install.
@@ -1490,10 +1598,15 @@ async function runSeed(): Promise<void> {
     });
   }
 
-  const [{ value: aiProviderCount }] = await db.select({ value: count() }).from(aiProviders);
-  if (aiProviderCount === 0) {
-    await db.insert(aiProviders).values(
-      BUILTIN_AI_PROVIDERS.map((p) => ({
+  // Sync built-in free/open-source AI providers and purge paid-only providers & models
+  await db
+    .delete(aiProviders)
+    .where(inArray(aiProviders.slug, [...PAID_ONLY_PROVIDER_SLUGS]));
+
+  for (const p of BUILTIN_AI_PROVIDERS) {
+    await db
+      .insert(aiProviders)
+      .values({
         slug: p.slug,
         name: p.name,
         providerType: p.providerType,
@@ -1507,15 +1620,43 @@ async function runSeed(): Promise<void> {
         modelsJson: p.modelsJson,
         rateLimitRpm: p.rateLimitRpm,
         status: 'ready',
-      })),
-    );
+      })
+      .onConflictDoNothing({ target: aiProviders.slug });
   }
 
+  // Refresh existing gemini / groq / openrouter rows if they still carry removed paid-only models
+  const paidModelSet = new Set<string>(PAID_ONLY_MODEL_IDS);
+  const existingProviders = await db.select().from(aiProviders);
+  for (const row of existingProviders) {
+    const seedMatch = BUILTIN_AI_PROVIDERS.find((b) => b.slug === row.slug);
+    if (!seedMatch) continue;
+    const hasPaidModel =
+      (row.modelsJson || []).some((m) => paidModelSet.has(m.id)) ||
+      paidModelSet.has(row.defaultLightModel) ||
+      paidModelSet.has(row.defaultStandardModel) ||
+      paidModelSet.has(row.defaultAdvancedModel);
+    if (hasPaidModel) {
+      await db
+        .update(aiProviders)
+        .set({
+          name: seedMatch.name,
+          priority: seedMatch.priority,
+          defaultLightModel: seedMatch.defaultLightModel,
+          defaultStandardModel: seedMatch.defaultStandardModel,
+          defaultAdvancedModel: seedMatch.defaultAdvancedModel,
+          modelsJson: seedMatch.modelsJson,
+          updatedAt: new Date(),
+        })
+        .where(eq(aiProviders.id, row.id));
+    }
+  }
+
+  const paidSlugSet = new Set<string>(PAID_ONLY_PROVIDER_SLUGS);
   const [{ value: aiSettingsCount }] = await db.select({ value: count() }).from(aiSettings);
   if (aiSettingsCount === 0) {
     await db.insert(aiSettings).values({
       defaultProviderSlug: 'gemini',
-      fallbackOrderJson: ['gemini', 'openai', 'groq', 'openrouter'],
+      fallbackOrderJson: [...DEFAULT_FREE_FALLBACK_ORDER],
       taskModelsJson: DEFAULT_TASK_MODELS,
       dailyTokenBudget: 150000,
       monthlyCostBudgetUsd: '15.00',
@@ -1528,5 +1669,61 @@ async function runSeed(): Promise<void> {
         { enabled: boolean; intervalHours: number; lastRunAt: string | null; lastStatus: string | null }
       >,
     });
+  } else {
+    const [existingSettings] = await db.select().from(aiSettings).limit(1);
+    if (existingSettings) {
+      let needsUpdate = false;
+      const nextDefault = paidSlugSet.has(existingSettings.defaultProviderSlug)
+        ? 'gemini'
+        : existingSettings.defaultProviderSlug;
+      if (nextDefault !== existingSettings.defaultProviderSlug) needsUpdate = true;
+
+      const cleanedFallback = (existingSettings.fallbackOrderJson || []).filter(
+        (slug) => !paidSlugSet.has(slug),
+      );
+      const mergedFallback = Array.from(
+        new Set([...cleanedFallback, ...DEFAULT_FREE_FALLBACK_ORDER]),
+      );
+      if (
+        mergedFallback.length !== (existingSettings.fallbackOrderJson || []).length ||
+        mergedFallback.some((s, i) => s !== (existingSettings.fallbackOrderJson || [])[i])
+      ) {
+        needsUpdate = true;
+      }
+
+      const nextTaskModels: Record<
+        string,
+        { complexity: 'light' | 'standard' | 'advanced'; providerSlug: string; model: string }
+      > = {};
+      const existingTaskModels = existingSettings.taskModelsJson || {};
+      for (const [k, v] of Object.entries(existingTaskModels)) {
+        if (k === 'image_generation') {
+          needsUpdate = true;
+          continue;
+        }
+        if (paidSlugSet.has(v.providerSlug) || paidModelSet.has(v.model)) {
+          needsUpdate = true;
+          nextTaskModels[k] = DEFAULT_TASK_MODELS[k] || {
+            complexity: v.complexity,
+            providerSlug: 'gemini',
+            model: v.complexity === 'light' ? 'gemini-3.5-flash-lite' : 'gemini-helium',
+          };
+        } else {
+          nextTaskModels[k] = v;
+        }
+      }
+
+      if (needsUpdate) {
+        await db
+          .update(aiSettings)
+          .set({
+            defaultProviderSlug: nextDefault,
+            fallbackOrderJson: mergedFallback,
+            taskModelsJson: nextTaskModels,
+            updatedAt: new Date(),
+          })
+          .where(eq(aiSettings.id, existingSettings.id));
+      }
+    }
   }
 }

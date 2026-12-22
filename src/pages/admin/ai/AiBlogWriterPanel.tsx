@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   Loader2,
+  Megaphone,
   Monitor,
   Play,
   RefreshCw,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import { copyTextToClipboard } from '../../../components/CopyableBlocks.tsx';
 import { useAuth } from '../../../lib/authContext.tsx';
+import type { AdUnitItem } from '../../../types/ads.ts';
 import type {
   AiProviderItem,
   AiTaskItem,
@@ -63,6 +65,13 @@ export function AiBlogWriterPanel({
   const [optimizedPrompt, setOptimizedPrompt] = useState('');
   const [promptApproved, setPromptApproved] = useState(false);
 
+  // Centralized Ads Controller state (zero raw ad code emitted by AI)
+  const [adUnits, setAdUnits] = useState<AdUnitItem[]>([]);
+  const [adShowAds, setAdShowAds] = useState(true);
+  const [adShowAutoAds, setAdShowAutoAds] = useState(true);
+  const [adSlotCount, setAdSlotCount] = useState<0 | 1 | 2 | 3>(0);
+  const [adUnitKey, setAdUnitKey] = useState('');
+
   // Generated article state
   const [sections, setSections] = useState<GeneratedArticleSection[]>([]);
   const [seo, setSeo] = useState<WriterSeoSuggestions | null>(null);
@@ -93,9 +102,28 @@ export function AiBlogWriterPanel({
     }
   }, [authFetch]);
 
+  const loadAdUnits = useCallback(async () => {
+    try {
+      const res = await authFetch('/api/admin/ads');
+      if (res.ok) {
+        const d = await res.json();
+        setAdUnits(Array.isArray(d.ads) ? d.ads : []);
+      }
+    } catch {
+      // Ads Manager may be restricted or unavailable
+    }
+  }, [authFetch]);
+
   useEffect(() => {
     void loadProviders();
-  }, [loadProviders]);
+    void loadAdUnits();
+  }, [loadProviders, loadAdUnits]);
+
+  useEffect(() => {
+    const onAdsUpdated = () => void loadAdUnits();
+    window.addEventListener('thard-ads-updated', onAdsUpdated);
+    return () => window.removeEventListener('thard-ads-updated', onAdsUpdated);
+  }, [loadAdUnits]);
 
   const copyText = (text: string, label: string) => {
     setError(null);
@@ -180,6 +208,12 @@ export function AiBlogWriterPanel({
           optimizedPrompt,
           sections: sectionPlan,
           providerSlug,
+          adSettings: {
+            showAds: adShowAds,
+            showAutoAds: adShowAds && adShowAutoAds,
+            adSlotCount: adShowAds ? adSlotCount : 0,
+            adUnitKey: adUnitKey || undefined,
+          },
         }),
       });
       const d = await res.json();
@@ -188,8 +222,17 @@ export function AiBlogWriterPanel({
       setSections(d.sections || []);
       setSeo(d.seo || null);
       setDraftPostId(d.draftPostId || null);
+      const adsInfo = d.adSummary
+        ? ` Ads: ${d.adSummary.showAds ? 'ON' : 'OFF'}${
+            d.adSummary.showAds
+              ? ` · Auto ${d.adSummary.showAutoAds ? 'Shown' : 'Hidden'} · ${d.adSummary.insertedSlots} inline slot(s)${
+                  d.adSummary.adUnitKey ? ` (${d.adSummary.adUnitKey})` : ''
+                }`
+              : ''
+          }.`
+        : '';
       setStatusNote(
-        `Draft saved (#${d.draftPostId}) with ${d.sections?.length || 0} section(s). Never auto-published — review below or open in editor.`,
+        `Draft saved (#${d.draftPostId}) with ${d.sections?.length || 0} section(s).${adsInfo} Never auto-published — review below or open in editor.`,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Generation error');
@@ -293,10 +336,17 @@ export function AiBlogWriterPanel({
               {(providers.length > 0
                 ? providers
                 : [
-                    { slug: 'gemini', name: 'Google Gemini' },
-                    { slug: 'openai', name: 'OpenAI' },
-                    { slug: 'anthropic', name: 'Anthropic Claude' },
-                    { slug: 'groq', name: 'Groq' },
+                    { slug: 'gemini', name: 'Google Gemini (Free Tier)' },
+                    { slug: 'groq', name: 'Groq (Open-Weight Free Tier)' },
+                    { slug: 'cerebras', name: 'Cerebras Inference (Free Tier)' },
+                    { slug: 'sambanova', name: 'SambaNova Cloud (Free Tier)' },
+                    { slug: 'mistral', name: 'Mistral AI (Free Experiment Tier)' },
+                    { slug: 'github-models', name: 'GitHub Models (Free Dev Tier)' },
+                    { slug: 'huggingface', name: 'Hugging Face Router (Open Source)' },
+                    { slug: 'openrouter', name: 'OpenRouter (:free Open Models)' },
+                    { slug: 'cohere', name: 'Cohere (Free Trial API)' },
+                    { slug: 'nvidia-nim', name: 'NVIDIA NIM (Free Dev Credits)' },
+                    { slug: 'zhipu', name: 'Zhipu GLM (GLM-4-Flash Free)' },
                   ]
               ).map((p) => (
                 <option key={p.slug} value={p.slug}>
@@ -482,6 +532,92 @@ export function AiBlogWriterPanel({
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#7c3aed]/40 bg-white text-xs text-neutral-900"
               />
             </div>
+          </div>
+
+          {/* Centralized Ads Controller (managed in Ads Manager, zero raw ad code from AI) */}
+          <div className="rounded-xl border border-amber-200/80 bg-amber-50/40 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Megaphone className="w-4 h-4 text-amber-700" />
+                <div>
+                  <div className="text-xs font-bold text-neutral-900">
+                    Ads Controller (Managed via Ads Manager)
+                  </div>
+                  <div className="text-[11px] text-neutral-600">
+                    Configure ad visibility and optional managed Ad Slot blocks for this generated draft. AI never writes raw ad code.
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAdShowAds((v) => !v)}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                    adShowAds
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white text-neutral-700 border-neutral-300'
+                  }`}
+                >
+                  All Ads: {adShowAds ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  type="button"
+                  disabled={!adShowAds}
+                  onClick={() => setAdShowAutoAds((v) => !v)}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer disabled:opacity-40 ${
+                    adShowAds && adShowAutoAds
+                      ? 'bg-neutral-950 text-white border-neutral-950'
+                      : 'bg-white text-neutral-700 border-neutral-300'
+                  }`}
+                >
+                  Auto Top/Bottom: {adShowAds && adShowAutoAds ? 'Shown' : 'Hidden'}
+                </button>
+              </div>
+            </div>
+
+            {adShowAds && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-amber-200/60">
+                <div>
+                  <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                    Inline Ad Slot Blocks to Insert
+                  </label>
+                  <div className="inline-flex rounded-lg border border-neutral-200 bg-white p-0.5 gap-0.5">
+                    {([0, 1, 2, 3] as const).map((cnt) => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => setAdSlotCount(cnt)}
+                        className={`px-3 py-1 rounded-md text-xs font-semibold cursor-pointer ${
+                          adSlotCount === cnt
+                            ? 'bg-amber-600 text-white'
+                            : 'text-neutral-600 hover:bg-neutral-100'
+                        }`}
+                      >
+                        {cnt === 0 ? 'None' : `${cnt} Slot${cnt > 1 ? 's' : ''}`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                    Ad Unit Key (from Ads Manager)
+                  </label>
+                  <select
+                    value={adUnitKey}
+                    disabled={adSlotCount === 0}
+                    onChange={(e) => setAdUnitKey(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs text-neutral-800 disabled:opacity-45"
+                  >
+                    <option value="">Unassigned (pick later in editor)</option>
+                    {adUnits.map((u) => (
+                      <option key={u.id} value={u.key}>
+                        {u.name} ({u.key}){u.enabled ? '' : ' — Paused'}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-neutral-100">

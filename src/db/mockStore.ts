@@ -6,6 +6,7 @@ import {
 import {
   BUILTIN_AI_PROVIDERS,
   DEFAULT_AI_AUTOMATION_CONFIG,
+  DEFAULT_FREE_FALLBACK_ORDER,
   DEFAULT_TASK_MODELS,
 } from '../lib/aiDefaults.ts';
 import type {
@@ -23,6 +24,7 @@ import type {
   SeoAuditReportItem,
   WebsiteHealthReportItem,
 } from '../types/ai.ts';
+import type { AdEventRecord, AdUnitItem } from '../types/ads.ts';
 import type { AppChangelogItem, AppDownloadLink } from './schema.ts';
 
 const now = Date.now();
@@ -1325,7 +1327,7 @@ export const mockStore = {
   aiSettings: {
     id: 1,
     defaultProviderSlug: 'gemini',
-    fallbackOrderJson: ['gemini', 'openai', 'anthropic', 'groq', 'openrouter'],
+    fallbackOrderJson: [...DEFAULT_FREE_FALLBACK_ORDER],
     taskModelsJson: { ...DEFAULT_TASK_MODELS },
     dailyTokenBudget: 150000,
     monthlyCostBudgetUsd: '15.00',
@@ -1336,4 +1338,6 @@ export const mockStore = {
     automationConfigJson: { ...DEFAULT_AI_AUTOMATION_CONFIG },
     updatedAt: new Date(now),
   } as AiSettingsConfig,
+  adUnits: [] as AdUnitItem[],
+  adEvents: [] as AdEventRecord[],
 };

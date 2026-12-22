@@ -30,7 +30,13 @@ interface ProvidersResponse {
   settings: AiSettingsConfig;
   envKeysConfigured: {
     gemini: boolean;
-    openai: boolean;
+    groq?: boolean;
+    cerebras?: boolean;
+    sambanova?: boolean;
+    mistral?: boolean;
+    openrouter?: boolean;
+    huggingface?: boolean;
+    cohere?: boolean;
     masterEncryptionKey: boolean;
   };
 }
@@ -753,10 +759,10 @@ export function AiProvidersModule() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="font-display text-lg font-bold text-neutral-950">
-            Multi-Provider AI &amp; Encrypted Key Vault
+            Free &amp; Open-Source AI Providers ({data.providers.length})
           </h2>
           <p className="text-xs text-neutral-500 mt-0.5">
-            Store multiple AES-256-GCM encrypted API keys per provider with automatic failover, priority ordering, and rate-limit cooldowns.
+            Only free-tier and open-source providers are configured (paid-only providers like OpenAI &amp; Anthropic removed). Add AES-256-GCM encrypted keys for automatic failover.
           </p>
         </div>
         <button
@@ -783,8 +789,10 @@ export function AiProvidersModule() {
           </span>
         </div>
         <div className="text-[11px] text-neutral-500 font-mono">
-          Env fallbacks: GEMINI_API_KEY={data.envKeysConfigured.gemini ? 'set' : 'unset'} ·
-          OPENAI_API_KEY={data.envKeysConfigured.openai ? 'set' : 'unset'}
+          Env fallbacks: GEMINI={data.envKeysConfigured.gemini ? 'set' : 'unset'} ·
+          GROQ={data.envKeysConfigured.groq ? 'set' : 'unset'} ·
+          CEREBRAS={data.envKeysConfigured.cerebras ? 'set' : 'unset'} ·
+          OPENROUTER={data.envKeysConfigured.openrouter ? 'set' : 'unset'}
         </div>
       </div>
 
@@ -1619,11 +1627,15 @@ export function AiProvidersModule() {
                           m.freeTierAvailable ? 'text-emerald-700' : 'text-neutral-600'
                         }`}
                       >
-                        {m.freeTierAvailable ? 'Free tier + Paid' : 'Paid API'}
+                        {m.freeTierAvailable
+                          ? m.inputPer1MTokensUsd === 0 && m.outputPer1MTokensUsd === 0
+                            ? 'Free / Open Source'
+                            : 'Free tier'
+                          : 'Paid API'}
                       </span>
                     </div>
                     <div className="text-[11px] text-neutral-600 mt-1">
-                      {m.inputPer1MTokensUsd !== null
+                      {m.inputPer1MTokensUsd !== null && m.inputPer1MTokensUsd > 0
                         ? `Est. $${m.inputPer1MTokensUsd}/1M in · $${m.outputPer1MTokensUsd}/1M out — `
                         : ''}
                       {m.pricingNote}

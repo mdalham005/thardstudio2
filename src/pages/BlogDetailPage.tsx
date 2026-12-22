@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { trackPublicVisit } from '../lib/trackVisit.ts';
 import { ArrowLeft, ArrowRight, ArrowUp, Clock, ListOrdered } from 'lucide-react';
+import { AutoPostAds } from '../components/AdSlotView.tsx';
 import { AppDownloadButtons, resolveAppDetailHref } from '../components/AppsShowcaseSection.tsx';
 import { DynamicIcon } from '../components/Icons.tsx';
 import { ResilientImage } from '../components/ResilientImage.tsx';
@@ -485,7 +486,15 @@ export function BlogDetailPage() {
               </nav>
             )}
 
+            {postMeta?.showAds !== false && postMeta?.showAutoAds !== false && (
+              <AutoPostAds placement="post_top" className="mb-8" />
+            )}
+
             <RichContent content={post.content} />
+
+            {postMeta?.showAds !== false && postMeta?.showAutoAds !== false && (
+              <AutoPostAds placement="post_bottom" className="mt-8" />
+            )}
 
             {(() => {
               const visibleFaqs = extractVisibleFaqs(post.content);

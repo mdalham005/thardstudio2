@@ -97,7 +97,7 @@ export function GeneratePostConfirmModal({
         'Use concise paragraphs, actionable bullet lists, zero fluff, and realistic day-to-day examples.',
       coverImage: {
         enabled: true,
-        autoGenerate: true,
+        autoGenerate: false,
         style: 'Editorial photography',
         aspectRatio: '16:9',
         customPrompt: '',
@@ -169,7 +169,7 @@ export function GeneratePostConfirmModal({
               {idea.title}
             </h2>
             <p className="text-[11px] text-neutral-500 mt-0.5">
-              Adjust any setting below or keep your saved defaults, then confirm to generate the full post and cover image.
+              Adjust any setting below or keep your saved defaults, then confirm to generate the full blog post.
             </p>
           </div>
           <button
@@ -401,29 +401,29 @@ export function GeneratePostConfirmModal({
                 <input
                   type="checkbox"
                   disabled={generating}
-                  checked={config.coverImage.enabled && config.coverImage.autoGenerate}
+                  checked={config.coverImage.enabled}
                   onChange={(e) =>
                     setConfig({
                       ...config,
                       coverImage: {
                         ...config.coverImage,
-                        enabled: e.target.checked ? true : config.coverImage.enabled,
-                        autoGenerate: e.target.checked,
+                        enabled: e.target.checked,
+                        autoGenerate: false,
                       },
                     })
                   }
                   className="rounded border-neutral-300 accent-[#7c3aed]"
                 />
                 <ImageIcon className="w-3.5 h-3.5 text-[#f58a4f]" />
-                <span>Auto-generate cover image</span>
+                <span>Prepare cover prompt</span>
               </label>
             </div>
 
-            {config.coverImage.enabled && config.coverImage.autoGenerate && (
+            {config.coverImage.enabled && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-neutral-200/80">
                 <div>
                   <label className="block text-[10px] font-semibold text-neutral-600 mb-1">
-                    Cover Style
+                    Cover Prompt Style
                   </label>
                   <select
                     disabled={generating}
@@ -431,7 +431,7 @@ export function GeneratePostConfirmModal({
                     onChange={(e) =>
                       setConfig({
                         ...config,
-                        coverImage: { ...config.coverImage, style: e.target.value },
+                        coverImage: { ...config.coverImage, style: e.target.value, autoGenerate: false },
                       })
                     }
                     className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs"
@@ -456,6 +456,7 @@ export function GeneratePostConfirmModal({
                         coverImage: {
                           ...config.coverImage,
                           aspectRatio: e.target.value as BlogPostCoverAspectRatio,
+                          autoGenerate: false,
                         },
                       })
                     }
@@ -520,7 +521,7 @@ export function GeneratePostConfirmModal({
             {generating ? (
               <>
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Generating Post &amp; Cover...</span>
+                <span>Generating Post...</span>
               </>
             ) : (
               <>

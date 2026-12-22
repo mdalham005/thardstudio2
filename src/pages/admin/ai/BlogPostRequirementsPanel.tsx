@@ -86,7 +86,7 @@ export function BlogPostRequirementsPanel({
           <SlidersHorizontal className="w-4 h-4 text-[#7c3aed]" />
           <div>
             <h3 className="font-display text-sm font-bold text-neutral-950">
-              AI Post &amp; Cover Image Requirements
+              AI Post &amp; Cover Prompt Requirements
             </h3>
             <p className="text-[11px] text-neutral-500">
               Saved settings are automatically applied whenever you click &ldquo;Generate Complete Post&rdquo;.
@@ -421,49 +421,32 @@ export function BlogPostRequirementsPanel({
         </div>
       </div>
 
-      {/* AI Cover Image Requirements */}
+      {/* Cover Image Prompt Requirements (Prompt-only) */}
       <div className="pt-4 border-t border-neutral-100 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <ImageIcon className="w-4 h-4 text-[#f58a4f]" />
             <span className="text-xs font-bold text-neutral-900">
-              AI Cover Image Requirements
+              Cover Image Prompt Defaults (ChatGPT / Gemini)
             </span>
           </div>
-          <div className="flex items-center gap-4 text-xs text-neutral-700">
-            <label className="inline-flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={draft.coverImage.enabled}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    coverImage: { ...draft.coverImage, enabled: e.target.checked },
-                  })
-                }
-                className="rounded border-neutral-300"
-              />
-              <span>Prepare cover prompt</span>
-            </label>
-            <label className="inline-flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                disabled={!draft.coverImage.enabled}
-                checked={draft.coverImage.autoGenerate}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    coverImage: { ...draft.coverImage, autoGenerate: e.target.checked },
-                  })
-                }
-                className="rounded border-neutral-300"
-              />
-              <span>Auto-generate image</span>
-            </label>
-          </div>
+          <label className="inline-flex items-center gap-1.5 text-xs text-neutral-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={draft.coverImage.enabled}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  coverImage: { ...draft.coverImage, enabled: e.target.checked, autoGenerate: false },
+                })
+              }
+              className="rounded border-neutral-300"
+            />
+            <span>Prepare copyable cover prompt</span>
+          </label>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div>
             <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
               Image Style
@@ -473,7 +456,7 @@ export function BlogPostRequirementsPanel({
               onChange={(e) =>
                 setDraft({
                   ...draft,
-                  coverImage: { ...draft.coverImage, style: e.target.value },
+                  coverImage: { ...draft.coverImage, style: e.target.value, autoGenerate: false },
                 })
               }
               className="w-full px-3 py-2 rounded-xl border border-neutral-200 text-xs bg-white focus:border-[#7c3aed] outline-none"
@@ -497,6 +480,7 @@ export function BlogPostRequirementsPanel({
                   coverImage: {
                     ...draft.coverImage,
                     aspectRatio: e.target.value as BlogPostCoverAspectRatio,
+                    autoGenerate: false,
                   },
                 })
               }
@@ -509,28 +493,7 @@ export function BlogPostRequirementsPanel({
               ))}
             </select>
           </div>
-          <div>
-            <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-              Image Provider
-            </label>
-            <select
-              value={draft.coverImage.providerSlug}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  coverImage: {
-                    ...draft.coverImage,
-                    providerSlug: e.target.value === 'openai' ? 'openai' : 'gemini',
-                  },
-                })
-              }
-              className="w-full px-3 py-2 rounded-xl border border-neutral-200 text-xs bg-white focus:border-[#7c3aed] outline-none"
-            >
-              <option value="gemini">Google Gemini (Image)</option>
-              <option value="openai">OpenAI (gpt-image-1)</option>
-            </select>
-          </div>
-          <div className="md:col-span-3">
+          <div className="md:col-span-2">
             <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
               Custom Cover Prompt Override (optional)
             </label>
@@ -540,10 +503,10 @@ export function BlogPostRequirementsPanel({
               onChange={(e) =>
                 setDraft({
                   ...draft,
-                  coverImage: { ...draft.coverImage, customPrompt: e.target.value },
+                  coverImage: { ...draft.coverImage, customPrompt: e.target.value, autoGenerate: false },
                 })
               }
-              placeholder="Leave blank to auto-generate a tailored prompt from each article's topic and sections."
+              placeholder="Leave blank to draft a tailored copy-paste prompt from each article's topic and sections."
               className="w-full px-3 py-2 rounded-xl border border-neutral-200 text-xs focus:border-[#7c3aed] outline-none resize-y"
             />
           </div>

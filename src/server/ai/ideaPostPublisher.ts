@@ -28,7 +28,7 @@ import type {
   CompletePostSection,
 } from '../../types/ai.ts';
 import { redactSecrets, sanitizeAiGeneratedHtml, sha256Hex } from './crypto.ts';
-import { generateImageFromPrompt, generateImagePrompt } from './imageStudio.ts';
+import { generateImagePrompt } from './imageStudio.ts';
 import { logAiActivity, runAiTask } from './providers.ts';
 
 const REQUIREMENTS_CACHE_KEY = 'config:blog_post_requirements';
@@ -61,7 +61,7 @@ export const DEFAULT_BLOG_POST_REQUIREMENTS: BlogPostRequirements = {
   customInstructions: 'Use concise paragraphs, actionable bullet lists, zero fluff, and realistic day-to-day examples.',
   coverImage: {
     enabled: true,
-    autoGenerate: true,
+    autoGenerate: false,
     style: 'Editorial photography',
     aspectRatio: '16:9',
     customPrompt: '',
@@ -173,11 +173,11 @@ function normalizeRequirements(raw?: Partial<BlogPostRequirements> | null): Blog
     customInstructions: String(src.customInstructions ?? base.customInstructions).trim().slice(0, 1500),
     coverImage: {
       enabled: Boolean(src.coverImage?.enabled ?? base.coverImage.enabled),
-      autoGenerate: Boolean(src.coverImage?.autoGenerate ?? base.coverImage.autoGenerate),
+      autoGenerate: false,
       style: String(src.coverImage?.style ?? base.coverImage.style).trim().slice(0, 100) || base.coverImage.style,
       aspectRatio: normalizeAspectRatio(src.coverImage?.aspectRatio || base.coverImage.aspectRatio),
       customPrompt: String(src.coverImage?.customPrompt ?? '').trim().slice(0, 1200),
-      providerSlug: src.coverImage?.providerSlug === 'openai' ? 'openai' : 'gemini',
+      providerSlug: 'gemini',
     },
     updatedAt: src.updatedAt || new Date().toISOString(),
   };
@@ -866,7 +866,7 @@ export async function generateCompletePostFromIdea(params: {
     metaTitle = candidate.length <= 68 ? candidate : metaTitle;
   }
 
-  // Step 2: Cover image prompt & optional automatic image generation (reusing imageStudio.ts)
+  // Step 2: Cover image prompt only (no automatic image generation — copy prompt for ChatGPT or Gemini)
   const coverFilename = buildCoverFilename(slug);
   let coverImage: CompletePostCoverImage = {
     prompt: req.coverImage.customPrompt.trim() || suggestedCoverPrompt || '',
@@ -893,38 +893,16 @@ export async function generateCompletePostFromIdea(params: {
           ? `${req.coverImage.customPrompt.trim()}. Article: ${contextSummary}`
           : contextSummary,
         postId: idea.draftPostId ?? null,
-        providerSlug: req.coverImage.providerSlug,
+        targetTool: 'both',
+        placement: 'Featured Cover',
+        altText: coverAlt,
         actorEmail,
       });
 
       const finalPrompt = req.coverImage.customPrompt.trim() || promptRes.item.editedPrompt || suggestedCoverPrompt;
       coverImage.prompt = finalPrompt;
       coverImage.promptRecordId = promptRes.item.id;
-
-      if (req.coverImage.autoGenerate) {
-        try {
-          const genItem = await generateImageFromPrompt({
-            id: promptRes.item.id,
-            approved: true,
-            editedPrompt: finalPrompt,
-            providerSlug: req.coverImage.providerSlug,
-            aspectRatio: req.coverImage.aspectRatio,
-            actorEmail,
-          });
-          if (genItem.imageUrl) {
-            coverImage.imageUrl = genItem.imageUrl;
-            coverImage.generatedByAi = true;
-          }
-        } catch (imgErr) {
-          coverImage.note = redactSecrets(
-            imgErr instanceof Error
-              ? imgErr.message
-              : 'Image generation skipped (configure Gemini or OpenAI API key to auto-generate).',
-          );
-        }
-      } else {
-        coverImage.note = 'Cover prompt prepared. Click "Regenerate Cover" or upload a custom image to replace the placeholder.';
-      }
+      coverImage.note = 'Cover prompt ready — copy it into ChatGPT or Gemini, then upload your image or pick from Media Library.';
     } catch (promptErr) {
       coverImage.prompt =
         req.coverImage.customPrompt.trim() ||
@@ -934,7 +912,7 @@ export async function generateCompletePostFromIdea(params: {
       );
     }
   } else {
-    coverImage.note = 'AI cover generation disabled in requirements. You can upload a custom image or enable cover generation.';
+    coverImage.note = 'Cover prompt skipped. You can upload a custom image or pick from Media Library.';
   }
 
   const htmlContent = buildPublicationHtml({
@@ -989,53 +967,41 @@ export async function regenerateCoverForIdea(params: {
   prompt?: string;
   style: string;
   aspectRatio: BlogPostCoverAspectRatio;
-  providerSlug: 'gemini' | 'openai';
+  providerSlug?: 'gemini';
   promptRecordId?: number | null;
   filename?: string;
   altText?: string;
   caption?: string;
+  imageUrl?: string;
   actorEmail?: string;
 }): Promise<CompletePostCoverImage> {
   const actorEmail = params.actorEmail || 'admin';
   const aspectRatio = normalizeAspectRatio(params.aspectRatio);
-  let recordId = params.promptRecordId ?? null;
-  let promptText = (params.prompt || '').trim();
-
-  if (!recordId || !promptText) {
-    const promptRes = await generateImagePrompt({
-      title: params.title,
-      purpose: 'blog_cover',
-      visualStyle: params.style,
-      aspectRatio,
-      sourceContext: params.excerpt || params.title,
-      providerSlug: params.providerSlug,
-      actorEmail,
-    });
-    recordId = promptRes.item.id;
-    if (!promptText) promptText = promptRes.item.editedPrompt;
-  }
-
-  const generated = await generateImageFromPrompt({
-    id: recordId,
-    approved: true,
-    editedPrompt: promptText,
-    providerSlug: params.providerSlug,
+  const promptRes = await generateImagePrompt({
+    title: params.title,
+    purpose: 'blog_cover',
+    visualStyle: params.style,
     aspectRatio,
+    sourceContext: [params.prompt, params.excerpt].filter(Boolean).join('. ') || params.title,
+    targetTool: 'both',
+    placement: 'Featured Cover',
+    altText: (params.altText || '').trim() || `${params.title} — editorial cover image`,
     actorEmail,
   });
 
   const slug = slugify(params.title);
   return {
-    prompt: generated.editedPrompt || promptText,
-    imageUrl: generated.imageUrl || FALLBACK_COVER_URL,
+    prompt: promptRes.item.editedPrompt || promptRes.item.generatedPrompt,
+    imageUrl: params.imageUrl?.trim() || FALLBACK_COVER_URL,
     filename: (params.filename || '').trim() || buildCoverFilename(slug),
     altText: (params.altText || '').trim() || `${params.title} — editorial cover image`,
     caption: (params.caption || '').trim() || `${params.title}`,
     aspectRatio,
     style: params.style,
-    providerSlug: generated.providerSlug === 'openai' ? 'openai' : 'gemini',
-    generatedByAi: Boolean(generated.imageUrl),
-    promptRecordId: generated.id,
+    providerSlug: 'gemini',
+    generatedByAi: false,
+    promptRecordId: promptRes.item.id,
+    note: 'Fresh cover prompt generated — copy it into ChatGPT or Gemini, then upload your image.',
   };
 }
 

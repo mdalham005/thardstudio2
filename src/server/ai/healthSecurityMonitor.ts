@@ -23,9 +23,24 @@ import type {
 import { hasConfiguredMasterKey } from './crypto.ts';
 import { getAiSettings, logAiActivity } from './providers.ts';
 
+let activeServerPort: number | null = null;
+
+export function setActiveServerPort(port: number): void {
+  if (Number.isInteger(port) && port > 0 && port <= 65535) {
+    activeServerPort = port;
+  }
+}
+
+export interface HealthScanOptions {
+  requestPort?: number;
+  requestHost?: string;
+  requestOrigin?: string;
+}
+
 async function probeLocalEndpoint(
   baseUrl: string,
   routePath: string,
+  extraHeaders?: Record<string, string>,
 ): Promise<{ ok: boolean; status: number; latencyMs: number; headers: Headers; bodySnippet: string }> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 4500);
@@ -34,6 +49,7 @@ async function probeLocalEndpoint(
     const res = await fetch(`${baseUrl}${routePath}`, {
       method: 'GET',
       redirect: 'manual',
+      headers: extraHeaders,
       signal: controller.signal,
     });
     const text = await res.text().catch(() => '');
@@ -54,6 +70,17 @@ async function probeLocalEndpoint(
     };
   } finally {
     clearTimeout(timeout);
+  }
+}
+
+function isValidProbeOrigin(raw?: string): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.origin;
+  } catch {
+    return null;
   }
 }
 
@@ -98,12 +125,26 @@ function extractInternalPathsFromSite(data: {
   ).slice(0, 40);
 }
 
-export async function runHealthAndSecurityScan(actorEmail = 'system'): Promise<{
+export async function runHealthAndSecurityScan(
+  actorEmail = 'system',
+  options?: HealthScanOptions,
+): Promise<{
   report: WebsiteHealthReportItem;
   alerts: SecurityAlertItem[];
 }> {
-  const port = Number(process.env['PORT'] || 3000);
-  const localOrigin = `http://127.0.0.1:${port}`;
+  const port =
+    (options?.requestPort && options.requestPort > 0 ? options.requestPort : null) ||
+    activeServerPort ||
+    Number(process.env['PORT'] || 3000);
+  let probeOrigin = `http://127.0.0.1:${port}`;
+  const safeHostHeader =
+    options?.requestHost && /^[a-z0-9.:-]+$/i.test(options.requestHost.trim())
+      ? options.requestHost.trim()
+      : undefined;
+  let probeHeaders: Record<string, string> | undefined = safeHostHeader
+    ? { Host: safeHostHeader }
+    : undefined;
+  const fallbackOrigin = isValidProbeOrigin(options?.requestOrigin);
   const checks: HealthCheckDetail[] = [];
   const candidateAlerts: Array<{
     severity: 'critical' | 'high' | 'medium' | 'low';
@@ -188,21 +229,42 @@ export async function runHealthAndSecurityScan(actorEmail = 'system'): Promise<{
       })();
 
   // 3. Probe core HTTP endpoints
+  const privacyEnabled = siteData.site.privacyPolicyJson?.enabled !== false;
   const coreRoutes = [
     '/',
     '/apps',
     '/blog',
     '/changelog',
-    '/privacy-policy',
+    ...(privacyEnabled ? ['/privacy-policy'] : []),
     '/sitemap.xml',
     '/robots.txt',
     '/llms.txt',
     '/rss.xml',
     '/api/public/site',
   ];
-  const routeProbes = await Promise.all(
-    coreRoutes.map(async (r) => ({ route: r, ...(await probeLocalEndpoint(localOrigin, r)) })),
+  let routeProbes = await Promise.all(
+    coreRoutes.map(async (r) => ({ route: r, ...(await probeLocalEndpoint(probeOrigin, r, probeHeaders)) })),
   );
+
+  // If loopback probing hit a mismatched proxy/static server (e.g. /api/public/site returned 404 or network error),
+  // retry against the active request origin so reverse-proxy deployments are probed accurately.
+  const apiProbe = routeProbes.find((p) => p.route === '/api/public/site');
+  if (
+    fallbackOrigin &&
+    fallbackOrigin !== probeOrigin &&
+    apiProbe &&
+    (apiProbe.status === 0 || apiProbe.status === 404)
+  ) {
+    const fallbackProbes = await Promise.all(
+      coreRoutes.map(async (r) => ({ route: r, ...(await probeLocalEndpoint(fallbackOrigin, r)) })),
+    );
+    const fallbackFailed = fallbackProbes.filter((p) => !p.ok).length;
+    if (fallbackFailed < routeProbes.filter((p) => !p.ok).length) {
+      probeOrigin = fallbackOrigin;
+      probeHeaders = undefined;
+      routeProbes = fallbackProbes;
+    }
+  }
 
   const failedRoutes = routeProbes.filter((p) => !p.ok);
   const avgResponseMs = routeProbes.length
@@ -217,7 +279,7 @@ export async function runHealthAndSecurityScan(actorEmail = 'system'): Promise<{
     detail:
       failedRoutes.length === 0
         ? `All ${coreRoutes.length} core pages & discovery feeds returned HTTP 2xx/3xx (avg ${avgResponseMs} ms).`
-        : `${failedRoutes.length} endpoint(s) returned errors: ${failedRoutes.map((f) => `${f.route} (${f.status})`).join(', ')}`,
+        : `${failedRoutes.length} endpoint(s) returned errors via ${probeOrigin}: ${failedRoutes.map((f) => `${f.route} (${f.status})`).join(', ')}`,
     metric: `${avgResponseMs} ms avg`,
     recommendedFix:
       failedRoutes.length > 0 ? 'Inspect failing routes in server.ts and rebuild assets.' : undefined,
@@ -464,7 +526,7 @@ export async function runHealthAndSecurityScan(actorEmail = 'system'): Promise<{
   const sensitiveTargets = ['/.env', '/.git/config', '/schema.sql', '/package.json'];
   const exposedFiles: string[] = [];
   for (const target of sensitiveTargets) {
-    const probe = await probeLocalEndpoint(localOrigin, target);
+    const probe = await probeLocalEndpoint(probeOrigin, target, probeHeaders);
     const bodyLower = probe.bodySnippet.toLowerCase();
     const looksLikeRawFile =
       probe.status === 200 &&

@@ -9,6 +9,7 @@ import {
   parsePostDocument,
 } from '../lib/postBlocks.ts';
 import { renderSafeHtmlToReact } from '../lib/safeHtml.ts';
+import { AdBlockView } from './AdSlotView.tsx';
 import { CodeBlockView, PromptBlockView } from './CopyableBlocks.tsx';
 import { ResilientImage } from './ResilientImage.tsx';
 
@@ -354,6 +355,7 @@ function getAlignClass(align: BlockSpacingStyle['textAlign']): string {
 function renderBlock(
   block: PostBlock,
   nextHeadingId: (text: string) => string,
+  preview = false,
 ): React.ReactNode {
   const s = block.style;
   const hasBg = s.bgColor && s.bgColor !== 'transparent';
@@ -907,6 +909,14 @@ function renderBlock(
     );
   }
 
+  if (block.type === 'ad') {
+    return (
+      <div key={block.id} style={wrapperStyle} className={borderClass}>
+        <AdBlockView block={block} preview={preview} forceSandbox={preview} />
+      </div>
+    );
+  }
+
   // Divider / Spacer
   return (
     <div
@@ -931,15 +941,18 @@ function renderBlock(
   );
 }
 
-export function PostBlocksView({ doc }: { doc: PostDocumentV2 }) {
+export function PostBlocksView({ doc, preview = false }: { doc: PostDocumentV2; preview?: boolean }) {
   const nextHeadingId = createHeadingIdFactory();
-  const visibleBlocks = doc.blocks.filter((block) => !block.hidden);
+  const adsEnabled = doc.meta?.showAds !== false;
+  const visibleBlocks = doc.blocks.filter(
+    (block) => !block.hidden && (adsEnabled || block.type !== 'ad'),
+  );
   return (
     <div
       style={{ gap: `${doc.pageStyle.blockGap}px` }}
       className="flex flex-col w-full min-w-0 break-words"
     >
-      {visibleBlocks.map((block) => renderBlock(block, nextHeadingId))}
+      {visibleBlocks.map((block) => renderBlock(block, nextHeadingId, preview))}
     </div>
   );
 }

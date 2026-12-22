@@ -13,6 +13,7 @@ import {
 import { ensureSeeded } from '../../db/seed.ts';
 import {
   DEFAULT_AI_AUTOMATION_CONFIG,
+  DEFAULT_FREE_FALLBACK_ORDER,
   DEFAULT_TASK_MODELS,
 } from '../../lib/aiDefaults.ts';
 import type {
@@ -59,6 +60,31 @@ function estimateTokensFromText(text: string): number {
 
 function todayUtcDate(): string {
   return new Date().toISOString().slice(0, 10);
+}
+
+const ENV_KEY_MAP: Record<string, string[]> = {
+  gemini: ['GEMINI_API_KEY'],
+  groq: ['GROQ_API_KEY'],
+  cerebras: ['CEREBRAS_API_KEY'],
+  sambanova: ['SAMBANOVA_API_KEY'],
+  mistral: ['MISTRAL_API_KEY'],
+  'github-models': ['GITHUB_MODELS_TOKEN', 'GITHUB_TOKEN'],
+  huggingface: ['HF_TOKEN', 'HUGGINGFACE_API_KEY'],
+  openrouter: ['OPENROUTER_API_KEY'],
+  cohere: ['COHERE_API_KEY'],
+  'nvidia-nim': ['NVIDIA_API_KEY', 'NVIDIA_NIM_API_KEY'],
+  zhipu: ['ZHIPU_API_KEY'],
+};
+
+export function getEnvFallbackKeyForProvider(slug: string): string {
+  const vars = ENV_KEY_MAP[slug] || [];
+  for (const name of vars) {
+    const val = (process.env[name] || '').trim();
+    if (val && val !== 'MY_GEMINI_API_KEY') {
+      return val;
+    }
+  }
+  return '';
 }
 
 export async function logAiActivity(params: {
@@ -121,7 +147,7 @@ export async function getAiSettings(): Promise<AiSettingsConfig> {
     return {
       id: 1,
       defaultProviderSlug: 'gemini',
-      fallbackOrderJson: ['gemini', 'openai', 'groq', 'openrouter'],
+      fallbackOrderJson: [...DEFAULT_FREE_FALLBACK_ORDER],
       taskModelsJson: { ...DEFAULT_TASK_MODELS },
       dailyTokenBudget: 150000,
       monthlyCostBudgetUsd: '15.00',
@@ -173,7 +199,7 @@ export async function updateAiSettings(
   if (!existing) {
     await db.insert(aiSettings).values({
       defaultProviderSlug: patch.defaultProviderSlug || 'gemini',
-      fallbackOrderJson: patch.fallbackOrderJson || ['gemini', 'openai', 'groq', 'openrouter'],
+      fallbackOrderJson: patch.fallbackOrderJson || [...DEFAULT_FREE_FALLBACK_ORDER],
       taskModelsJson: patch.taskModelsJson || DEFAULT_TASK_MODELS,
       dailyTokenBudget: patch.dailyTokenBudget ?? 150000,
       monthlyCostBudgetUsd: patch.monthlyCostBudgetUsd || '15.00',
@@ -527,18 +553,9 @@ export async function testSingleCredential(credentialId: number): Promise<{
         systemInstruction: 'Reply with strictly one word: OK.',
         prompt: 'Key verification ping.',
       });
-    } else if (provider.providerType === 'anthropic') {
-      await invokeAnthropic({
-        baseUrl: provider.baseUrl || 'https://api.anthropic.com',
-        apiKey: decrypted,
-        model,
-        systemInstruction: 'Reply with strictly one word: OK.',
-        prompt: 'Key verification ping.',
-        maxTokens: 16,
-      });
     } else {
       await invokeOpenAiCompatible({
-        baseUrl: provider.baseUrl || 'https://api.openai.com/v1',
+        baseUrl: provider.baseUrl,
         apiKey: decrypted,
         model,
         systemInstruction: 'Reply with strictly one word: OK.',
@@ -602,7 +619,7 @@ export async function upsertCustomProvider(input: {
   id?: number;
   slug: string;
   name: string;
-  providerType: 'gemini' | 'openai' | 'anthropic' | 'openai_compatible';
+  providerType: 'gemini' | 'openai_compatible';
   baseUrl: string;
   enabled: boolean;
   isDefault: boolean;
@@ -894,84 +911,6 @@ async function invokeGemini(params: {
   return { text, promptTokens, completionTokens };
 }
 
-async function invokeAnthropic(params: {
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-  systemInstruction: string;
-  prompt: string;
-  maxTokens: number;
-}): Promise<{ text: string; promptTokens: number; completionTokens: number }> {
-  const cleanBase = (params.baseUrl || 'https://api.anthropic.com').replace(/\/+$/, '');
-  if (!isSafeProviderBaseUrl(cleanBase)) {
-    throw new Error('Blocked unsafe Anthropic endpoint URL');
-  }
-  const endpoint = cleanBase.endsWith('/v1')
-    ? `${cleanBase}/messages`
-    : `${cleanBase}/v1/messages`;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 35000);
-
-  try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': params.apiKey,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
-        model: params.model,
-        max_tokens: params.maxTokens,
-        system: sanitizePromptInput(params.systemInstruction, 2000),
-        messages: [
-          { role: 'user', content: sanitizePromptInput(params.prompt, 12000) },
-        ],
-      }),
-      signal: controller.signal,
-    });
-
-    const rawText = await res.text();
-    let parsed: {
-      content?: Array<{ type?: string; text?: string }>;
-      usage?: { input_tokens?: number; output_tokens?: number };
-      error?: { message?: string };
-    } = {};
-    try {
-      parsed = JSON.parse(rawText);
-    } catch {
-      parsed = {};
-    }
-
-    if (!res.ok) {
-      const msg = parsed?.error?.message || `HTTP ${res.status} Anthropic upstream error`;
-      const err = new Error(redactSecrets(msg)) as Error & { statusCode?: number };
-      err.statusCode = res.status;
-      throw err;
-    }
-
-    const text = (parsed.content || [])
-      .filter((c) => c.type === 'text' && c.text)
-      .map((c) => c.text || '')
-      .join('\n')
-      .trim();
-
-    if (!text) {
-      throw new Error('Anthropic returned an empty response');
-    }
-
-    const promptTokens =
-      parsed.usage?.input_tokens ??
-      estimateTokensFromText(params.systemInstruction + params.prompt);
-    const completionTokens =
-      parsed.usage?.output_tokens ?? estimateTokensFromText(text);
-
-    return { text, promptTokens, completionTokens };
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
 async function invokeOpenAiCompatible(params: {
   baseUrl: string;
   apiKey: string;
@@ -1001,8 +940,8 @@ async function invokeOpenAiCompatible(params: {
       temperature: 0.3,
     };
 
-    if (params.expectJson && cleanBase.includes('api.openai.com')) {
-      body['response_format'] = { type: 'json_object' };
+    if (!cleanBase) {
+      throw new Error('Missing OpenAI-compatible provider Base URL');
     }
 
     const res = await fetch(endpoint, {
@@ -1231,33 +1170,13 @@ export async function runAiTask(options: AiExecutionOptions): Promise<AiRunResul
         }
       }
 
-      if (provider.slug === 'gemini') {
-        const envGeminiKey = (process.env['GEMINI_API_KEY'] || '').trim();
-        if (envGeminiKey && envGeminiKey !== 'MY_GEMINI_API_KEY') {
-          candidateKeys.push({
-            credentialId: null,
-            apiKey: envGeminiKey,
-            label: 'Server Environment Key',
-          });
-        }
-      } else if (provider.slug === 'openai') {
-        const envOpenAiKey = (process.env['OPENAI_API_KEY'] || '').trim();
-        if (envOpenAiKey) {
-          candidateKeys.push({
-            credentialId: null,
-            apiKey: envOpenAiKey,
-            label: 'Server Environment Key',
-          });
-        }
-      } else if (provider.slug === 'anthropic') {
-        const envAnthropicKey = (process.env['ANTHROPIC_API_KEY'] || '').trim();
-        if (envAnthropicKey) {
-          candidateKeys.push({
-            credentialId: null,
-            apiKey: envAnthropicKey,
-            label: 'Server Environment Key',
-          });
-        }
+      const envKey = getEnvFallbackKeyForProvider(provider.slug);
+      if (envKey) {
+        candidateKeys.push({
+          credentialId: null,
+          apiKey: envKey,
+          label: 'Server Environment Key',
+        });
       }
 
       for (const keyCandidate of candidateKeys) {
@@ -1273,24 +1192,15 @@ export async function runAiTask(options: AiExecutionOptions): Promise<AiRunResul
                   expectJson: options.expectJson,
                   jsonSchema: options.jsonSchema,
                 })
-              : provider.providerType === 'anthropic'
-                ? await invokeAnthropic({
-                    baseUrl: provider.baseUrl || 'https://api.anthropic.com',
-                    apiKey: keyCandidate.apiKey,
-                    model: selectedModel,
-                    systemInstruction: normalizedSystem,
-                    prompt: normalizedPrompt,
-                    maxTokens,
-                  })
-                : await invokeOpenAiCompatible({
-                    baseUrl: provider.baseUrl || 'https://api.openai.com/v1',
-                    apiKey: keyCandidate.apiKey,
-                    model: selectedModel,
-                    systemInstruction: normalizedSystem,
-                    prompt: normalizedPrompt,
-                    maxTokens,
-                    expectJson: options.expectJson,
-                  });
+              : await invokeOpenAiCompatible({
+                  baseUrl: provider.baseUrl,
+                  apiKey: keyCandidate.apiKey,
+                  model: selectedModel,
+                  systemInstruction: normalizedSystem,
+                  prompt: normalizedPrompt,
+                  maxTokens,
+                  expectJson: options.expectJson,
+                });
 
           const latencyMs = Date.now() - started;
           const totalTokens = response.promptTokens + response.completionTokens;
@@ -1576,21 +1486,9 @@ export async function getActiveApiKeyForProvider(
     }
   }
 
-  if (slug === 'gemini') {
-    const envKey = (process.env['GEMINI_API_KEY'] || '').trim();
-    if (envKey && envKey !== 'MY_GEMINI_API_KEY') {
-      return { apiKey: envKey, credentialId: null, provider };
-    }
-  } else if (slug === 'openai') {
-    const envKey = (process.env['OPENAI_API_KEY'] || '').trim();
-    if (envKey) {
-      return { apiKey: envKey, credentialId: null, provider };
-    }
-  } else if (slug === 'anthropic') {
-    const envKey = (process.env['ANTHROPIC_API_KEY'] || '').trim();
-    if (envKey) {
-      return { apiKey: envKey, credentialId: null, provider };
-    }
+  const envKey = getEnvFallbackKeyForProvider(slug);
+  if (envKey) {
+    return { apiKey: envKey, credentialId: null, provider };
   }
 
   return null;

@@ -15,6 +15,7 @@ import {
   Layers,
   LogOut,
   Mail,
+  Megaphone,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -40,6 +41,9 @@ const AdminOverview = lazy(() =>
 );
 const AppsModule = lazy(() =>
   import('./AppsModule.tsx').then((m) => ({ default: m.AppsModule })),
+);
+const AdsManagerModule = lazy(() =>
+  import('./AdsManagerModule.tsx').then((m) => ({ default: m.AdsManagerModule })),
 );
 const BlogModule = lazy(() =>
   import('./BlogModule.tsx').then((m) => ({ default: m.BlogModule })),
@@ -255,6 +259,7 @@ export function AdminLayout() {
     { id: 'pricing', label: 'Pricing Plans', icon: CreditCard, adminOnly: true },
     { id: 'pages', label: 'Pages', icon: FileStack, adminOnly: true },
     { id: 'blog', label: 'Posts Manager', icon: FileText, adminOnly: false },
+    { id: 'ads', label: 'Ads Manager', icon: Megaphone, adminOnly: true },
     { id: 'growth', label: 'Beta, Ads & SEO', icon: TrendingUp, adminOnly: true },
     { id: 'messages', label: 'Messages', icon: Mail, adminOnly: true },
     { id: 'media', label: 'Media Library', icon: Image, adminOnly: false },
@@ -352,6 +357,8 @@ export function AdminLayout() {
             onClearInitialPage={() => setPendingPostPageId(null)}
           />
         );
+      case 'ads':
+        return <AdsManagerModule />;
       case 'growth':
         return <GrowthAndSeoModule />;
       case 'messages':

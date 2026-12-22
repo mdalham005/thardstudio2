@@ -190,6 +190,17 @@ export interface PromptPostBlock {
   hidden?: boolean;
 }
 
+export interface AdPostBlock {
+  id: string;
+  type: 'ad';
+  adUnitKey: string;
+  placementNote: string;
+  align: ImageAlignOption;
+  labelOverride: 'inherit' | 'show' | 'hide';
+  style: BlockSpacingStyle;
+  hidden?: boolean;
+}
+
 export type PostBlock =
   | TextPostBlock
   | ImagePostBlock
@@ -200,7 +211,8 @@ export type PostBlock =
   | HtmlPostBlock
   | ColumnsPostBlock
   | CodePostBlock
-  | PromptPostBlock;
+  | PromptPostBlock
+  | AdPostBlock;
 
 export interface PostPageStyle {
   containerWidth: 'narrow' | 'medium' | 'wide' | 'full';
@@ -236,6 +248,8 @@ export interface PostSeoMeta {
   ogDescription?: string;
   faqs?: PostFaqItem[];
   showFaqsPublic?: boolean;
+  showAds?: boolean;
+  showAutoAds?: boolean;
   originalPrompt?: string;
   optimizedPrompt?: string;
 }
@@ -281,6 +295,8 @@ export const DEFAULT_POST_META: PostSeoMeta = {
   showLabelsPublic: false,
   showExcerptPublic: true,
   showAuthorPublic: false,
+  showAds: true,
+  showAutoAds: true,
 };
 
 export function createBlockId(): string {
@@ -432,6 +448,16 @@ export function makeDefaultBlock(type: PostBlock['type']): PostBlock {
         title: 'Blog Outline Prompt',
         description: 'Paste this into your AI assistant and replace the bracketed topic.',
         prompt: `Act as a senior technical writer.\nCreate a clear, structured outline for a practical guide about [YOUR TOPIC].\n\nInclude:\n- A compelling introduction\n- 4 actionable H2 sections\n- 3 frequently asked questions\n- A concise takeaway conclusion`,
+        style: { ...DEFAULT_BLOCK_STYLE },
+      };
+    case 'ad':
+      return {
+        id,
+        type: 'ad',
+        adUnitKey: '',
+        placementNote: '',
+        align: 'center',
+        labelOverride: 'inherit',
         style: { ...DEFAULT_BLOCK_STYLE },
       };
   }
@@ -586,6 +612,8 @@ export function normalizePostMeta(raw: Partial<PostSeoMeta> | undefined): PostSe
     ogDescription: typeof raw?.ogDescription === 'string' ? raw.ogDescription.trim().slice(0, 300) : '',
     faqs,
     showFaqsPublic: raw?.showFaqsPublic !== false,
+    showAds: raw?.showAds !== false,
+    showAutoAds: raw?.showAutoAds !== false,
     originalPrompt: typeof raw?.originalPrompt === 'string' ? raw.originalPrompt.slice(0, 4000) : '',
     optimizedPrompt: typeof raw?.optimizedPrompt === 'string' ? raw.optimizedPrompt.slice(0, 6000) : '',
   };
@@ -792,6 +820,30 @@ export function parsePostDocument(rawContent: string): PostDocumentV2 | null {
               title: typeof blk.title === 'string' ? blk.title.slice(0, 160) : '',
               description: typeof blk.description === 'string' ? blk.description.slice(0, 400) : '',
               prompt: typeof blk.prompt === 'string' ? blk.prompt : '',
+              style,
+              hidden: Boolean((blk as PostBlock).hidden),
+            };
+          }
+          if (blk.type === 'ad') {
+            // Ad blocks strictly reference an Ad Unit key managed in Ads Manager.
+            // Any raw HTML/script/code field manually injected into post JSON is stripped.
+            return {
+              id,
+              type: 'ad',
+              adUnitKey:
+                typeof blk.adUnitKey === 'string'
+                  ? blk.adUnitKey.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 64)
+                  : '',
+              placementNote:
+                typeof blk.placementNote === 'string' ? blk.placementNote.trim().slice(0, 120) : '',
+              align:
+                blk.align === 'left' || blk.align === 'right' || blk.align === 'full'
+                  ? blk.align
+                  : 'center',
+              labelOverride:
+                blk.labelOverride === 'show' || blk.labelOverride === 'hide'
+                  ? blk.labelOverride
+                  : 'inherit',
               style,
               hidden: Boolean((blk as PostBlock).hidden),
             };
@@ -1040,3 +1092,81 @@ export function extractContentHeadings(rawContent: string): HeadingOutlineItem[]
 
   return out;
 }
+
+export function sanitizeAdUnitKey(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '')
+    .slice(0, 64);
+}
+
+/**
+ * Inserts 0..3 managed Ad Slot blocks evenly across visible content blocks.
+ * Strictly references an Ads Manager key — never embeds raw HTML/script ad code.
+ */
+export function insertManagedAdBlocks(
+  blocks: PostBlock[],
+  options: { adUnitKey?: string; adSlotCount?: number },
+): { blocks: PostBlock[]; insertedCount: number; adUnitKey: string } {
+  const count = Math.max(0, Math.min(3, Math.floor(Number(options.adSlotCount) || 0)));
+  const cleanKey = sanitizeAdUnitKey(options.adUnitKey);
+  if (count === 0) {
+    return { blocks: [...blocks], insertedCount: 0, adUnitKey: cleanKey };
+  }
+
+  const next = [...blocks];
+  const contentIndices: number[] = [];
+  next.forEach((b, idx) => {
+    if (!b.hidden && b.type !== 'ad') contentIndices.push(idx);
+  });
+
+  if (contentIndices.length === 0) {
+    return { blocks: next, insertedCount: 0, adUnitKey: cleanKey };
+  }
+
+  // Pick evenly distributed positions after content blocks (from back to front when splicing)
+  const insertAfterPositions: number[] = [];
+  if (contentIndices.length === 1) {
+    insertAfterPositions.push(contentIndices[0]);
+  } else {
+    const used = new Set<number>();
+    for (let i = 1; i <= count; i++) {
+      const ratio = i / (count + 1);
+      const rawIdx = Math.min(
+        contentIndices.length - 1,
+        Math.max(0, Math.round(ratio * contentIndices.length) - 1),
+      );
+      let pos = contentIndices[rawIdx];
+      if (used.has(pos)) {
+        // Nudge forward to next unused content index if possible
+        const alt = contentIndices.find((c) => !used.has(c) && c > pos);
+        if (alt === undefined) continue;
+        pos = alt;
+      }
+      used.add(pos);
+      insertAfterPositions.push(pos);
+    }
+  }
+
+  insertAfterPositions.sort((a, b) => b - a);
+  let insertedCount = 0;
+  for (let i = 0; i < insertAfterPositions.length; i++) {
+    const targetIdx = insertAfterPositions[i];
+    const slotNum = insertAfterPositions.length - i;
+    const baseAd = makeDefaultBlock('ad') as AdPostBlock;
+    const adBlock: AdPostBlock = {
+      ...baseAd,
+      adUnitKey: cleanKey,
+      placementNote: `AI-placed inline slot ${slotNum}`,
+      align: 'center',
+      labelOverride: 'inherit',
+    };
+    next.splice(targetIdx + 1, 0, adBlock);
+    insertedCount++;
+  }
+
+  return { blocks: next, insertedCount, adUnitKey: cleanKey };
+}
+

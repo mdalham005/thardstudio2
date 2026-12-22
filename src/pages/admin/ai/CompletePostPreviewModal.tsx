@@ -178,6 +178,7 @@ export function CompletePostPreviewModal({
   const [confirmPublish, setConfirmPublish] = useState(false);
   const [mediaOpen, setMediaOpen] = useState(false);
   const [copiedHtml, setCopiedHtml] = useState(false);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -309,7 +310,7 @@ export function CompletePostPreviewModal({
     }
   };
 
-  const handleRegenerateCover = async () => {
+  const handleRefreshCoverPrompt = async () => {
     setRegenCoverBusy(true);
     setError(null);
     setNotice(null);
@@ -328,16 +329,28 @@ export function CompletePostPreviewModal({
           filename: post.coverImage.filename,
           altText: post.coverImage.altText,
           caption: post.coverImage.caption,
+          imageUrl: post.coverImage.imageUrl,
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Cover regeneration failed');
+      if (!res.ok) throw new Error(data.error || 'Could not refresh cover prompt');
       setPost((prev) => (prev ? { ...prev, coverImage: data.coverImage } : prev));
-      setNotice('Generated a fresh cover image with your prompt.');
+      setNotice('Refreshed cover prompt — copy it into ChatGPT or Gemini, then upload your image.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Cover generation error');
+      setError(err instanceof Error ? err.message : 'Prompt refresh error');
     } finally {
       setRegenCoverBusy(false);
+    }
+  };
+
+  const handleCopyCoverPrompt = async () => {
+    const ok = await copyTextToClipboard(post.coverImage.prompt || '');
+    if (ok) {
+      setCopiedPrompt(true);
+      setNotice('Copied cover image prompt to clipboard.');
+      window.setTimeout(() => setCopiedPrompt(false), 1800);
+    } else {
+      setError('Could not copy prompt automatically.');
     }
   };
 
@@ -1021,9 +1034,19 @@ export function CompletePostPreviewModal({
 
                 <div className="space-y-3">
                   <div>
-                    <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                      AI Cover Image Prompt
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block text-[11px] font-semibold text-neutral-700">
+                        Cover Image Prompt (for ChatGPT / Gemini)
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyCoverPrompt()}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7c3aed] hover:underline cursor-pointer"
+                      >
+                        {copiedPrompt ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        <span>{copiedPrompt ? 'Copied!' : 'Copy Prompt'}</span>
+                      </button>
+                    </div>
                     <textarea
                       rows={4}
                       value={post.coverImage.prompt}
@@ -1035,9 +1058,12 @@ export function CompletePostPreviewModal({
                       }
                       className="w-full px-3 py-2 rounded-xl border border-neutral-200 text-xs resize-y"
                     />
+                    <p className="text-[10px] text-neutral-500 mt-1">
+                      No images are generated here. Copy this prompt into ChatGPT or Gemini, then upload the result on the left.
+                    </p>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
                       <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
                         Style
@@ -1083,33 +1109,12 @@ export function CompletePostPreviewModal({
                         ))}
                       </select>
                     </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                        Provider
-                      </label>
-                      <select
-                        value={post.coverImage.providerSlug}
-                        onChange={(e) =>
-                          setPost({
-                            ...post,
-                            coverImage: {
-                              ...post.coverImage,
-                              providerSlug: e.target.value === 'openai' ? 'openai' : 'gemini',
-                            },
-                          })
-                        }
-                        className="w-full px-2.5 py-2 rounded-xl border border-neutral-200 text-xs bg-white"
-                      >
-                        <option value="gemini">Gemini</option>
-                        <option value="openai">OpenAI</option>
-                      </select>
-                    </div>
                   </div>
 
                   <button
                     type="button"
                     disabled={regenCoverBusy}
-                    onClick={() => void handleRegenerateCover()}
+                    onClick={() => void handleRefreshCoverPrompt()}
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 disabled:opacity-50 cursor-pointer"
                   >
                     {regenCoverBusy ? (
@@ -1117,7 +1122,7 @@ export function CompletePostPreviewModal({
                     ) : (
                       <RefreshCw className="w-3.5 h-3.5" />
                     )}
-                    <span>{regenCoverBusy ? 'Generating Cover...' : 'Regenerate Cover Image'}</span>
+                    <span>{regenCoverBusy ? 'Drafting Prompt...' : 'Refresh Cover Prompt'}</span>
                   </button>
 
                   <div className="pt-2 border-t border-neutral-100 space-y-2.5">

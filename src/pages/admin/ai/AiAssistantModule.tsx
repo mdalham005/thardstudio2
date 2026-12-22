@@ -88,7 +88,10 @@ export function AiAssistantModule({
     setError(null);
     try {
       const res = await authFetch('/api/admin/ai/overview');
-      if (!res.ok) throw new Error('Failed to load AI dashboard overview');
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error || `Failed to load AI dashboard overview (HTTP ${res.status})`);
+      }
       setOverview((await res.json()) as OverviewResponse);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Load failed');

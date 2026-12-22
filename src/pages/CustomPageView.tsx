@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { trackPublicVisit } from '../lib/trackVisit.ts';
 import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
+import { AutoPostAds, usePublicAds } from '../components/AdSlotView.tsx';
 import { AppDownloadButtons } from '../components/AppsShowcaseSection.tsx';
 import { BlogPostCard } from '../components/BlogPostCard.tsx';
 import { HorizontalScrollStrip } from '../components/HorizontalScrollStrip.tsx';
@@ -10,7 +11,11 @@ import { ResilientImage } from '../components/ResilientImage.tsx';
 import { RichContent } from '../components/RichContent.tsx';
 import { ShareControl } from '../components/ShareControl.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
-import { getCoverMaxHeightClass, getCoverSizeClass } from '../lib/postBlocks.ts';
+import {
+  extractPostMeta,
+  getCoverMaxHeightClass,
+  getCoverSizeClass,
+} from '../lib/postBlocks.ts';
 import { applySeoHead } from '../lib/seoHead.ts';
 import { buildBlogCollectionJsonLdGraph } from '../lib/structuredData.ts';
 import { NotFoundContent } from './NotFoundPage.tsx';
@@ -28,6 +33,7 @@ export function CustomPageView() {
   const [activeCategory, setActiveCategory] = useState('All');
   const [pageNum, setPageNum] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const { ads: publicAds } = usePublicAds();
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
 
@@ -149,6 +155,13 @@ export function CustomPageView() {
   }
 
   const isMissing = !loading && (notFound || !pageData);
+  const pageMeta = pageData ? extractPostMeta(pageData.body || '') : null;
+  const pageAllowsAutoAds =
+    pageMeta ? pageMeta.showAds !== false && pageMeta.showAutoAds !== false : true;
+  const hasAutoTopAds =
+    pageAllowsAutoAds && publicAds.some((a) => a.placement === 'post_top' && a.enabled && a.code.trim().length > 0);
+  const hasAutoBottomAds =
+    pageAllowsAutoAds && publicAds.some((a) => a.placement === 'post_bottom' && a.enabled && a.code.trim().length > 0);
 
   return (
     <SiteShell
@@ -276,7 +289,7 @@ export function CustomPageView() {
             </div>
           </section>
 
-          {(pageData.coverImage || pageData.body?.trim()) && (
+          {(pageData.coverImage || pageData.body?.trim() || hasAutoTopAds || hasAutoBottomAds) && (
             <section className="relative z-0 w-full pt-8 pb-2 bg-white">
               <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
                 {pageData.coverImage && (
@@ -291,7 +304,9 @@ export function CustomPageView() {
                     />
                   </div>
                 )}
+                {hasAutoTopAds && <AutoPostAds placement="post_top" />}
                 {pageData.body?.trim() && <RichContent content={pageData.body} />}
+                {hasAutoBottomAds && <AutoPostAds placement="post_bottom" />}
               </div>
             </section>
           )}

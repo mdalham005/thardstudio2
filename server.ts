@@ -57,6 +57,8 @@ import {
   verifySessionToken,
 } from './src/lib/security.ts';
 import { requireAdmin, requireAuth, type AuthRequest } from './src/middleware/auth.ts';
+import { setActiveServerPort } from './src/server/ai/healthSecurityMonitor.ts';
+import { adsAdminRouter, adsPublicRouter } from './src/server/adsRouter.ts';
 import { aiRouter } from './src/server/ai/routes.ts';
 import { startAiScheduler } from './src/server/ai/scheduler.ts';
 
@@ -2872,6 +2874,10 @@ app.get('/api/auth/me', requireAuth, async (req: AuthRequest, res) => {
 // ---------- AI MANAGEMENT, SEO, BLOG IDEAS, HEALTH & SECURITY ----------
 app.use('/api/admin/ai', aiRouter);
 
+// ---------- ADS MANAGER ----------
+app.use('/api/public/ads', adsPublicRouter);
+app.use('/api/admin/ads', adsAdminRouter);
+
 // ---------- ADMIN DASHBOARD ----------
 app.get('/api/admin/dashboard', requireAuth, async (req: AuthRequest, res) => {
   try {
@@ -5229,7 +5235,7 @@ const customPageSchema = z.object({
     .regex(/^[a-z0-9-]+$/, 'Slug may only contain lowercase letters, numbers, and hyphens')
     .refine((s) => !RESERVED_SLUGS.has(s), { message: 'This slug is reserved' }),
   subtitle: z.string().trim().min(2).max(300),
-  body: z.string().trim().max(20000).default(''),
+  body: z.string().trim().max(200000).default(''),
   coverImage: safeUrlSchema.nullable().optional(),
   coverSize: z.enum(['sm', 'md', 'lg', 'full']).default('md'),
   linkedAppId: z.number().int().positive().nullable().optional(),
@@ -8420,7 +8426,11 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
+    const addr = httpServer.address();
+    if (addr && typeof addr === 'object' && addr.port) {
+      setActiveServerPort(addr.port);
+    }
     console.log(`Thard Studio server listening on http://0.0.0.0:${PORT}`);
     startAiScheduler();
   });

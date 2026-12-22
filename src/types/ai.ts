@@ -1,4 +1,4 @@
-export type AiProviderType = 'gemini' | 'openai' | 'anthropic' | 'openai_compatible';
+export type AiProviderType = 'gemini' | 'openai_compatible';
 export type AiComplexity = 'light' | 'standard' | 'advanced';
 
 export interface AiModelPricing {
@@ -360,6 +360,11 @@ export interface AiImagePromptItem {
   imageUrl: string | null;
   estimatedCostUsd: string;
   status: 'prompt_ready' | 'approved' | 'generated' | 'saved' | 'failed';
+  targetTool?: 'both' | 'chatgpt' | 'gemini';
+  placement?: string;
+  altText?: string;
+  whyNeeded?: string;
+  blogTitle?: string;
   createdAt: string | Date;
   updatedAt: string | Date;
 }
@@ -434,7 +439,7 @@ export interface BlogPostRequirements {
     style: string;
     aspectRatio: BlogPostCoverAspectRatio;
     customPrompt: string;
-    providerSlug: 'gemini' | 'openai';
+    providerSlug: 'gemini';
   };
   updatedAt?: string;
 }
@@ -455,7 +460,7 @@ export interface CompletePostCoverImage {
   caption: string;
   aspectRatio: BlogPostCoverAspectRatio;
   style: string;
-  providerSlug: 'gemini' | 'openai';
+  providerSlug: 'gemini';
   generatedByAi: boolean;
   promptRecordId?: number | null;
   note?: string;

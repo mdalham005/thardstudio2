@@ -10,6 +10,8 @@ import {
   createBlockId,
   extractPlainSummary,
   extractPostMeta,
+  insertManagedAdBlocks,
+  sanitizeAdUnitKey,
   serializePostDocument,
   type PostBlock,
   type PostDocumentV2,
@@ -315,18 +317,33 @@ function buildDeterministicSection(
   };
 }
 
+export interface WriterAdSettings {
+  showAds?: boolean;
+  showAutoAds?: boolean;
+  adSlotCount?: number;
+  adUnitKey?: string;
+}
+
+export interface WriterAdSummary {
+  showAds: boolean;
+  showAutoAds: boolean;
+  insertedSlots: number;
+  adUnitKey: string;
+}
+
 function buildPostDocumentFromSections(params: {
   sections: GeneratedArticleSection[];
   seo: WriterSeoSuggestions;
   originalPrompt: string;
   optimizedPrompt: string;
-}): PostDocumentV2 {
-  const blocks: PostBlock[] = [];
+  adSettings?: WriterAdSettings;
+}): { doc: PostDocumentV2; adSummary: WriterAdSummary } {
+  const rawBlocks: PostBlock[] = [];
   for (const sec of params.sections) {
     if (sec.kind === 'faq') {
       continue; // FAQs are stored in meta.faqs so JSON-LD + public FAQ accordion stay synced
     }
-    blocks.push({
+    rawBlocks.push({
       id: createBlockId(),
       type: 'text',
       heading: sec.heading || '',
@@ -338,7 +355,17 @@ function buildPostDocumentFromSections(params: {
     });
   }
 
-  return {
+  const showAds = params.adSettings?.showAds !== false;
+  const showAutoAds = showAds && params.adSettings?.showAutoAds !== false;
+  const requestedSlots = showAds ? Math.max(0, Math.min(3, Math.floor(Number(params.adSettings?.adSlotCount) || 0))) : 0;
+  const cleanAdKey = sanitizeAdUnitKey(params.adSettings?.adUnitKey);
+
+  const inserted = insertManagedAdBlocks(rawBlocks, {
+    adUnitKey: cleanAdKey,
+    adSlotCount: requestedSlots,
+  });
+
+  const doc: PostDocumentV2 = {
     version: 2,
     pageStyle: { ...DEFAULT_PAGE_STYLE },
     meta: {
@@ -357,10 +384,22 @@ function buildPostDocumentFromSections(params: {
       ogDescription: params.seo.metaDescription,
       faqs: params.seo.faqs,
       showFaqsPublic: true,
+      showAds,
+      showAutoAds,
       originalPrompt: params.originalPrompt,
       optimizedPrompt: params.optimizedPrompt,
     },
-    blocks,
+    blocks: inserted.blocks,
+  };
+
+  return {
+    doc,
+    adSummary: {
+      showAds,
+      showAutoAds,
+      insertedSlots: inserted.insertedCount,
+      adUnitKey: inserted.adUnitKey,
+    },
   };
 }
 
@@ -371,6 +410,7 @@ export async function generateArticleWithCheckpoints(input: {
   sections?: ArticleSectionPlan[];
   providerSlug?: string;
   model?: string;
+  adSettings?: WriterAdSettings;
   actorUserId?: number | null;
   actorName?: string;
   actorEmail?: string;
@@ -381,6 +421,7 @@ export async function generateArticleWithCheckpoints(input: {
   draftPostId: number;
   usedAi: boolean;
   resumedFromCheckpoint: boolean;
+  adSummary: WriterAdSummary;
 }> {
   if (!input.approved) {
     throw new Error('Explicit prompt approval is required before generating the full article.');
@@ -473,6 +514,12 @@ export async function generateArticleWithCheckpoints(input: {
         draftPostId: latestState.task.draftPostId || 0,
         usedAi,
         resumedFromCheckpoint,
+        adSummary: {
+          showAds: input.adSettings?.showAds !== false,
+          showAutoAds: input.adSettings?.showAds !== false && input.adSettings?.showAutoAds !== false,
+          insertedSlots: 0,
+          adUnitKey: sanitizeAdUnitKey(input.adSettings?.adUnitKey),
+        },
       };
     }
 
@@ -629,11 +676,12 @@ export async function generateArticleWithCheckpoints(input: {
   completedSteps.add('seo_meta');
 
   // Create or update DRAFT blog post (NEVER auto-publish)
-  const doc = buildPostDocumentFromSections({
+  const { doc, adSummary } = buildPostDocumentFromSections({
     sections: generatedSections,
     seo,
     originalPrompt: task.originalPrompt,
     optimizedPrompt: approvedPrompt,
+    adSettings: input.adSettings,
   });
   const serializedContent = serializePostDocument(doc);
   const excerpt = introText.replace(/\s+/g, ' ').trim().slice(0, 180) || topic;
@@ -738,6 +786,7 @@ export async function generateArticleWithCheckpoints(input: {
       seo,
       draftPostId,
       usedAi,
+      adSummary,
     },
   });
 
@@ -746,7 +795,7 @@ export async function generateArticleWithCheckpoints(input: {
     actorEmail,
     action: 'WRITER_DRAFT_GENERATED',
     taskType: 'blog_draft',
-    summary: `Saved draft "${topic}" (#${draftPostId}) with ${generatedSections.length} sections (strictly draft, not published).`,
+    summary: `Saved draft "${topic}" (#${draftPostId}) with ${generatedSections.length} sections, ads=${adSummary.showAds ? 'on' : 'off'}, autoAds=${adSummary.showAutoAds ? 'on' : 'off'}, inlineSlots=${adSummary.insertedSlots} (strictly draft, not published).`,
     tokensUsed: totalTokens,
   });
 
@@ -757,6 +806,7 @@ export async function generateArticleWithCheckpoints(input: {
     draftPostId,
     usedAi,
     resumedFromCheckpoint,
+    adSummary,
   };
 }
 

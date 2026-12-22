@@ -36,6 +36,7 @@ import {
   deleteCredential,
   getAiSettings,
   getAiUsageStats,
+  getEnvFallbackKeyForProvider,
   listAiProviders,
   listMaskedCredentials,
   logAiActivity,
@@ -61,10 +62,12 @@ import {
 } from './contentWriter.ts';
 import {
   applyImageToPostCover,
-  generateImageFromPrompt,
+  deleteImagePrompt,
+  generateBlogImagePrompts,
   generateImagePrompt,
   listImagePrompts,
   saveGeneratedImageToMedia,
+  updateImagePromptText,
 } from './imageStudio.ts';
 import {
   getLatestSeoAudit,
@@ -109,6 +112,9 @@ aiRouter.use(requireAuth);
 // ============================================================================
 aiRouter.get('/overview', async (_req: AuthRequest, res) => {
   try {
+    if (isDbConfigured) {
+      await ensureSeeded();
+    }
     const [seo, health, recs, ideas, usage, providers, credentials, settings, tasks] = await Promise.all([
       getLatestSeoAudit(),
       getHealthHistory(),
@@ -126,16 +132,11 @@ aiRouter.get('/overview', async (_req: AuthRequest, res) => {
     const activeTasks = tasks.filter(
       (t) => t.status === 'running' || t.status === 'awaiting_approval' || t.status === 'paused' || t.status === 'pending',
     );
-    const activeEnvGemini = Boolean(
-      (process.env['GEMINI_API_KEY'] || '').trim() &&
-        process.env['GEMINI_API_KEY'] !== 'MY_GEMINI_API_KEY',
-    );
-    const activeEnvOpenAi = Boolean((process.env['OPENAI_API_KEY'] || '').trim());
-    const activeEnvAnthropic = Boolean((process.env['ANTHROPIC_API_KEY'] || '').trim());
+    const hasAnyEnvKey = providers.some((p) => Boolean(getEnvFallbackKeyForProvider(p.slug)));
 
     const recentActivity = !isDbConfigured
       ? mockStore.aiActivityLogs.slice(0, 8)
-      : await (ensureSeeded(), db.select().from(aiActivityLogs).orderBy(desc(aiActivityLogs.createdAt)).limit(8));
+      : await db.select().from(aiActivityLogs).orderBy(desc(aiActivityLogs.createdAt)).limit(8);
 
     res.json({
       kpis: {
@@ -153,7 +154,7 @@ aiRouter.get('/overview', async (_req: AuthRequest, res) => {
         cacheHits: usage.summary.cacheHits,
         activeCredentialsCount: credentials.filter((c) => c.enabled).length,
         activeTasksCount: activeTasks.length,
-        hasEnvFallbackKey: activeEnvGemini || activeEnvOpenAi || activeEnvAnthropic,
+        hasEnvFallbackKey: hasAnyEnvKey,
         hasDedicatedMasterKey: hasConfiguredMasterKey(),
       },
       latestSeoReport: seo.report,
@@ -165,10 +166,7 @@ aiRouter.get('/overview', async (_req: AuthRequest, res) => {
       recentActivity,
       providerAvailability: providers.map((p) => {
         const keyCount = credentials.filter((c) => c.providerId === p.id && c.enabled).length;
-        const envReady =
-          (p.slug === 'gemini' && activeEnvGemini) ||
-          (p.slug === 'openai' && activeEnvOpenAi) ||
-          (p.slug === 'anthropic' && activeEnvAnthropic);
+        const envReady = Boolean(getEnvFallbackKeyForProvider(p.slug));
         return {
           slug: p.slug,
           name: p.name,
@@ -513,7 +511,7 @@ const blogPostRequirementsSchema = z.object({
       style: z.string().max(100).optional(),
       aspectRatio: z.enum(['16:9', '4:3', '1:1', '3:4', '9:16']).optional(),
       customPrompt: z.string().max(1200).optional(),
-      providerSlug: z.enum(['gemini', 'openai']).optional(),
+      providerSlug: z.enum(['gemini']).optional(),
     })
     .optional(),
 });
@@ -577,11 +575,12 @@ const regenerateCoverSchema = z.object({
   prompt: z.string().max(1800).optional(),
   style: z.string().min(2).max(100).default('Editorial photography'),
   aspectRatio: z.enum(['16:9', '4:3', '1:1', '3:4', '9:16']).default('16:9'),
-  providerSlug: z.enum(['gemini', 'openai']).default('gemini'),
+  providerSlug: z.enum(['gemini']).default('gemini'),
   promptRecordId: z.number().int().positive().nullable().optional(),
   filename: z.string().max(100).optional(),
   altText: z.string().max(220).optional(),
   caption: z.string().max(260).optional(),
+  imageUrl: z.string().max(6_000_000).optional(),
 });
 
 aiRouter.post('/blog-ideas/:id/regenerate-cover', aiRateLimit(8), async (req: AuthRequest, res) => {
@@ -693,7 +692,16 @@ aiRouter.get('/health', requireAdmin, async (_req: AuthRequest, res) => {
 
 aiRouter.post('/health/scan', requireAdmin, aiRateLimit(8), async (req: AuthRequest, res) => {
   try {
-    const result = await runHealthAndSecurityScan(req.authUser?.email || 'admin');
+    const fwdProto = req.headers['x-forwarded-proto'];
+    const proto = (Array.isArray(fwdProto) ? fwdProto[0] : fwdProto)?.split(',')[0]?.trim() || req.protocol || 'http';
+    const fwdHost = req.headers['x-forwarded-host'];
+    const host = (Array.isArray(fwdHost) ? fwdHost[0] : fwdHost)?.split(',')[0]?.trim() || req.get('host') || '';
+    const requestOrigin = host ? `${proto === 'https' ? 'https' : 'http'}://${host}` : undefined;
+    const result = await runHealthAndSecurityScan(req.authUser?.email || 'admin', {
+      requestPort: req.socket.localPort || undefined,
+      requestHost: req.get('host') || undefined,
+      requestOrigin,
+    });
     res.json(result);
   } catch (err) {
     res.status(500).json({ error: redactSecrets(err instanceof Error ? err.message : 'Health scan failed') });
@@ -746,12 +754,14 @@ aiRouter.get('/providers', requireAdmin, async (_req: AuthRequest, res) => {
       credentials,
       settings,
       envKeysConfigured: {
-        gemini: Boolean(
-          (process.env['GEMINI_API_KEY'] || '').trim() &&
-            process.env['GEMINI_API_KEY'] !== 'MY_GEMINI_API_KEY',
-        ),
-        openai: Boolean((process.env['OPENAI_API_KEY'] || '').trim()),
-        anthropic: Boolean((process.env['ANTHROPIC_API_KEY'] || '').trim()),
+        gemini: Boolean(getEnvFallbackKeyForProvider('gemini')),
+        groq: Boolean(getEnvFallbackKeyForProvider('groq')),
+        cerebras: Boolean(getEnvFallbackKeyForProvider('cerebras')),
+        sambanova: Boolean(getEnvFallbackKeyForProvider('sambanova')),
+        mistral: Boolean(getEnvFallbackKeyForProvider('mistral')),
+        openrouter: Boolean(getEnvFallbackKeyForProvider('openrouter')),
+        huggingface: Boolean(getEnvFallbackKeyForProvider('huggingface')),
+        cohere: Boolean(getEnvFallbackKeyForProvider('cohere')),
         masterEncryptionKey: hasConfiguredMasterKey(),
       },
     });
@@ -764,7 +774,7 @@ const providerUpsertSchema = z.object({
   id: z.number().int().positive().optional(),
   slug: z.string().min(2).max(40).regex(/^[a-z0-9-]+$/i),
   name: z.string().min(2).max(80),
-  providerType: z.enum(['gemini', 'openai', 'anthropic', 'openai_compatible']),
+  providerType: z.enum(['gemini', 'openai_compatible']),
   baseUrl: z.string().max(240),
   enabled: z.boolean(),
   isDefault: z.boolean(),
@@ -1158,6 +1168,14 @@ const generateArticleSchema = z.object({
   sections: z.array(writerSectionPlanSchema).max(16).optional(),
   providerSlug: z.string().max(40).optional(),
   model: z.string().max(120).optional(),
+  adSettings: z
+    .object({
+      showAds: z.boolean().optional(),
+      showAutoAds: z.boolean().optional(),
+      adSlotCount: z.number().int().min(0).max(3).optional(),
+      adUnitKey: z.string().max(64).optional(),
+    })
+    .optional(),
 });
 
 aiRouter.post('/writer/generate-article', aiRateLimit(8), async (req: AuthRequest, res) => {
@@ -1363,6 +1381,9 @@ const imagePromptCreateSchema = z.object({
   sourceContext: z.string().max(1000).default(''),
   postId: z.number().int().positive().nullable().optional(),
   providerSlug: z.string().max(40).optional(),
+  targetTool: z.enum(['both', 'chatgpt', 'gemini']).default('both'),
+  placement: z.string().max(120).optional(),
+  altText: z.string().max(180).optional(),
 });
 
 aiRouter.post('/image-studio/prompt', aiRateLimit(15), async (req: AuthRequest, res) => {
@@ -1382,33 +1403,73 @@ aiRouter.post('/image-studio/prompt', aiRateLimit(15), async (req: AuthRequest, 
   }
 });
 
-const imageGenerateSchema = z.object({
-  id: z.number().int().positive(),
-  approved: z.boolean(),
-  editedPrompt: z.string().max(1800).optional(),
-  providerSlug: z.enum(['gemini', 'openai']).optional(),
-  aspectRatio: z.enum(['1:1', '3:4', '4:3', '9:16', '16:9']).optional(),
+const blogPromptsCreateSchema = z.object({
+  postId: z.number().int().positive(),
+  count: z.union([z.literal('auto'), z.number().int().min(1).max(6)]).default('auto'),
+  visualStyle: z.string().min(2).max(100).default('Editorial photography'),
+  aspectRatio: z.enum(['1:1', '3:4', '4:3', '9:16', '16:9']).default('16:9'),
+  targetTool: z.enum(['both', 'chatgpt', 'gemini']).default('both'),
+  notes: z.string().max(400).default(''),
 });
 
-aiRouter.post('/image-studio/generate', aiRateLimit(6), async (req: AuthRequest, res) => {
-  const parsed = imageGenerateSchema.safeParse(req.body);
+aiRouter.post('/image-studio/blog-prompts', aiRateLimit(10), async (req: AuthRequest, res) => {
+  const parsed = blogPromptsCreateSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid image generation request.' });
-    return;
-  }
-  if (!parsed.data.approved) {
-    res.status(400).json({ error: 'Confirm and approve the prompt before generating an image.' });
+    res.status(400).json({ error: 'Select a valid blog post and prompt options.' });
     return;
   }
   try {
-    const item = await generateImageFromPrompt({
+    const result = await generateBlogImagePrompts({
       ...parsed.data,
       actorEmail: req.authUser?.email || 'admin',
     });
-    res.json({ item });
+    res.status(201).json(result);
   } catch (err) {
-    res.status(400).json({ error: redactSecrets(err instanceof Error ? err.message : 'Image generation failed') });
+    res.status(400).json({ error: redactSecrets(err instanceof Error ? err.message : 'Failed to analyze blog post') });
   }
+});
+
+aiRouter.patch('/image-studio/:id', async (req: AuthRequest, res) => {
+  const id = Number.parseInt(req.params.id, 10);
+  const editedPrompt = typeof req.body?.editedPrompt === 'string' ? req.body.editedPrompt : '';
+  if (!Number.isFinite(id) || id < 1 || editedPrompt.trim().length < 5) {
+    res.status(400).json({ error: 'Valid prompt ID and prompt text are required.' });
+    return;
+  }
+  try {
+    const updated = await updateImagePromptText(id, editedPrompt);
+    if (!updated) {
+      res.status(404).json({ error: 'Image prompt not found.' });
+      return;
+    }
+    res.json({ item: updated });
+  } catch (err) {
+    res.status(400).json({ error: redactSecrets(err instanceof Error ? err.message : 'Update failed') });
+  }
+});
+
+aiRouter.delete('/image-studio/:id', async (req: AuthRequest, res) => {
+  const id = Number.parseInt(req.params.id, 10);
+  if (!Number.isFinite(id) || id < 1) {
+    res.status(400).json({ error: 'Invalid image prompt ID.' });
+    return;
+  }
+  try {
+    const ok = await deleteImagePrompt(id);
+    if (!ok) {
+      res.status(404).json({ error: 'Image prompt not found.' });
+      return;
+    }
+    res.json({ ok: true, id });
+  } catch (err) {
+    res.status(500).json({ error: redactSecrets(err instanceof Error ? err.message : 'Delete failed') });
+  }
+});
+
+aiRouter.post('/image-studio/generate', aiRateLimit(6), async (_req: AuthRequest, res) => {
+  res.status(410).json({
+    error: 'Direct AI image generation is disabled. Copy the generated prompt and paste it into ChatGPT or Gemini.',
+  });
 });
 
 aiRouter.post('/image-studio/:id/save-media', async (req: AuthRequest, res) => {

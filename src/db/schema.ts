@@ -383,7 +383,7 @@ export const aiProviders = pgTable('ai_providers', {
   id: serial('id').primaryKey(),
   slug: text('slug').notNull().unique(),
   name: text('name').notNull(),
-  providerType: text('provider_type').notNull().default('openai_compatible'), // 'gemini' | 'openai' | 'openai_compatible'
+  providerType: text('provider_type').notNull().default('openai_compatible'), // 'gemini' | 'openai_compatible'
   baseUrl: text('base_url').notNull().default(''),
   enabled: boolean('enabled').default(true).notNull(),
   isDefault: boolean('is_default').default(false).notNull(),
@@ -603,7 +603,7 @@ export const aiActivityLogs = pgTable('ai_activity_logs', {
 export const aiSettings = pgTable('ai_settings', {
   id: serial('id').primaryKey(),
   defaultProviderSlug: text('default_provider_slug').default('gemini').notNull(),
-  fallbackOrderJson: jsonb('fallback_order_json').$type<string[]>().default(['gemini', 'openai', 'openrouter', 'groq']).notNull(),
+  fallbackOrderJson: jsonb('fallback_order_json').$type<string[]>().default(['gemini', 'groq', 'cerebras', 'sambanova', 'mistral', 'github-models', 'huggingface', 'openrouter', 'cohere', 'nvidia-nim', 'zhipu']).notNull(),
   taskModelsJson: jsonb('task_models_json').$type<Record<string, { complexity: 'light' | 'standard' | 'advanced'; providerSlug: string; model: string }>>().default({}).notNull(),
   dailyTokenBudget: integer('daily_token_budget').default(150000).notNull(),
   monthlyCostBudgetUsd: text('monthly_cost_budget_usd').default('15.00').notNull(),
@@ -686,3 +686,36 @@ export const aiImagePrompts = pgTable('ai_image_prompts', {
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
+// ============================================================================
+// ADS MANAGER (Centralized ad codes referenced by post ad blocks)
+// ============================================================================
+
+export const adUnits = pgTable('ad_units', {
+  id: serial('id').primaryKey(),
+  key: text('key').notNull().unique(),
+  name: text('name').notNull(),
+  adType: text('ad_type').default('html').notNull(), // 'html' | 'script' | 'adsense' | 'iframe' | 'banner' | 'native' | 'custom'
+  placement: text('placement').default('post_inline').notNull(), // 'post_inline' | 'post_top' | 'post_bottom' | 'global' | 'sidebar' | 'custom'
+  code: text('code').default('').notNull(),
+  renderMode: text('render_mode').default('iframe').notNull(), // 'iframe' | 'direct'
+  deviceTarget: text('device_target').default('all').notNull(), // 'all' | 'desktop' | 'mobile'
+  enabled: boolean('enabled').default(true).notNull(),
+  label: text('label').default('Advertisement').notNull(),
+  showLabel: boolean('show_label').default(true).notNull(),
+  align: text('align').default('center').notNull(), // 'left' | 'center' | 'right' | 'full'
+  maxWidth: integer('max_width').default(0).notNull(),
+  minHeight: integer('min_height').default(0).notNull(),
+  notes: text('notes').default('').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const adEvents = pgTable('ad_events', {
+  id: serial('id').primaryKey(),
+  adUnitKey: text('ad_unit_key').notNull(),
+  eventType: text('event_type').notNull(), // 'impression' | 'click'
+  pagePath: text('page_path').default('/').notNull(),
+  pageType: text('page_type').default('other').notNull(), // 'post' | 'page' | 'other'
+  deviceType: text('device_type').default('desktop').notNull(), // 'desktop' | 'mobile'
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});

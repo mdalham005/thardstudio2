@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlignCenter,
   AlignJustify,
@@ -15,6 +16,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  GripVertical,
   Heading2,
   Heading3,
   Image as ImageIcon,
@@ -25,6 +27,7 @@ import {
   List,
   ListOrdered,
   Loader2,
+  Megaphone,
   Minus,
   Monitor,
   MousePointerClick,
@@ -47,6 +50,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { AdBlockView } from '../../components/AdSlotView.tsx';
 import { CategorySelect, emitCategoriesUpdated } from '../../components/CategorySelect.tsx';
 import { CodeBlockView, PromptBlockView } from '../../components/CopyableBlocks.tsx';
 import { ResilientImage } from '../../components/ResilientImage.tsx';
@@ -78,6 +82,7 @@ import {
 import { AppDownloadButtons } from '../../components/AppsShowcaseSection.tsx';
 import { DynamicIcon } from '../../components/Icons.tsx';
 import { renderSafeHtmlToReact, stripHtmlTags } from '../../lib/safeHtml.ts';
+import type { AdUnitSummaryItem } from '../../types/ads.ts';
 import type { AppItem, AuthorOption, BlogPost, CustomPage } from '../../types/cms.ts';
 import type { ImportedPostDraft } from '../../lib/postImport.ts';
 import { BlogImportModal } from './BlogImportModal.tsx';
@@ -113,6 +118,7 @@ const BLOCK_TYPE_META: Record<PostBlock['type'], { label: string; badge: string 
   html: { label: 'HTML / Blogger Post Block', badge: 'HTML' },
   quote: { label: 'Quote Callout', badge: 'Quote' },
   cta: { label: 'Button / CTA', badge: 'Action' },
+  ad: { label: 'Ad Slot (Ads Manager)', badge: 'Ad Slot' },
   divider: { label: 'Divider / Spacer', badge: 'Space' },
 };
 
@@ -143,11 +149,14 @@ export function BlogModule({
   const [pages, setPages] = useState<CustomPage[]>([]);
   const [apps, setApps] = useState<AppItem[]>([]);
   const [authors, setAuthors] = useState<AuthorOption[]>([]);
+  const [adUnits, setAdUnits] = useState<AdUnitSummaryItem[]>([]);
   const [filterPage, setFilterPage] = useState<string>('all');
   const [filterStatus, setFilterStatus] = useState<'all' | 'published' | 'draft' | 'scheduled' | 'archived'>('all');
   const [adminSearch, setAdminSearch] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [confirmDeleteBlockId, setConfirmDeleteBlockId] = useState<string | null>(null);
+  const [dragBlockIndex, setDragBlockIndex] = useState<number | null>(null);
+  const [dragOverBlockIndex, setDragOverBlockIndex] = useState<number | null>(null);
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [seoAssisting, setSeoAssisting] = useState(false);
   const [seoAssistNote, setSeoAssistNote] = useState<string | null>(null);
@@ -196,25 +205,28 @@ export function BlogModule({
     setError(null);
     try {
       const query = filterPage !== 'all' ? `?pageId=${encodeURIComponent(filterPage)}` : '';
-      const [postsRes, pagesRes, appsRes, authorsRes] = await Promise.all([
+      const [postsRes, pagesRes, appsRes, authorsRes, adsRes] = await Promise.all([
         authFetch(`/api/admin/blog${query}`),
         authFetch('/api/admin/pages'),
         authFetch('/api/admin/apps'),
         authFetch('/api/admin/authors'),
+        authFetch('/api/admin/ads'),
       ]);
       if (!postsRes.ok || !pagesRes.ok) {
         throw new Error('Failed to load posts and pages');
       }
-      const [postsData, pagesData, appsData, authorsData] = await Promise.all([
+      const [postsData, pagesData, appsData, authorsData, adsData] = await Promise.all([
         postsRes.json(),
         pagesRes.json(),
         appsRes.ok ? appsRes.json() : Promise.resolve([]),
         authorsRes.ok ? authorsRes.json() : Promise.resolve([]),
+        adsRes.ok ? adsRes.json() : Promise.resolve({ ads: [] }),
       ]);
       setPosts(Array.isArray(postsData) ? postsData : []);
       setPages(Array.isArray(pagesData) ? pagesData : []);
       setApps(Array.isArray(appsData) ? appsData : []);
       setAuthors(Array.isArray(authorsData) ? authorsData : []);
+      setAdUnits(Array.isArray(adsData?.ads) ? adsData.ads : []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load posts and pages');
     } finally {
@@ -225,6 +237,19 @@ export function BlogModule({
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    const refreshAds = () => {
+      authFetch('/api/admin/ads')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (Array.isArray(d?.ads)) setAdUnits(d.ads);
+        })
+        .catch(() => {});
+    };
+    window.addEventListener('thard-ads-updated', refreshAds);
+    return () => window.removeEventListener('thard-ads-updated', refreshAds);
+  }, [authFetch]);
 
   const startNewPost = useCallback(
     (pageId: number | null = null) => {
@@ -525,6 +550,17 @@ export function BlogModule({
       const target = index + direction;
       if (target < 0 || target >= next.length) return prev;
       [next[index], next[target]] = [next[target], next[index]];
+      return { ...prev, blocks: next };
+    });
+  };
+
+  const reorderBlock = (fromIndex: number, toIndex: number) => {
+    if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0) return;
+    setDoc((prev) => {
+      if (fromIndex >= prev.blocks.length || toIndex >= prev.blocks.length) return prev;
+      const next = [...prev.blocks];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
       return { ...prev, blocks: next };
     });
   };
@@ -1324,6 +1360,14 @@ export function BlogModule({
                   </button>
                   <button
                     type="button"
+                    onClick={() => addBlock('ad')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-xs font-semibold hover:bg-amber-100 cursor-pointer"
+                  >
+                    <Megaphone className="w-3.5 h-3.5" />
+                    <span>+ Ad Slot</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => addBlock('divider')}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-200 bg-white text-neutral-800 text-xs font-semibold hover:bg-neutral-50 cursor-pointer"
                   >
@@ -1331,6 +1375,135 @@ export function BlogModule({
                     <span>+ Divider</span>
                   </button>
                 </div>
+              </div>
+
+              {(doc.blocks.some((b) => b.hidden) || doc.blocks.some((b) => b.type === 'ad')) && (
+                <div className="mt-3 pt-3 border-t border-neutral-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="text-neutral-500">
+                    {doc.blocks.filter((b) => !b.hidden).length} visible ·{' '}
+                    {doc.blocks.filter((b) => b.hidden).length} hidden
+                    {doc.blocks.some((b) => b.type === 'ad')
+                      ? ` · ${doc.blocks.filter((b) => b.type === 'ad').length} ad slot${
+                          doc.blocks.filter((b) => b.type === 'ad').length === 1 ? '' : 's'
+                        }`
+                      : ''}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {doc.blocks.some((b) => b.type === 'ad' && !b.hidden) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDoc((prev) => ({
+                            ...prev,
+                            blocks: prev.blocks.map((b) =>
+                              b.type === 'ad' ? { ...b, hidden: true } : b,
+                            ),
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 text-amber-900 font-semibold hover:bg-amber-100 cursor-pointer"
+                      >
+                        <EyeOff className="w-3 h-3" />
+                        <span>Hide All Ads</span>
+                      </button>
+                    )}
+                    {doc.blocks.some((b) => b.type === 'ad' && b.hidden) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDoc((prev) => ({
+                            ...prev,
+                            blocks: prev.blocks.map((b) =>
+                              b.type === 'ad' ? { ...b, hidden: false } : b,
+                            ),
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 font-semibold hover:bg-emerald-100 cursor-pointer"
+                      >
+                        <Eye className="w-3 h-3" />
+                        <span>Show All Ads</span>
+                      </button>
+                    )}
+                    {doc.blocks.some((b) => b.hidden) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDoc((prev) => ({
+                            ...prev,
+                            blocks: prev.blocks.map((b) => ({ ...b, hidden: false })),
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-neutral-200 bg-white text-neutral-700 font-semibold hover:bg-neutral-50 cursor-pointer"
+                      >
+                        <Eye className="w-3 h-3" />
+                        <span>Show All Hidden Blocks</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              {/* Per-Post Ads Controller */}
+              <div className="mt-3 pt-3 border-t border-neutral-100 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-neutral-800">
+                    <Megaphone className="w-3.5 h-3.5 text-[#7c3aed]" />
+                    <span>Post Ads Controller:</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDoc((prev) => ({
+                        ...prev,
+                        meta: {
+                          ...(prev.meta || DEFAULT_POST_META),
+                          showAds: prev.meta?.showAds === false ? true : false,
+                        },
+                      }))
+                    }
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                      doc.meta?.showAds !== false
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                        : 'bg-red-50 border-red-200 text-red-700 hover:bg-red-100'
+                    }`}
+                  >
+                    {doc.meta?.showAds !== false ? (
+                      <>
+                        <Eye className="w-3 h-3" />
+                        <span>All Ads: ON</span>
+                      </>
+                    ) : (
+                      <>
+                        <EyeOff className="w-3 h-3" />
+                        <span>All Ads: OFF (Hidden)</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={doc.meta?.showAds === false}
+                    onClick={() =>
+                      setDoc((prev) => ({
+                        ...prev,
+                        meta: {
+                          ...(prev.meta || DEFAULT_POST_META),
+                          showAutoAds: prev.meta?.showAutoAds === false ? true : false,
+                        },
+                      }))
+                    }
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold disabled:opacity-40 cursor-pointer ${
+                      doc.meta?.showAutoAds !== false
+                        ? 'bg-neutral-50 border-neutral-200 text-neutral-800 hover:bg-neutral-100'
+                        : 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
+                    }`}
+                  >
+                    <span>
+                      Auto Top/Bottom:{' '}
+                      {doc.meta?.showAutoAds !== false ? 'Shown' : 'Hidden'}
+                    </span>
+                  </button>
+                </div>
+                <span className="text-[11px] text-neutral-500">
+                  Drag the <GripVertical className="w-3 h-3 inline -mt-0.5" /> handle on any block to reorder
+                </span>
               </div>
             </div>
 
@@ -1359,41 +1532,88 @@ export function BlogModule({
                                   ? block.quote.slice(0, 50) || 'Quote'
                                   : block.type === 'cta'
                                     ? block.title || block.buttonLabel || 'Button CTA'
-                                    : `${block.variant} (${block.height}px)`;
+                                    : block.type === 'ad'
+                                      ? block.adUnitKey
+                                        ? `${block.adUnitKey}${block.placementNote ? ` · ${block.placementNote}` : ''}`
+                                        : 'Unassigned Ad Slot (Ads Manager)'
+                                      : `${block.variant} (${block.height}px)`;
+
+                const isDragging = dragBlockIndex === idx;
+                const isDragOver = dragOverBlockIndex === idx && dragBlockIndex !== null && dragBlockIndex !== idx;
 
                 return (
                   <div
                     key={block.id}
-                    className={`rounded-2xl border bg-white transition-colors ${
-                      block.hidden
-                        ? 'opacity-65 border-dashed border-amber-300 bg-amber-50/20'
-                        : isOpen
-                          ? 'border-[#7c3aed]/50 shadow-sm'
-                          : 'border-neutral-200'
+                    onDragOver={(e) => {
+                      if (dragBlockIndex === null) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dragOverBlockIndex !== idx) setDragOverBlockIndex(idx);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverBlockIndex === idx) setDragOverBlockIndex(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (dragBlockIndex !== null && dragBlockIndex !== idx) {
+                        reorderBlock(dragBlockIndex, idx);
+                      }
+                      setDragBlockIndex(null);
+                      setDragOverBlockIndex(null);
+                    }}
+                    className={`rounded-2xl border bg-white transition-all ${
+                      isDragOver
+                        ? 'ring-2 ring-[#7c3aed] border-[#7c3aed] bg-violet-50/30'
+                        : isDragging
+                          ? 'opacity-45 border-[#7c3aed]/60'
+                          : block.hidden
+                            ? 'opacity-65 border-dashed border-amber-300 bg-amber-50/20'
+                            : isOpen
+                              ? 'border-[#7c3aed]/50 shadow-sm'
+                              : 'border-neutral-200'
                     }`}
                   >
                     {/* Block Header */}
                     <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setActiveBlockId(isOpen ? null : block.id)}
-                        className="flex items-center gap-3 text-left min-w-0 flex-1 cursor-pointer"
-                      >
-                        <span className="font-mono text-[11px] font-semibold text-neutral-400 tabular-nums shrink-0">
-                          #{idx + 1}
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <span
+                          draggable
+                          onDragStart={(e) => {
+                            setDragBlockIndex(idx);
+                            e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData('text/plain', String(idx));
+                          }}
+                          onDragEnd={() => {
+                            setDragBlockIndex(null);
+                            setDragOverBlockIndex(null);
+                          }}
+                          title="Drag to reorder block"
+                          aria-label={`Drag to reorder block ${idx + 1}`}
+                          className="p-1 -ml-1 rounded-md text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100 cursor-grab active:cursor-grabbing shrink-0"
+                        >
+                          <GripVertical className="w-4 h-4" />
                         </span>
-                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-neutral-100 text-neutral-700 shrink-0">
-                          {meta.badge}
-                        </span>
-                        {block.hidden && (
-                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 shrink-0">
-                            Hidden
+                        <button
+                          type="button"
+                          onClick={() => setActiveBlockId(isOpen ? null : block.id)}
+                          className="flex items-center gap-2.5 text-left min-w-0 flex-1 cursor-pointer"
+                        >
+                          <span className="font-mono text-[11px] font-semibold text-neutral-400 tabular-nums shrink-0">
+                            #{idx + 1}
                           </span>
-                        )}
-                        <span className="font-display text-sm font-semibold text-neutral-950 truncate">
-                          {summaryTitle}
-                        </span>
-                      </button>
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-neutral-100 text-neutral-700 shrink-0">
+                            {meta.badge}
+                          </span>
+                          {block.hidden && (
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 shrink-0">
+                              Hidden
+                            </span>
+                          )}
+                          <span className="font-display text-sm font-semibold text-neutral-950 truncate">
+                            {summaryTitle}
+                          </span>
+                        </button>
+                      </div>
 
                       <div className="flex items-center gap-1 shrink-0">
                         <button
@@ -1401,14 +1621,24 @@ export function BlogModule({
                           onClick={() =>
                             updateBlock(block.id, (b) => ({ ...b, hidden: !b.hidden }))
                           }
-                          title={block.hidden ? 'Show section publicly' : 'Hide section from public'}
-                          className={`p-1.5 rounded-lg cursor-pointer ${
+                          title={block.hidden ? 'Show block in this post' : 'Hide block in this post'}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
                             block.hidden
                               ? 'bg-amber-100 text-amber-800 hover:bg-amber-200'
-                              : 'text-neutral-500 hover:bg-neutral-100'
+                              : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
                           }`}
                         >
-                          {block.hidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          {block.hidden ? (
+                            <>
+                              <EyeOff className="w-3.5 h-3.5" />
+                              <span>Hidden</span>
+                            </>
+                          ) : (
+                            <>
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Visible</span>
+                            </>
+                          )}
                         </button>
                         <button
                           type="button"
@@ -3688,6 +3918,162 @@ export function BlogModule({
                           </div>
                         )}
 
+                        {block.type === 'ad' && (
+                          <div className="space-y-4">
+                            <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+                              <div className="flex items-center gap-2">
+                                <Megaphone className="w-4 h-4 shrink-0 text-amber-700" />
+                                <span>
+                                  No ad code is stored inside posts — select an ad unit created in <strong>Ads Manager</strong>.
+                                </span>
+                              </div>
+                              {user?.role === 'admin' && (
+                                <Link
+                                  to="/admin?tab=ads"
+                                  className="inline-flex items-center gap-1 font-semibold text-amber-900 underline hover:text-neutral-950"
+                                >
+                                  <span>Open Ads Manager</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </Link>
+                              )}
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                              <div className="sm:col-span-2">
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Select Ad Unit (from Ads Manager)
+                                </label>
+                                <select
+                                  value={block.adUnitKey}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'ad' ? { ...b, adUnitKey: e.target.value } : b,
+                                    )
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                >
+                                  <option value="">— Choose an ad unit —</option>
+                                  {adUnits.map((unit) => (
+                                    <option key={unit.id} value={unit.key}>
+                                      {unit.name} ({unit.key}) · {unit.enabled ? 'Visible' : 'Hidden'}
+                                    </option>
+                                  ))}
+                                </select>
+                                {adUnits.length === 0 && (
+                                  <p className="text-[11px] text-neutral-500 mt-1">
+                                    No ad units configured yet. Create one in Admin → Ads Manager.
+                                  </p>
+                                )}
+                              </div>
+
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Alignment
+                                </label>
+                                <select
+                                  value={block.align}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'ad'
+                                        ? {
+                                            ...b,
+                                            align: e.target.value as 'left' | 'center' | 'right' | 'full',
+                                          }
+                                        : b,
+                                    )
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                >
+                                  <option value="center">Center</option>
+                                  <option value="left">Left</option>
+                                  <option value="right">Right</option>
+                                  <option value="full">Full Width</option>
+                                </select>
+                              </div>
+
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  &ldquo;Advertisement&rdquo; Label
+                                </label>
+                                <select
+                                  value={block.labelOverride}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'ad'
+                                        ? {
+                                            ...b,
+                                            labelOverride: e.target.value as 'inherit' | 'show' | 'hide',
+                                          }
+                                        : b,
+                                    )
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                >
+                                  <option value="inherit">Use Ads Manager setting</option>
+                                  <option value="show">Always Show</option>
+                                  <option value="hide">Always Hide</option>
+                                </select>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Internal Slot Note (optional — not shown to readers)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={block.placementNote}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'ad'
+                                        ? { ...b, placementNote: e.target.value }
+                                        : b,
+                                    )
+                                  }
+                                  placeholder="e.g. After introduction paragraph"
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                />
+                              </div>
+
+                              <div className="flex items-center justify-start sm:justify-end">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateBlock(block.id, (b) => ({ ...b, hidden: !b.hidden }))
+                                  }
+                                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border cursor-pointer ${
+                                    block.hidden
+                                      ? 'bg-amber-100 border-amber-300 text-amber-900 hover:bg-amber-200'
+                                      : 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                                  }`}
+                                >
+                                  {block.hidden ? (
+                                    <>
+                                      <EyeOff className="w-3.5 h-3.5" />
+                                      <span>Hidden in this post (click to show)</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Eye className="w-3.5 h-3.5" />
+                                      <span>Shown in this post (click to hide)</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="space-y-1.5 pt-2 border-t border-neutral-200/70">
+                              <span className="text-[11px] font-semibold text-neutral-500">
+                                Live Slot Preview (code loaded from Ads Manager)
+                              </span>
+                              <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50/70 p-3">
+                                <AdBlockView block={block} preview forceSandbox />
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
                         {block.type === 'divider' && (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
@@ -4768,7 +5154,7 @@ export function BlogModule({
                   </div>
                 )}
 
-                <PostBlocksView doc={doc} />
+                <PostBlocksView doc={doc} preview />
 
                 {editing.linkedAppId && (() => {
                   const previewApp = apps.find((a) => a.id === editing.linkedAppId);
