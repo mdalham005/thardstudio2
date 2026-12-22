@@ -380,6 +380,36 @@ export function BlogPostRequirementsPanel({
             />
             <span>Include copyable prompt</span>
           </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={draft.includeBacklinks !== false}
+              onChange={(e) =>
+                setDraft({ ...draft, includeBacklinks: e.target.checked })
+              }
+              className="rounded border-neutral-300"
+            />
+            <span>Auto-link existing related posts</span>
+          </label>
+          {draft.includeBacklinks !== false && (
+            <div className="inline-flex items-center gap-1.5">
+              <span className="text-[11px] text-neutral-600">Backlinks/post:</span>
+              <input
+                type="number"
+                min={1}
+                max={8}
+                value={draft.backlinkCount ?? 2}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    backlinkCount: Math.max(1, Math.min(8, Number(e.target.value) || 2)),
+                  })
+                }
+                aria-label="Backlinks per post"
+                className="w-14 px-2 py-1 rounded-lg border border-neutral-200 bg-white text-xs"
+              />
+            </div>
+          )}
         </div>
       </div>
 

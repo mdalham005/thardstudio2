@@ -1,6 +1,7 @@
 export interface NavLinkItem {
   label: string;
   href: string;
+  openInNewTab?: boolean;
 }
 
 export interface FooterLinkGroup {
@@ -63,6 +64,45 @@ export interface PrivacyPolicyConfig {
   seoDescription: string;
 }
 
+export interface AboutUsPrinciple {
+  title: string;
+  description: string;
+}
+
+export interface AboutUsMember {
+  name: string;
+  role: string;
+  bio: string;
+  avatarUrl?: string;
+}
+
+export interface AboutUsConfig {
+  enabled: boolean;
+  kicker: string;
+  title: string;
+  subtitle: string;
+  heroImageUrl: string;
+  heroImageAlt: string;
+  foundedLabel: string;
+  locationLabel: string;
+  storyHeading: string;
+  storyContent: string;
+  principlesHeading: string;
+  principles: AboutUsPrinciple[];
+  teamHeading: string;
+  teamSubtitle: string;
+  teamMembers: AboutUsMember[];
+  showAppStats: boolean;
+  showWorkflowSection: boolean;
+  showServicesSection: boolean;
+  ctaHeading: string;
+  ctaDescription: string;
+  ctaButtonLabel: string;
+  ctaButtonHref: string;
+  seoTitle: string;
+  seoDescription: string;
+}
+
 export interface NotificationSettings {
   enabled: boolean;
   notifyEmail: string;
@@ -100,6 +140,7 @@ export interface SiteSettings {
   headerConfigJson?: HeaderConfig | null;
   footerConfigJson?: FooterConfig | null;
   privacyPolicyJson?: PrivacyPolicyConfig | null;
+  aboutUsJson?: AboutUsConfig | null;
   appAdsTxt?: string;
   adsTxt?: string;
   robotsTxt?: string;

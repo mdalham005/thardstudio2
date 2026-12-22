@@ -430,6 +430,10 @@ export interface BlogPostRequirements {
   faqCount: number;
   includeCodeBlocks?: boolean;
   includePromptBlock?: boolean;
+  includeBacklinks?: boolean;
+  backlinkCount?: number;
+  backlinkMode?: 'auto' | 'manual';
+  selectedBacklinkPostIds?: number[];
   internalLinkingNotes: string;
   externalLinkingNotes: string;
   customInstructions: string;
@@ -442,6 +446,15 @@ export interface BlogPostRequirements {
     providerSlug: 'gemini';
   };
   updatedAt?: string;
+}
+
+export interface BacklinkCandidatePost {
+  id: number;
+  title: string;
+  slug: string;
+  category: string;
+  url: string;
+  relevanceScore?: number;
 }
 
 export interface CompletePostSection {
@@ -484,6 +497,7 @@ export interface CompletePostDraftPayload {
   faqs: Array<{ question: string; answer: string }>;
   htmlContent: string;
   coverImage: CompletePostCoverImage;
+  appliedBacklinks?: BacklinkCandidatePost[];
   usedAi: boolean;
   tokensUsed: number;
   note?: string;

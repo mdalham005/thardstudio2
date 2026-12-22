@@ -417,3 +417,70 @@ export function buildWebPageBreadcrumbJsonLdGraph(params: {
     ],
   };
 }
+
+export function buildAboutPageJsonLdGraph(params: {
+  origin: string;
+  siteName: string;
+  title: string;
+  description: string;
+  pageUrl: string;
+  logoUrl?: string | null;
+  imageUrl?: string | null;
+  socialLinks?: JsonLdSocialLink[];
+  teamMembers?: Array<{ name: string; role: string }>;
+  appsCount?: number;
+}): Record<string, unknown> {
+  const base = params.origin.replace(/\/+$/, '');
+  const logoAbs = absUrl(base, params.logoUrl);
+  const imgAbs = absUrl(base, params.imageUrl);
+  const sameAs = (params.socialLinks || [])
+    .map((s) => (s.url || '').trim())
+    .filter((u) => /^https?:\/\//i.test(u));
+
+  const orgNode: Record<string, unknown> = {
+    '@type': 'Organization',
+    '@id': `${base}/#organization`,
+    name: params.siteName,
+    url: `${base}/`,
+    description: params.description,
+    ...(logoAbs ? { logo: { '@type': 'ImageObject', url: logoAbs } } : {}),
+    ...(sameAs.length > 0 ? { sameAs } : {}),
+    ...(params.teamMembers && params.teamMembers.length > 0
+      ? {
+          member: params.teamMembers
+            .filter((m) => m.name?.trim())
+            .slice(0, 12)
+            .map((m) => ({
+              '@type': 'Person',
+              name: m.name.trim(),
+              ...(m.role?.trim() ? { jobTitle: m.role.trim() } : {}),
+            })),
+        }
+      : {}),
+  };
+
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      orgNode,
+      {
+        '@type': 'AboutPage',
+        '@id': `${params.pageUrl}#webpage`,
+        url: params.pageUrl,
+        name: params.title,
+        description: params.description,
+        inLanguage: 'en',
+        isPartOf: { '@type': 'WebSite', name: params.siteName, url: `${base}/` },
+        mainEntity: { '@id': `${base}/#organization` },
+        ...(imgAbs ? { primaryImageOfPage: { '@type': 'ImageObject', url: imgAbs } } : {}),
+      },
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: params.siteName, item: `${base}/` },
+          { '@type': 'ListItem', position: 2, name: 'About Us', item: params.pageUrl },
+        ],
+      },
+    ],
+  };
+}

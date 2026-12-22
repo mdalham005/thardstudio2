@@ -184,7 +184,10 @@ export function HeaderFooterModule() {
 
   const quickAddNav = (label: string, href: string) => {
     if (site.navLinksJson.some((l) => l.href === href)) return;
-    setSite({ ...site, navLinksJson: [...site.navLinksJson, { label, href }] });
+    setSite({
+      ...site,
+      navLinksJson: [...site.navLinksJson, { label, href, openInNewTab: false }],
+    });
   };
 
   const moveMoreLink = (idx: number, dir: -1 | 1) => {
@@ -199,7 +202,7 @@ export function HeaderFooterModule() {
     if (headerCfg.moreMenuLinks.some((l) => l.href === href)) return;
     setHeaderCfg({
       ...headerCfg,
-      moreMenuLinks: [...headerCfg.moreMenuLinks, { label, href }],
+      moreMenuLinks: [...headerCfg.moreMenuLinks, { label, href, openInNewTab: false }],
     });
   };
 
@@ -526,7 +529,10 @@ export function HeaderFooterModule() {
                 onClick={() =>
                   setSite({
                     ...site,
-                    navLinksJson: [...site.navLinksJson, { label: 'New Link', href: '/apps' }],
+                    navLinksJson: [
+                      ...site.navLinksJson,
+                      { label: 'New Link', href: '/apps', openInNewTab: false },
+                    ],
                   })
                 }
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-neutral-200 text-xs font-semibold hover:bg-neutral-50 cursor-pointer"
@@ -539,6 +545,7 @@ export function HeaderFooterModule() {
             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
               <span className="text-neutral-500 mr-1">Quick add:</span>
               {[
+                { label: 'About Us', href: '/about' },
                 { label: 'Apps', href: '/apps' },
                 { label: 'Upcoming', href: '#upcoming' },
                 { label: 'Blog', href: '/blog' },
@@ -583,6 +590,29 @@ export function HeaderFooterModule() {
                     placeholder="#section or /apps"
                     className="flex-1 px-3 py-2 rounded-xl border border-neutral-200 text-sm font-mono"
                   />
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(link.openInNewTab)}
+                    title={
+                      link.openInNewTab
+                        ? 'Opens in a new browser tab or window (click to open in same tab)'
+                        : 'Opens in the same tab (click to open in a new tab or window)'
+                    }
+                    onClick={() => {
+                      const next = [...site.navLinksJson];
+                      next[idx] = { ...next[idx], openInNewTab: !link.openInNewTab };
+                      setSite({ ...site, navLinksJson: next });
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      link.openInNewTab
+                        ? 'bg-[#7c3aed]/10 border-[#7c3aed]/40 text-[#7c3aed]'
+                        : 'bg-white border-neutral-200 text-neutral-500 hover:bg-neutral-50'
+                    }`}
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>New tab</span>
+                  </button>
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
@@ -725,7 +755,7 @@ export function HeaderFooterModule() {
                       ...headerCfg,
                       moreMenuLinks: [
                         ...headerCfg.moreMenuLinks,
-                        { label: 'New Page', href: '/apps' },
+                        { label: 'New Page', href: '/apps', openInNewTab: false },
                       ],
                     })
                   }
@@ -739,6 +769,7 @@ export function HeaderFooterModule() {
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                 <span className="text-neutral-500 mr-1">Quick add:</span>
                 {[
+                  { label: 'About Us', href: '/about' },
                   { label: 'Apps', href: '/apps' },
                   { label: 'Blog', href: '/blog' },
                   { label: 'Privacy Policy', href: '/privacy-policy' },
@@ -791,6 +822,29 @@ export function HeaderFooterModule() {
                         placeholder="/privacy-policy or /page-slug"
                         className="flex-1 px-3 py-2 rounded-xl border border-neutral-200 text-sm font-mono"
                       />
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(link.openInNewTab)}
+                        title={
+                          link.openInNewTab
+                            ? 'Opens in a new browser tab or window (click to open in same tab)'
+                            : 'Opens in the same tab (click to open in a new tab or window)'
+                        }
+                        onClick={() => {
+                          const next = [...headerCfg.moreMenuLinks];
+                          next[idx] = { ...next[idx], openInNewTab: !link.openInNewTab };
+                          setHeaderCfg({ ...headerCfg, moreMenuLinks: next });
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                          link.openInNewTab
+                            ? 'bg-[#7c3aed]/10 border-[#7c3aed]/40 text-[#7c3aed]'
+                            : 'bg-white border-neutral-200 text-neutral-500 hover:bg-neutral-50'
+                        }`}
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>New tab</span>
+                      </button>
                       <div className="flex items-center gap-1">
                         <button
                           type="button"

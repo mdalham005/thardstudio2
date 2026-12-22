@@ -7,6 +7,7 @@ interface ShareControlProps {
   url?: string;
   align?: 'left' | 'right';
   label?: string;
+  variant?: 'button' | 'text';
 }
 
 function getShareUrl(explicitUrl?: string): string {
@@ -26,6 +27,7 @@ export function ShareControl({
   url,
   align = 'right',
   label = 'Share',
+  variant = 'button',
 }: ShareControlProps) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -146,7 +148,11 @@ export function ShareControl({
         aria-expanded={open}
         aria-controls={menuId}
         onClick={() => setOpen((prev) => !prev)}
-        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-semibold text-neutral-800 hover:border-neutral-300 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7c3aed]/40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        className={
+          variant === 'text'
+            ? 'inline-flex items-center gap-1 text-xs font-semibold text-neutral-600 hover:text-[#7c3aed] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7c3aed]/40 rounded-md px-1 py-0.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer'
+            : 'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-semibold text-neutral-800 hover:border-neutral-300 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7c3aed]/40 transition-colors whitespace-nowrap shrink-0 cursor-pointer'
+        }
       >
         <Share2 className="w-3.5 h-3.5 text-[#7c3aed]" />
         <span>{label}</span>

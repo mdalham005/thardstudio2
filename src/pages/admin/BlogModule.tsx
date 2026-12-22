@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  AlertTriangle,
   AlignCenter,
   AlignJustify,
   AlignLeft,
@@ -9,6 +10,7 @@ import {
   ArrowUp,
   Bold,
   CheckCircle2,
+  Clock,
   Code,
   Code2,
   Columns2,
@@ -19,7 +21,9 @@ import {
   GripVertical,
   Heading2,
   Heading3,
+  HelpCircle,
   Image as ImageIcon,
+  Images,
   Italic,
   LayoutGrid,
   LayoutTemplate,
@@ -50,6 +54,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { AdPlacementPreview } from '../../components/AdPlacementPreview.tsx';
 import { AdBlockView } from '../../components/AdSlotView.tsx';
 import { CategorySelect, emitCategoriesUpdated } from '../../components/CategorySelect.tsx';
 import { CodeBlockView, PromptBlockView } from '../../components/CopyableBlocks.tsx';
@@ -65,6 +70,7 @@ import {
   DEFAULT_BLOCK_STYLE,
   DEFAULT_PAGE_STYLE,
   DEFAULT_POST_META,
+  extractContentHeadings,
   extractPlainSummary,
   extractPostMeta,
   getCoverAspectClass,
@@ -113,6 +119,9 @@ const BLOCK_TYPE_META: Record<PostBlock['type'], { label: string; badge: string 
   image: { label: 'Image Block', badge: 'Image' },
   image_text: { label: 'Image + Text', badge: 'Split / Stack' },
   columns: { label: 'Columns & Rows Grid', badge: 'Cols & Rows' },
+  faq: { label: 'FAQ Accordion', badge: 'FAQ' },
+  table: { label: 'Comparison Table', badge: 'Table' },
+  gallery: { label: 'Image Gallery', badge: 'Gallery' },
   code: { label: 'Code Block', badge: 'Code' },
   prompt: { label: 'Prompt Block', badge: 'Prompt' },
   html: { label: 'HTML / Blogger Post Block', badge: 'HTML' },
@@ -158,6 +167,7 @@ export function BlogModule({
   const [dragBlockIndex, setDragBlockIndex] = useState<number | null>(null);
   const [dragOverBlockIndex, setDragOverBlockIndex] = useState<number | null>(null);
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
+  const [previewAdMode, setPreviewAdMode] = useState(true);
   const [seoAssisting, setSeoAssisting] = useState(false);
   const [seoAssistNote, setSeoAssistNote] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -179,6 +189,9 @@ export function BlogModule({
   const htmlTextareaRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const bodyTextareaRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const [saving, setSaving] = useState(false);
+  const [togglingStatusId, setTogglingStatusId] = useState<number | null>(null);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const savedSnapshotRef = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importBanner, setImportBanner] = useState<BlogPost[] | null>(null);
@@ -187,8 +200,44 @@ export function BlogModule({
     | { kind: 'block'; blockId: string }
     | { kind: 'html-block'; blockId: string }
     | { kind: 'grid-cell'; blockId: string; cellId: string }
+    | { kind: 'gallery-item'; blockId: string; itemId: string }
     | null
   >(null);
+
+  const buildEditorSnapshot = useCallback(
+    (postState: Partial<BlogPost>, docState: PostDocumentV2) =>
+      JSON.stringify({
+        pageId: postState.pageId ?? null,
+        linkedAppId: postState.linkedAppId ?? null,
+        title: postState.title || '',
+        slug: postState.slug || '',
+        category: postState.category || '',
+        excerpt: postState.excerpt || '',
+        coverImage: postState.coverImage || '',
+        authorName: postState.authorName || '',
+        seoTitle: postState.seoTitle || '',
+        seoDescription: postState.seoDescription || '',
+        status: postState.status || 'published',
+        publishedAt: postState.publishedAt || '',
+        doc: docState,
+      }),
+    [],
+  );
+
+  const isDirty = editing
+    ? savedSnapshotRef.current !== null &&
+      buildEditorSnapshot(editing, doc) !== savedSnapshotRef.current
+    : false;
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isDirty]);
 
   const resolveAuthorAvatar = useCallback(
     (name: string): string | null => {
@@ -264,13 +313,7 @@ export function BlogModule({
         blocks: initialBlocks,
       };
       const defaultAuthor = user?.name || 'Thard Studio';
-      setDoc(freshDoc);
-      setActiveBlockId(initialBlocks[1].id);
-      setEditorTab('blocks');
-      setLabelInput('');
-      setTagInput('');
-      setError(null);
-      setEditing({
+      const initialEditing: Partial<BlogPost> = {
         pageId,
         linkedAppId: null,
         title: '',
@@ -285,22 +328,34 @@ export function BlogModule({
         seoDescription: '',
         status: 'published',
         publishedAt: new Date().toISOString(),
-      });
+      };
+      setDoc(freshDoc);
+      setActiveBlockId(initialBlocks[1].id);
+      setEditorTab('blocks');
+      setLabelInput('');
+      setTagInput('');
+      setError(null);
+      setConfirmDiscardOpen(false);
+      savedSnapshotRef.current = buildEditorSnapshot(initialEditing, freshDoc);
+      setEditing(initialEditing);
     },
-    [user?.name, user?.avatarUrl, resolveAuthorAvatar],
+    [user?.name, user?.avatarUrl, resolveAuthorAvatar, buildEditorSnapshot],
   );
 
   const openExistingPost = (post: BlogPost) => {
     const parsedDoc = convertContentToDocument(post.content);
-    setDoc({
+    const normalizedDoc: PostDocumentV2 = {
       ...parsedDoc,
       meta: normalizePostMeta(parsedDoc.meta),
-    });
-    setActiveBlockId(parsedDoc.blocks[0]?.id ?? null);
+    };
+    setDoc(normalizedDoc);
+    setActiveBlockId(normalizedDoc.blocks[0]?.id ?? null);
     setEditorTab('blocks');
     setLabelInput('');
     setTagInput('');
     setError(null);
+    setConfirmDiscardOpen(false);
+    savedSnapshotRef.current = buildEditorSnapshot(post, normalizedDoc);
     setEditing(post);
   };
 
@@ -310,17 +365,11 @@ export function BlogModule({
     targetAppId: number | null,
   ) => {
     const parsedDoc = convertContentToDocument(draft.content);
-    setDoc({
+    const normalizedDoc: PostDocumentV2 = {
       ...parsedDoc,
       meta: normalizePostMeta(parsedDoc.meta),
-    });
-    setActiveBlockId(parsedDoc.blocks[0]?.id ?? null);
-    setEditorTab('blocks');
-    setLabelInput('');
-    setTagInput('');
-    setError(null);
-    setImportModalOpen(false);
-    setEditing({
+    };
+    const nextEditing: Partial<BlogPost> = {
       pageId: targetPageId,
       linkedAppId: targetAppId,
       title: draft.title,
@@ -335,7 +384,17 @@ export function BlogModule({
       seoDescription: draft.seoDescription,
       status: draft.status,
       publishedAt: draft.publishedAt,
-    });
+    };
+    setDoc(normalizedDoc);
+    setActiveBlockId(normalizedDoc.blocks[0]?.id ?? null);
+    setEditorTab('blocks');
+    setLabelInput('');
+    setTagInput('');
+    setError(null);
+    setConfirmDiscardOpen(false);
+    setImportModalOpen(false);
+    savedSnapshotRef.current = buildEditorSnapshot(nextEditing, normalizedDoc);
+    setEditing(nextEditing);
   };
 
   useEffect(() => {
@@ -580,10 +639,32 @@ export function BlogModule({
                 id: createBlockId(),
               })),
             }
-          : {
-              ...cloned,
-              id: createBlockId(),
-            };
+          : cloned.type === 'faq'
+            ? {
+                ...cloned,
+                id: createBlockId(),
+                items: cloned.items.map((item) => ({
+                  ...item,
+                  id: createBlockId(),
+                })),
+              }
+            : cloned.type === 'table'
+              ? {
+                  ...cloned,
+                  id: createBlockId(),
+                  columns: cloned.columns.map((col) => ({ ...col, id: createBlockId() })),
+                  rows: cloned.rows.map((row) => ({ ...row, id: createBlockId() })),
+                }
+              : cloned.type === 'gallery'
+                ? {
+                    ...cloned,
+                    id: createBlockId(),
+                    items: cloned.items.map((item) => ({ ...item, id: createBlockId() })),
+                  }
+                : {
+                    ...cloned,
+                    id: createBlockId(),
+                  };
       const next = [...prev.blocks];
       next.splice(index + 1, 0, copy);
       setActiveBlockId(copy.id);
@@ -606,9 +687,8 @@ export function BlogModule({
     });
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editing) return;
+  const saveCurrentPost = useCallback(async () => {
+    if (!editing || saving) return;
     setSaving(true);
     setError(null);
     try {
@@ -617,7 +697,11 @@ export function BlogModule({
         .trim()
         .replace(/[^a-z0-9-]+/g, '-')
         .replace(/^-|-$/g, '');
-      const serialized = serializePostDocument(doc);
+      const cleanDoc: PostDocumentV2 = {
+        ...doc,
+        meta: normalizePostMeta(doc.meta, { dropEmptyFaqs: true }),
+      };
+      const serialized = serializePostDocument(cleanDoc);
       const url = editing.id ? `/api/admin/blog/${editing.id}` : '/api/admin/blog';
       const method = editing.id ? 'PUT' : 'POST';
       const authorNameVal = editing.authorName || user?.name || 'Thard Studio';
@@ -645,12 +729,52 @@ export function BlogModule({
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to save article');
       emitCategoriesUpdated();
+      savedSnapshotRef.current = null;
+      setConfirmDiscardOpen(false);
       setEditing(null);
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Save failed');
     } finally {
       setSaving(false);
+    }
+  }, [editing, saving, doc, user?.name, resolveAuthorAvatar, authFetch, loadData]);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveCurrentPost();
+  };
+
+  useEffect(() => {
+    if (!editing) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void saveCurrentPost();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editing, saveCurrentPost]);
+
+  const handleQuickToggleStatus = async (post: BlogPost) => {
+    if (togglingStatusId === post.id) return;
+    const nextStatus: 'published' | 'draft' =
+      post.status === 'published' ? 'draft' : 'published';
+    setTogglingStatusId(post.id);
+    setError(null);
+    try {
+      const res = await authFetch(`/api/admin/blog/${post.id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to update status');
+      setPosts((prev) => prev.map((p) => (p.id === post.id ? { ...p, ...json } : p)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Status update failed');
+    } finally {
+      setTogglingStatusId(null);
     }
   };
 
@@ -662,16 +786,11 @@ export function BlogModule({
 
   const duplicatePost = (post: BlogPost) => {
     const parsedDoc = convertContentToDocument(post.content);
-    setDoc({
+    const normalizedDoc: PostDocumentV2 = {
       ...parsedDoc,
       meta: normalizePostMeta(parsedDoc.meta),
-    });
-    setActiveBlockId(parsedDoc.blocks[0]?.id ?? null);
-    setEditorTab('blocks');
-    setLabelInput('');
-    setTagInput('');
-    setError(null);
-    setEditing({
+    };
+    const nextEditing: Partial<BlogPost> = {
       pageId: post.pageId,
       linkedAppId: post.linkedAppId ?? null,
       title: `${post.title} (Copy)`,
@@ -686,7 +805,16 @@ export function BlogModule({
       seoDescription: post.seoDescription,
       status: 'draft',
       publishedAt: new Date().toISOString(),
-    });
+    };
+    setDoc(normalizedDoc);
+    setActiveBlockId(normalizedDoc.blocks[0]?.id ?? null);
+    setEditorTab('blocks');
+    setLabelInput('');
+    setTagInput('');
+    setError(null);
+    setConfirmDiscardOpen(false);
+    savedSnapshotRef.current = null;
+    setEditing(nextEditing);
   };
 
   const handleDelete = async (id: number) => {
@@ -750,6 +878,27 @@ export function BlogModule({
             ? 'rounded-3xl'
             : 'rounded-[22px]';
 
+    const liveSerialized = serializePostDocument(doc);
+    const livePlainText = extractPlainSummary(liveSerialized);
+    const liveWordCount = livePlainText ? livePlainText.split(/\s+/).filter(Boolean).length : 0;
+    const liveReadMins = Math.max(1, Math.round(liveWordCount / 200));
+    const liveTocCount = extractContentHeadings(liveSerialized).length;
+    const liveVisibleBlocks = doc.blocks.filter((b) => !b.hidden).length;
+    const normalizedEditingSlug = (editing.slug || '')
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-|-$/g, '');
+    const slugConflictPost = normalizedEditingSlug
+      ? posts.find((p) => p.id !== editing.id && p.slug === normalizedEditingSlug) || null
+      : null;
+    const activeMeta = normalizePostMeta(doc.meta);
+    const missingSeoHints: string[] = [];
+    if (!activeMeta.coverAlt.trim()) missingSeoHints.push('cover alt text');
+    if (!(editing.seoDescription || editing.excerpt || '').trim()) {
+      missingSeoHints.push('meta summary');
+    }
+
     return (
       <form onSubmit={handleSave} className="space-y-5">
         {/* Top Action Bar */}
@@ -758,9 +907,28 @@ export function BlogModule({
             <h2 className="font-display text-lg font-bold text-neutral-950">
               {editing.id ? 'Post Designer — Edit Post' : 'Post Designer — New Custom Post'}
             </h2>
-            <p className="text-xs text-neutral-500">
-              Build custom sections, pair images with text, and set alignment, padding, and margin freely.
-            </p>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-neutral-500">
+              <span className="inline-flex items-center gap-1 font-mono tabular-nums text-neutral-700">
+                <Clock className="w-3 h-3 text-[#7c3aed]" />
+                {liveWordCount} words · {liveReadMins} min read
+              </span>
+              <span>·</span>
+              <span className="tabular-nums">
+                {liveVisibleBlocks}/{doc.blocks.length} blocks
+              </span>
+              {liveTocCount > 0 && (
+                <>
+                  <span>·</span>
+                  <span className="tabular-nums">{liveTocCount} TOC headings</span>
+                </>
+              )}
+              {isDirty && (
+                <>
+                  <span>·</span>
+                  <span className="font-semibold text-amber-700">Unsaved changes (Ctrl/Cmd+S)</span>
+                </>
+              )}
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {editing.id && editing.slug && (
@@ -776,7 +944,13 @@ export function BlogModule({
             )}
             <button
               type="button"
-              onClick={() => setEditing(null)}
+              onClick={() => {
+                if (isDirty) {
+                  setConfirmDiscardOpen(true);
+                } else {
+                  setEditing(null);
+                }
+              }}
               className="px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-semibold hover:bg-neutral-50 cursor-pointer"
             >
               Cancel
@@ -791,6 +965,60 @@ export function BlogModule({
             </button>
           </div>
         </div>
+
+        {confirmDiscardOpen && (
+          <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-3">
+            <span className="font-medium">
+              You have unsaved edits to this post. Discard them and return to the post list?
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDiscardOpen(false)}
+                className="px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-xs font-semibold text-amber-950 hover:bg-amber-100/60 cursor-pointer"
+              >
+                Keep editing
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  savedSnapshotRef.current = null;
+                  setConfirmDiscardOpen(false);
+                  setEditing(null);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-amber-900 text-white text-xs font-semibold hover:bg-amber-950 cursor-pointer"
+              >
+                Discard changes
+              </button>
+            </div>
+          </div>
+        )}
+
+        {(slugConflictPost || (missingSeoHints.length > 0 && editorTab !== 'seo_labels')) && (
+          <div className="rounded-xl border border-neutral-200 bg-neutral-50/80 px-3.5 py-2.5 text-xs text-neutral-700 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              {slugConflictPost ? (
+                <span className="text-red-700 font-medium">
+                  Slug conflict: <span className="font-mono">{normalizedEditingSlug}</span> is already used by “{slugConflictPost.title}”.
+                </span>
+              ) : (
+                <span>
+                  SEO checklist: consider adding {missingSeoHints.join(' and ')} before publishing.
+                </span>
+              )}
+            </div>
+            {!slugConflictPost && (
+              <button
+                type="button"
+                onClick={() => setEditorTab('seo_labels')}
+                className="text-xs font-semibold text-[#7c3aed] hover:underline cursor-pointer"
+              >
+                Open SEO tab
+              </button>
+            )}
+          </div>
+        )}
 
         {error && (
           <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-700">
@@ -851,7 +1079,7 @@ export function BlogModule({
             }`}
           >
             <Eye className="w-3.5 h-3.5" />
-            <span>Live Page Preview</span>
+            <span>Preview &amp; Ad Placements</span>
           </button>
         </div>
 
@@ -1360,6 +1588,30 @@ export function BlogModule({
                   </button>
                   <button
                     type="button"
+                    onClick={() => addBlock('faq')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-200 bg-white text-neutral-800 text-xs font-semibold hover:bg-neutral-50 cursor-pointer"
+                  >
+                    <HelpCircle className="w-3.5 h-3.5 text-[#7c3aed]" />
+                    <span>+ FAQ Accordion</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addBlock('table')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-200 bg-white text-neutral-800 text-xs font-semibold hover:bg-neutral-50 cursor-pointer"
+                  >
+                    <Table2 className="w-3.5 h-3.5 text-[#7c3aed]" />
+                    <span>+ Comparison Table</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addBlock('gallery')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-200 bg-white text-neutral-800 text-xs font-semibold hover:bg-neutral-50 cursor-pointer"
+                  >
+                    <Images className="w-3.5 h-3.5 text-[#7c3aed]" />
+                    <span>+ Image Gallery</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => addBlock('ad')}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-xs font-semibold hover:bg-amber-100 cursor-pointer"
                   >
@@ -1501,9 +1753,22 @@ export function BlogModule({
                     </span>
                   </button>
                 </div>
-                <span className="text-[11px] text-neutral-500">
-                  Drag the <GripVertical className="w-3 h-3 inline -mt-0.5" /> handle on any block to reorder
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreviewAdMode(true);
+                      setEditorTab('preview');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#7c3aed]/35 bg-[#7c3aed]/10 text-[#7c3aed] text-[11px] font-semibold hover:bg-[#7c3aed]/15 cursor-pointer"
+                  >
+                    <Eye className="w-3 h-3" />
+                    <span>Visual Ad Preview</span>
+                  </button>
+                  <span className="text-[11px] text-neutral-500">
+                    Drag <GripVertical className="w-3 h-3 inline -mt-0.5" /> to reorder
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -1532,11 +1797,17 @@ export function BlogModule({
                                   ? block.quote.slice(0, 50) || 'Quote'
                                   : block.type === 'cta'
                                     ? block.title || block.buttonLabel || 'Button CTA'
-                                    : block.type === 'ad'
-                                      ? block.adUnitKey
-                                        ? `${block.adUnitKey}${block.placementNote ? ` · ${block.placementNote}` : ''}`
-                                        : 'Unassigned Ad Slot (Ads Manager)'
-                                      : `${block.variant} (${block.height}px)`;
+                                    : block.type === 'faq'
+                                      ? `${block.heading || 'FAQ Accordion'} (${block.items.length} Q&As)`
+                                      : block.type === 'table'
+                                        ? `${block.heading || 'Comparison Table'} (${block.columns.length} cols × ${block.rows.length} rows)`
+                                        : block.type === 'gallery'
+                                          ? `${block.heading || 'Image Gallery'} (${block.items.length} images)`
+                                          : block.type === 'ad'
+                                            ? block.adUnitKey
+                                              ? `${block.adUnitKey}${block.placementNote ? ` · ${block.placementNote}` : ''}`
+                                              : 'Unassigned Ad Slot (Ads Manager)'
+                                            : `${block.variant} (${block.height}px)`;
 
                 const isDragging = dragBlockIndex === idx;
                 const isDragOver = dragOverBlockIndex === idx && dragBlockIndex !== null && dragBlockIndex !== idx;
@@ -4074,6 +4345,686 @@ export function BlogModule({
                           </div>
                         )}
 
+                        {block.type === 'faq' && (
+                          <div className="space-y-4">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Section Heading (shown in TOC)
+                                </label>
+                                <input
+                                  value={block.heading}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'faq' ? { ...b, heading: e.target.value } : b,
+                                    )
+                                  }
+                                  placeholder="Frequently Asked Questions"
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Subtitle (optional)
+                                </label>
+                                <input
+                                  value={block.description}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'faq' ? { ...b, description: e.target.value } : b,
+                                    )
+                                  }
+                                  placeholder="Quick answers for readers"
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <label className="inline-flex items-center gap-2 text-xs font-medium text-neutral-700 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={block.allowMultiple}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'faq' ? { ...b, allowMultiple: e.target.checked } : b,
+                                    )
+                                  }
+                                  className="rounded border-neutral-300 accent-[#7c3aed]"
+                                />
+                                <span>Allow multiple questions open at once</span>
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateBlock(block.id, (b) =>
+                                    b.type === 'faq'
+                                      ? {
+                                          ...b,
+                                          items: [
+                                            ...b.items,
+                                            {
+                                              id: createBlockId(),
+                                              question: 'New question?',
+                                              answer: 'Write a concise answer here.',
+                                              defaultOpen: false,
+                                            },
+                                          ],
+                                        }
+                                      : b,
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>Add Question</span>
+                              </button>
+                            </div>
+
+                            <div className="space-y-3">
+                              {block.items.map((item, qIdx) => (
+                                <div
+                                  key={item.id}
+                                  className="rounded-xl border border-neutral-200 bg-white p-3.5 space-y-2.5"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-mono text-[11px] font-bold text-neutral-500">
+                                      Q{qIdx + 1}
+                                    </span>
+                                    <div className="flex items-center gap-2">
+                                      <label className="inline-flex items-center gap-1.5 text-[11px] text-neutral-600 cursor-pointer">
+                                        <input
+                                          type="checkbox"
+                                          checked={Boolean(item.defaultOpen)}
+                                          onChange={(e) =>
+                                            updateBlock(block.id, (b) =>
+                                              b.type === 'faq'
+                                                ? {
+                                                    ...b,
+                                                    items: b.items.map((it) =>
+                                                      it.id === item.id
+                                                        ? { ...it, defaultOpen: e.target.checked }
+                                                        : it,
+                                                    ),
+                                                  }
+                                                : b,
+                                            )
+                                          }
+                                          className="rounded border-neutral-300 accent-[#7c3aed]"
+                                        />
+                                        <span>Open by default</span>
+                                      </label>
+                                      <button
+                                        type="button"
+                                        disabled={block.items.length <= 1}
+                                        onClick={() =>
+                                          updateBlock(block.id, (b) =>
+                                            b.type === 'faq' && b.items.length > 1
+                                              ? {
+                                                  ...b,
+                                                  items: b.items.filter((it) => it.id !== item.id),
+                                                }
+                                              : b,
+                                          )
+                                        }
+                                        className="p-1 rounded text-neutral-400 hover:text-red-600 disabled:opacity-30 cursor-pointer"
+                                        title="Remove question"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                  <input
+                                    value={item.question}
+                                    onChange={(e) =>
+                                      updateBlock(block.id, (b) =>
+                                        b.type === 'faq'
+                                          ? {
+                                              ...b,
+                                              items: b.items.map((it) =>
+                                                it.id === item.id
+                                                  ? { ...it, question: e.target.value }
+                                                  : it,
+                                              ),
+                                            }
+                                          : b,
+                                      )
+                                    }
+                                    placeholder="Question..."
+                                    className="w-full px-3 py-1.5 rounded-xl border border-neutral-200 text-xs font-semibold"
+                                  />
+                                  <textarea
+                                    rows={2}
+                                    value={item.answer}
+                                    onChange={(e) =>
+                                      updateBlock(block.id, (b) =>
+                                        b.type === 'faq'
+                                          ? {
+                                              ...b,
+                                              items: b.items.map((it) =>
+                                                it.id === item.id
+                                                  ? { ...it, answer: e.target.value }
+                                                  : it,
+                                              ),
+                                            }
+                                          : b,
+                                      )
+                                    }
+                                    placeholder="Answer (supports bold, links, and lists)..."
+                                    className="w-full px-3 py-1.5 rounded-xl border border-neutral-200 text-xs leading-relaxed"
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {block.type === 'table' && (
+                          <div className="space-y-4">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Table Heading (shown in TOC)
+                                </label>
+                                <input
+                                  value={block.heading}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'table' ? { ...b, heading: e.target.value } : b,
+                                    )
+                                  }
+                                  placeholder="Feature Comparison"
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Caption (optional)
+                                </label>
+                                <input
+                                  value={block.caption}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'table' ? { ...b, caption: e.target.value } : b,
+                                    )
+                                  }
+                                  placeholder="Tip: Use yes / no inside cells for check/cross icons"
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <div className="flex flex-wrap items-center gap-3 text-xs">
+                                <label className="inline-flex items-center gap-1.5 text-neutral-700 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={block.striped}
+                                    onChange={(e) =>
+                                      updateBlock(block.id, (b) =>
+                                        b.type === 'table' ? { ...b, striped: e.target.checked } : b,
+                                      )
+                                    }
+                                    className="rounded border-neutral-300 accent-[#7c3aed]"
+                                  />
+                                  <span>Zebra rows</span>
+                                </label>
+                                <label className="inline-flex items-center gap-1.5 text-neutral-700 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={block.compact}
+                                    onChange={(e) =>
+                                      updateBlock(block.id, (b) =>
+                                        b.type === 'table' ? { ...b, compact: e.target.checked } : b,
+                                      )
+                                    }
+                                    className="rounded border-neutral-300 accent-[#7c3aed]"
+                                  />
+                                  <span>Compact cells</span>
+                                </label>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={block.columns.length >= 6}
+                                  onClick={() =>
+                                    updateBlock(block.id, (b) => {
+                                      if (b.type !== 'table' || b.columns.length >= 6) return b;
+                                      return {
+                                        ...b,
+                                        columns: [
+                                          ...b.columns,
+                                          {
+                                            id: createBlockId(),
+                                            label: `Column ${b.columns.length + 1}`,
+                                            highlight: false,
+                                          },
+                                        ],
+                                        rows: b.rows.map((r) => ({ ...r, cells: [...r.cells, ''] })),
+                                      };
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-neutral-200 bg-white text-xs font-semibold hover:bg-neutral-50 disabled:opacity-40 cursor-pointer"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  <span>Add Column</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'table'
+                                        ? {
+                                            ...b,
+                                            rows: [
+                                              ...b.rows,
+                                              {
+                                                id: createBlockId(),
+                                                cells: b.columns.map(() => ''),
+                                              },
+                                            ],
+                                          }
+                                        : b,
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 cursor-pointer"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  <span>Add Row</span>
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="overflow-x-auto rounded-xl border border-neutral-200 bg-white">
+                              <table className="w-full text-left text-xs border-collapse min-w-[540px]">
+                                <thead className="bg-neutral-50 border-b border-neutral-200">
+                                  <tr>
+                                    {block.columns.map((col, cIdx) => (
+                                      <th key={col.id} className="p-2 min-w-[130px] align-top">
+                                        <div className="flex items-center gap-1 mb-1">
+                                          <input
+                                            value={col.label}
+                                            onChange={(e) =>
+                                              updateBlock(block.id, (b) =>
+                                                b.type === 'table'
+                                                  ? {
+                                                      ...b,
+                                                      columns: b.columns.map((c) =>
+                                                        c.id === col.id
+                                                          ? { ...c, label: e.target.value }
+                                                          : c,
+                                                      ),
+                                                    }
+                                                  : b,
+                                              )
+                                            }
+                                            className="w-full px-2 py-1 rounded-lg border border-neutral-200 bg-white font-semibold text-xs"
+                                          />
+                                          {block.columns.length > 2 && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                updateBlock(block.id, (b) =>
+                                                  b.type === 'table' && b.columns.length > 2
+                                                    ? {
+                                                        ...b,
+                                                        columns: b.columns.filter((_, i) => i !== cIdx),
+                                                        rows: b.rows.map((r) => ({
+                                                          ...r,
+                                                          cells: r.cells.filter((_, i) => i !== cIdx),
+                                                        })),
+                                                      }
+                                                    : b,
+                                                )
+                                              }
+                                              className="p-1 text-neutral-400 hover:text-red-600 cursor-pointer"
+                                              title="Delete column"
+                                            >
+                                              <X className="w-3 h-3" />
+                                            </button>
+                                          )}
+                                        </div>
+                                        <label className="inline-flex items-center gap-1 text-[10px] font-medium text-neutral-600 cursor-pointer">
+                                          <input
+                                            type="checkbox"
+                                            checked={Boolean(col.highlight)}
+                                            onChange={(e) =>
+                                              updateBlock(block.id, (b) =>
+                                                b.type === 'table'
+                                                  ? {
+                                                      ...b,
+                                                      columns: b.columns.map((c) =>
+                                                        c.id === col.id
+                                                          ? { ...c, highlight: e.target.checked }
+                                                          : c,
+                                                      ),
+                                                    }
+                                                  : b,
+                                              )
+                                            }
+                                            className="rounded border-neutral-300 accent-[#7c3aed]"
+                                          />
+                                          <span>Highlight</span>
+                                        </label>
+                                      </th>
+                                    ))}
+                                    <th className="w-9 p-2" />
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-neutral-100">
+                                  {block.rows.map((row) => (
+                                    <tr key={row.id}>
+                                      {block.columns.map((col, cIdx) => (
+                                        <td key={col.id} className="p-2">
+                                          <input
+                                            value={row.cells[cIdx] ?? ''}
+                                            onChange={(e) =>
+                                              updateBlock(block.id, (b) =>
+                                                b.type === 'table'
+                                                  ? {
+                                                      ...b,
+                                                      rows: b.rows.map((r) =>
+                                                        r.id === row.id
+                                                          ? {
+                                                              ...r,
+                                                              cells: b.columns.map((_, idx2) =>
+                                                                idx2 === cIdx
+                                                                  ? e.target.value
+                                                                  : (r.cells[idx2] ?? ''),
+                                                              ),
+                                                            }
+                                                          : r,
+                                                      ),
+                                                    }
+                                                  : b,
+                                              )
+                                            }
+                                            placeholder={cIdx === 0 ? 'Row label' : 'Value or yes/no'}
+                                            className="w-full px-2 py-1.5 rounded-lg border border-neutral-200 text-xs"
+                                          />
+                                        </td>
+                                      ))}
+                                      <td className="p-2 text-center">
+                                        <button
+                                          type="button"
+                                          disabled={block.rows.length <= 1}
+                                          onClick={() =>
+                                            updateBlock(block.id, (b) =>
+                                              b.type === 'table' && b.rows.length > 1
+                                                ? {
+                                                    ...b,
+                                                    rows: b.rows.filter((r) => r.id !== row.id),
+                                                  }
+                                                : b,
+                                            )
+                                          }
+                                          className="p-1 text-neutral-400 hover:text-red-600 disabled:opacity-30 cursor-pointer"
+                                          title="Delete row"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        )}
+
+                        {block.type === 'gallery' && (
+                          <div className="space-y-4">
+                            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                              <div className="md:col-span-2">
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Gallery Heading (optional, shown in TOC)
+                                </label>
+                                <input
+                                  value={block.heading}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'gallery' ? { ...b, heading: e.target.value } : b,
+                                    )
+                                  }
+                                  placeholder="Image Gallery"
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Columns
+                                </label>
+                                <select
+                                  value={block.columns}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'gallery'
+                                        ? {
+                                            ...b,
+                                            columns: Number(e.target.value) as 2 | 3 | 4,
+                                          }
+                                        : b,
+                                    )
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                >
+                                  <option value={2}>2 Columns</option>
+                                  <option value={3}>3 Columns</option>
+                                  <option value={4}>4 Columns</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                                  Aspect Ratio
+                                </label>
+                                <select
+                                  value={block.aspect}
+                                  onChange={(e) =>
+                                    updateBlock(block.id, (b) =>
+                                      b.type === 'gallery'
+                                        ? {
+                                            ...b,
+                                            aspect: e.target.value as
+                                              | 'auto'
+                                              | 'square'
+                                              | 'landscape'
+                                              | 'portrait',
+                                          }
+                                        : b,
+                                    )
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-sm"
+                                >
+                                  <option value="landscape">Landscape (16:10)</option>
+                                  <option value="square">Square (1:1)</option>
+                                  <option value="portrait">Portrait (3:4)</option>
+                                  <option value="auto">Natural Fit</option>
+                                </select>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <div className="flex flex-wrap items-center gap-4 text-xs">
+                                <label className="inline-flex items-center gap-1.5 text-neutral-700 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={block.enableLightbox}
+                                    onChange={(e) =>
+                                      updateBlock(block.id, (b) =>
+                                        b.type === 'gallery'
+                                          ? { ...b, enableLightbox: e.target.checked }
+                                          : b,
+                                      )
+                                    }
+                                    className="rounded border-neutral-300 accent-[#7c3aed]"
+                                  />
+                                  <span>Click to open Lightbox</span>
+                                </label>
+                                <label className="inline-flex items-center gap-2 text-neutral-600">
+                                  <span>Gap: {block.gap}px</span>
+                                  <input
+                                    type="range"
+                                    min={4}
+                                    max={32}
+                                    step={2}
+                                    value={block.gap}
+                                    onChange={(e) =>
+                                      updateBlock(block.id, (b) =>
+                                        b.type === 'gallery'
+                                          ? { ...b, gap: Number(e.target.value) }
+                                          : b,
+                                      )
+                                    }
+                                    className="w-24 accent-[#7c3aed]"
+                                  />
+                                </label>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateBlock(block.id, (b) =>
+                                    b.type === 'gallery'
+                                      ? {
+                                          ...b,
+                                          items: [
+                                            ...b.items,
+                                            {
+                                              id: createBlockId(),
+                                              imageUrl: '',
+                                              alt: '',
+                                              caption: '',
+                                            },
+                                          ],
+                                        }
+                                      : b,
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>Add Image</span>
+                              </button>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                              {block.items.map((item, gIdx) => (
+                                <div
+                                  key={item.id}
+                                  className="rounded-xl border border-neutral-200 bg-white p-3 space-y-2"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-mono text-[11px] font-bold text-neutral-500">
+                                      Image #{gIdx + 1}
+                                    </span>
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPickerTarget({
+                                            kind: 'gallery-item',
+                                            blockId: block.id,
+                                            itemId: item.id,
+                                          })
+                                        }
+                                        className="px-2 py-1 rounded-lg bg-[#7c3aed]/10 text-[#7c3aed] text-[11px] font-semibold hover:bg-[#7c3aed]/20 cursor-pointer"
+                                      >
+                                        Choose Media
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={block.items.length <= 1}
+                                        onClick={() =>
+                                          updateBlock(block.id, (b) =>
+                                            b.type === 'gallery' && b.items.length > 1
+                                              ? {
+                                                  ...b,
+                                                  items: b.items.filter((it) => it.id !== item.id),
+                                                }
+                                              : b,
+                                          )
+                                        }
+                                        className="p-1 text-neutral-400 hover:text-red-600 disabled:opacity-30 cursor-pointer"
+                                        title="Remove image"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                  {item.imageUrl.trim() && (
+                                    <div className="h-24 rounded-lg overflow-hidden border border-neutral-200 bg-neutral-100">
+                                      <ResilientImage
+                                        src={item.imageUrl}
+                                        alt={item.alt || 'Gallery item preview'}
+                                        className="w-full h-full object-cover"
+                                        fallbackClassName="w-full h-full"
+                                      />
+                                    </div>
+                                  )}
+                                  <input
+                                    value={item.imageUrl}
+                                    onChange={(e) =>
+                                      updateBlock(block.id, (b) =>
+                                        b.type === 'gallery'
+                                          ? {
+                                              ...b,
+                                              items: b.items.map((it) =>
+                                                it.id === item.id
+                                                  ? { ...it, imageUrl: e.target.value }
+                                                  : it,
+                                              ),
+                                            }
+                                          : b,
+                                      )
+                                    }
+                                    placeholder="Image URL..."
+                                    className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 text-xs font-mono"
+                                  />
+                                  <div className="grid grid-cols-2 gap-2">
+                                    <input
+                                      value={item.alt}
+                                      onChange={(e) =>
+                                        updateBlock(block.id, (b) =>
+                                          b.type === 'gallery'
+                                            ? {
+                                                ...b,
+                                                items: b.items.map((it) =>
+                                                  it.id === item.id
+                                                    ? { ...it, alt: e.target.value }
+                                                    : it,
+                                                ),
+                                              }
+                                            : b,
+                                        )
+                                      }
+                                      placeholder="Alt text"
+                                      className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 text-xs"
+                                    />
+                                    <input
+                                      value={item.caption}
+                                      onChange={(e) =>
+                                        updateBlock(block.id, (b) =>
+                                          b.type === 'gallery'
+                                            ? {
+                                                ...b,
+                                                items: b.items.map((it) =>
+                                                  it.id === item.id
+                                                    ? { ...it, caption: e.target.value }
+                                                    : it,
+                                                ),
+                                              }
+                                            : b,
+                                        )
+                                      }
+                                      placeholder="Caption (optional)"
+                                      className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 text-xs"
+                                    />
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
                         {block.type === 'divider' && (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
@@ -4539,11 +5490,16 @@ export function BlogModule({
                     className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 text-sm"
                   />
                 </div>
-                <div className="pt-2 border-t border-neutral-100 space-y-3">
+                <div className="pt-3 border-t border-neutral-100 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="text-xs font-semibold text-neutral-800">
-                      Structured FAQ Items (emits FAQPage JSON-LD when shown publicly)
-                    </label>
+                    <div>
+                      <label className="block text-xs font-bold text-neutral-900">
+                        Frequently Asked Questions (Post FAQ Accordion &amp; Schema)
+                      </label>
+                      <p className="text-[11px] text-neutral-500 mt-0.5">
+                        Renders in the clean expandable FAQ card below your article and outputs FAQPage JSON-LD.
+                      </p>
+                    </div>
                     <div className="flex items-center gap-3">
                       <label className="inline-flex items-center gap-1.5 text-xs text-neutral-700 cursor-pointer">
                         <input
@@ -4561,48 +5517,92 @@ export function BlogModule({
                             faqs: [...faqs, { question: '', answer: '' }],
                           })
                         }
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-neutral-100 text-neutral-800 text-xs font-semibold hover:bg-neutral-200 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Add FAQ</span>
                       </button>
                     </div>
                   </div>
-                  {faqs.map((faq, fIdx) => (
-                    <div key={fIdx} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-start bg-neutral-50 rounded-xl p-3">
-                      <input
-                        type="text"
-                        value={faq.question}
-                        onChange={(e) => {
-                          const next = [...faqs];
-                          next[fIdx] = { ...next[fIdx], question: e.target.value };
-                          updatePostMeta({ faqs: next });
-                        }}
-                        placeholder="Question"
-                        className="md:col-span-5 px-3 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs"
-                      />
-                      <textarea
-                        rows={1}
-                        value={faq.answer}
-                        onChange={(e) => {
-                          const next = [...faqs];
-                          next[fIdx] = { ...next[fIdx], answer: e.target.value };
-                          updatePostMeta({ faqs: next });
-                        }}
-                        placeholder="Concise answer"
-                        className="md:col-span-6 px-3 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs"
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updatePostMeta({ faqs: faqs.filter((_, i) => i !== fIdx) })
-                        }
-                        className="md:col-span-1 p-1.5 text-neutral-400 hover:text-red-600 cursor-pointer justify-self-end"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                  {faqs.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-neutral-200 bg-neutral-50/70 px-4 py-4 text-xs text-neutral-500 text-center">
+                      No FAQ items yet. Click &ldquo;+ Add FAQ&rdquo; to add expandable Q&amp;A rows below this post.
                     </div>
-                  ))}
+                  ) : (
+                    <div className="space-y-2.5">
+                      {faqs.map((faq, fIdx) => (
+                        <div key={fIdx} className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-3 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-[11px] font-bold text-neutral-500">
+                              FAQ #{fIdx + 1}
+                            </span>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={fIdx === 0}
+                                onClick={() => {
+                                  if (fIdx === 0) return;
+                                  const next = [...faqs];
+                                  [next[fIdx - 1], next[fIdx]] = [next[fIdx], next[fIdx - 1]];
+                                  updatePostMeta({ faqs: next });
+                                }}
+                                title="Move FAQ up"
+                                className="p-1 text-neutral-400 hover:text-neutral-800 disabled:opacity-30 cursor-pointer"
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={fIdx === faqs.length - 1}
+                                onClick={() => {
+                                  if (fIdx >= faqs.length - 1) return;
+                                  const next = [...faqs];
+                                  [next[fIdx], next[fIdx + 1]] = [next[fIdx + 1], next[fIdx]];
+                                  updatePostMeta({ faqs: next });
+                                }}
+                                title="Move FAQ down"
+                                className="p-1 text-neutral-400 hover:text-neutral-800 disabled:opacity-30 cursor-pointer"
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updatePostMeta({ faqs: faqs.filter((_, i) => i !== fIdx) })
+                                }
+                                title="Delete FAQ"
+                                className="p-1 text-neutral-400 hover:text-red-600 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                          <input
+                            type="text"
+                            value={faq.question}
+                            onChange={(e) => {
+                              const next = [...faqs];
+                              next[fIdx] = { ...next[fIdx], question: e.target.value };
+                              updatePostMeta({ faqs: next });
+                            }}
+                            placeholder="Question (e.g. How does this feature work?)"
+                            className="w-full px-3 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-semibold"
+                          />
+                          <textarea
+                            rows={2}
+                            value={faq.answer}
+                            onChange={(e) => {
+                              const next = [...faqs];
+                              next[fIdx] = { ...next[fIdx], answer: e.target.value };
+                              updatePostMeta({ faqs: next });
+                            }}
+                            placeholder="Clear, helpful answer..."
+                            className="w-full px-3 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs leading-relaxed"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
               {/* Post Labels */}
@@ -5054,7 +6054,7 @@ export function BlogModule({
           </div>
         )}
 
-        {/* TAB 3: LIVE PAGE PREVIEW */}
+        {/* TAB 3: LIVE PAGE PREVIEW & VISUAL AD PLACEMENT MODE */}
         {editorTab === 'preview' && (() => {
           const hiddenPreviewCount = doc.blocks.filter((b) => b.hidden).length;
           const deviceWrapClass =
@@ -5063,7 +6063,102 @@ export function BlogModule({
               : previewDevice === 'tablet'
                 ? 'max-w-[768px] mx-auto border-x border-neutral-200 shadow-sm'
                 : 'w-full';
+
+          const previewModeBar = (
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div className="inline-flex rounded-xl border border-neutral-200 bg-white p-1 gap-1">
+                <button
+                  type="button"
+                  onClick={() => setPreviewAdMode(true)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                    previewAdMode
+                      ? 'bg-[#7c3aed] text-white'
+                      : 'text-neutral-600 hover:bg-neutral-100'
+                  }`}
+                >
+                  <Megaphone className="w-3.5 h-3.5" />
+                  <span>Visual Ad Preview (Drag &amp; Drop)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewAdMode(false)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                    !previewAdMode
+                      ? 'bg-neutral-950 text-white'
+                      : 'text-neutral-600 hover:bg-neutral-100'
+                  }`}
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>Clean Reader View</span>
+                </button>
+              </div>
+              <span className="font-mono text-[11px] text-neutral-500 hidden md:inline">
+                {getPublicPostUrl(editing)}
+              </span>
+            </div>
+          );
+
+          if (previewAdMode) {
+            return (
+              <div>
+                {previewModeBar}
+                <AdPlacementPreview
+                  kind="post"
+                  title={editing.title || 'Untitled Custom Post'}
+                  categoryLabel={editing.category || 'Category'}
+                  coverImage={editing.coverImage || undefined}
+                  coverAlt={normalizePostMeta(doc.meta).coverAlt || editing.title || 'Post cover'}
+                  doc={doc}
+                  adUnits={adUnits}
+                  previewDevice={previewDevice}
+                  onPreviewDeviceChange={setPreviewDevice}
+                  onReorderBlocks={reorderBlock}
+                  onToggleBlockHidden={(blockId) =>
+                    updateBlock(blockId, (b) => ({ ...b, hidden: !b.hidden }))
+                  }
+                  onToggleAllAds={() =>
+                    setDoc((prev) => ({
+                      ...prev,
+                      meta: {
+                        ...(prev.meta || DEFAULT_POST_META),
+                        showAds: prev.meta?.showAds === false ? true : false,
+                      },
+                    }))
+                  }
+                  onToggleAutoAds={() =>
+                    setDoc((prev) => ({
+                      ...prev,
+                      meta: {
+                        ...(prev.meta || DEFAULT_POST_META),
+                        showAutoAds: prev.meta?.showAutoAds === false ? true : false,
+                      },
+                    }))
+                  }
+                  onInsertAdBlockAt={(insertIdx) => {
+                    const newAd = makeDefaultBlock('ad');
+                    setDoc((prev) => {
+                      const next = [...prev.blocks];
+                      next.splice(Math.max(0, Math.min(next.length, insertIdx)), 0, newAd);
+                      return { ...prev, blocks: next };
+                    });
+                  }}
+                  onChangeAdUnitKey={(blockId, adUnitKey) =>
+                    updateBlock(blockId, (b) => (b.type === 'ad' ? { ...b, adUnitKey } : b))
+                  }
+                  onRemoveBlock={(blockId) =>
+                    setDoc((prev) => ({
+                      ...prev,
+                      blocks: prev.blocks.filter((b) => b.id !== blockId),
+                    }))
+                  }
+                />
+              </div>
+            );
+          }
+
           return (
+          <div>
+          {previewModeBar}
           <div className="rounded-2xl border border-neutral-200 overflow-hidden shadow-xs bg-neutral-100/60">
             <div className="bg-neutral-100 border-b border-neutral-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-600">
               <span>
@@ -5156,6 +6251,39 @@ export function BlogModule({
 
                 <PostBlocksView doc={doc} preview />
 
+                {(() => {
+                  const previewMeta = normalizePostMeta(doc.meta, { dropEmptyFaqs: true });
+                  if (previewMeta.showFaqsPublic === false || !previewMeta.faqs?.length) return null;
+                  return (
+                    <section
+                      aria-label="Frequently Asked Questions"
+                      className="mt-10 rounded-2xl border border-neutral-200 bg-neutral-50/60 p-5 sm:p-7 space-y-4"
+                    >
+                      <h2 className="font-display text-xl sm:text-2xl font-bold text-neutral-950">
+                        Frequently Asked Questions
+                      </h2>
+                      <div className="space-y-3">
+                        {previewMeta.faqs.map((faq, idx) => (
+                          <details
+                            key={idx}
+                            className="group rounded-xl border border-neutral-200 bg-white px-4 py-3"
+                          >
+                            <summary className="font-display text-sm font-semibold text-neutral-950 cursor-pointer list-none flex items-center justify-between gap-2">
+                              <span>{faq.question}</span>
+                              <span className="text-[#7c3aed] text-base leading-none group-open:rotate-45 transition-transform">
+                                +
+                              </span>
+                            </summary>
+                            <p className="mt-2 text-sm text-neutral-600 leading-relaxed">
+                              {faq.answer}
+                            </p>
+                          </details>
+                        ))}
+                      </div>
+                    </section>
+                  );
+                })()}
+
                 {editing.linkedAppId && (() => {
                   const previewApp = apps.find((a) => a.id === editing.linkedAppId);
                   if (!previewApp) return null;
@@ -5203,6 +6331,7 @@ export function BlogModule({
             </div>
             </div>
           </div>
+          </div>
           );
         })()}
 
@@ -5238,6 +6367,23 @@ export function BlogModule({
                               ...it,
                               imageUrl: url,
                               imagePosition: it.imagePosition === 'none' ? 'top' : it.imagePosition,
+                              alt: it.alt?.trim() ? it.alt : altText || it.alt,
+                            }
+                          : it,
+                      ),
+                    }
+                  : b,
+              );
+            } else if (pickerTarget.kind === 'gallery-item') {
+              updateBlock(pickerTarget.blockId, (b) =>
+                b.type === 'gallery'
+                  ? {
+                      ...b,
+                      items: b.items.map((it) =>
+                        it.id === pickerTarget.itemId
+                          ? {
+                              ...it,
+                              imageUrl: url,
                               alt: it.alt?.trim() ? it.alt : altText || it.alt,
                             }
                           : it,
@@ -5478,31 +6624,66 @@ export function BlogModule({
                         {post.linkedAppId && (() => {
                           const linked = apps.find((a) => a.id === post.linkedAppId);
                           return linked ? (
-                            <span className="px-1.5 py-0.5 rounded bg-violet-50 border border-violet-200/70 text-[10px] font-semibold text-[#7c3aed]">
-                              App: {linked.name || linked.slug}
-                            </span>
+                            <>
+                              <span>·</span>
+                              <span className="font-medium text-[#7c3aed]">
+                                App: {linked.name || linked.slug}
+                              </span>
+                            </>
                           ) : null;
                         })()}
                         <span>·</span>
                         <span>{post.category}</span>
                         <span>·</span>
-                        <span>{post.status}</span>
+                        <span
+                          className={`font-semibold ${
+                            post.status === 'published'
+                              ? 'text-emerald-700'
+                              : post.status === 'scheduled'
+                                ? 'text-amber-700'
+                                : 'text-neutral-500'
+                          }`}
+                        >
+                          {post.status}
+                        </span>
                         <span>·</span>
                         <span className="font-mono tabular-nums">
                           {new Date(post.publishedAt).toLocaleDateString()}
                         </span>
-                        {extractPostMeta(post.content).labels.map((lbl) => (
-                          <span
-                            key={lbl}
-                            className="px-1.5 py-0.5 rounded bg-[#fff0ea] text-[10px] font-semibold text-neutral-800"
-                          >
-                            {lbl}
-                          </span>
-                        ))}
+                        {extractPostMeta(post.content).labels.length > 0 && (
+                          <>
+                            <span>·</span>
+                            <span className="text-neutral-600">
+                              {extractPostMeta(post.content).labels.slice(0, 3).join(', ')}
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0 self-end sm:self-center">
+                    {(post.status === 'draft' || post.status === 'published') && (
+                      <button
+                        type="button"
+                        disabled={togglingStatusId === post.id}
+                        onClick={() => void handleQuickToggleStatus(post)}
+                        title={
+                          post.status === 'published'
+                            ? 'Switch back to Draft'
+                            : 'Publish post immediately'
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-[11px] font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-50 cursor-pointer mr-1"
+                      >
+                        {togglingStatusId === post.id ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : post.status === 'published' ? (
+                          <EyeOff className="w-3 h-3 text-neutral-500" />
+                        ) : (
+                          <Eye className="w-3 h-3 text-emerald-600" />
+                        )}
+                        <span>{post.status === 'published' ? 'Unpublish' : 'Publish'}</span>
+                      </button>
+                    )}
                     {post.status === 'published' && (
                       <a
                         href={getPublicPostUrl(post)}

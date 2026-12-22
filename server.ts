@@ -33,9 +33,15 @@ import {
   parseDeviceAndBrowser,
   stripHtmlToText,
 } from './src/lib/analyticsHelpers.ts';
-import { parsePostDocument } from './src/lib/postBlocks.ts';
+import {
+  extractPostMeta,
+  extractSchemaFaqs,
+  extractVisibleFaqs,
+  parsePostDocument,
+} from './src/lib/postBlocks.ts';
 import { buildRecommendedRobotsTxt, ensurePublicApiAllowed } from './src/lib/robotsTxt.ts';
 import {
+  buildAboutPageJsonLdGraph,
   buildAppDetailJsonLdGraph,
   buildAppsDirectoryJsonLdGraph,
   buildBlogCollectionJsonLdGraph,
@@ -46,6 +52,7 @@ import {
   type JsonLdAppInput,
   type JsonLdSocialLink,
 } from './src/lib/structuredData.ts';
+import { normalizeAboutUs } from './src/lib/siteDefaults.ts';
 import { ensureSeeded } from './src/db/seed.ts';
 import {
   escapeCsvCell,
@@ -897,6 +904,7 @@ interface LlmsContentPayload {
   location: string;
   socialLinks: JsonLdSocialLink[];
   privacyEnabled: boolean;
+  aboutEnabled?: boolean;
   appsVisible: boolean;
   upcomingAppsVisible: boolean;
   servicesVisible: boolean;
@@ -942,6 +950,7 @@ function buildLlmsMarkdown(data: LlmsContentPayload, isFull: boolean): string {
     `- Official Website: ${base}/`,
     `- All Published Apps: ${base}/apps`,
     `- App Changelogs & Releases: ${base}/changelog`,
+    ...(data.aboutEnabled !== false ? [`- About Us: ${base}/about`] : []),
     ...(data.blogVisible ? [`- Studio Blog & Guides: ${base}/blog`] : []),
     ...(data.privacyEnabled ? [`- Privacy Policy: ${base}/privacy-policy`] : []),
     `- Sitemap (XML): ${base}/sitemap.xml`,
@@ -1163,6 +1172,7 @@ async function handleLlmsRequest(req: express.Request, res: express.Response, is
           location: '',
           socialLinks: site.socialLinksJson || [],
           privacyEnabled: site.privacyPolicyJson?.enabled !== false,
+          aboutEnabled: site.aboutUsJson?.enabled !== false,
           appsVisible: site.appsVisible !== false,
           upcomingAppsVisible: site.upcomingAppsVisible !== false,
           servicesVisible: site.servicesVisible !== false,
@@ -1254,6 +1264,7 @@ async function handleLlmsRequest(req: express.Request, res: express.Response, is
         location: '',
         socialLinks: site?.socialLinksJson || [],
         privacyEnabled: site?.privacyPolicyJson?.enabled !== false,
+        aboutEnabled: site?.aboutUsJson?.enabled !== false,
         appsVisible: site?.appsVisible !== false,
         upcomingAppsVisible: site?.upcomingAppsVisible !== false,
         servicesVisible: site?.servicesVisible !== false,
@@ -1406,6 +1417,16 @@ app.get('/sitemap.xml', async (req, res) => {
           changefreq: 'daily',
           priority: '0.8',
         }),
+        ...(mockStore.siteSettings.aboutUsJson?.enabled !== false
+          ? [
+              renderSitemapUrl({
+                loc: `${origin}/about`,
+                lastmod: safeIsoDate(mockStore.siteSettings.updatedAt),
+                changefreq: 'monthly',
+                priority: '0.7',
+              }),
+            ]
+          : []),
         ...(mockStore.siteSettings.privacyPolicyJson?.enabled !== false
           ? [
               renderSitemapUrl({
@@ -1483,6 +1504,7 @@ app.get('/sitemap.xml', async (req, res) => {
       db
         .select({
           privacyPolicyJson: siteSettings.privacyPolicyJson,
+          aboutUsJson: siteSettings.aboutUsJson,
           updatedAt: siteSettings.updatedAt,
         })
         .from(siteSettings)
@@ -1585,6 +1607,16 @@ app.get('/sitemap.xml', async (req, res) => {
         changefreq: 'daily',
         priority: '0.8',
       }),
+      ...(siteRow?.aboutUsJson?.enabled !== false
+        ? [
+            renderSitemapUrl({
+              loc: `${origin}/about`,
+              lastmod: safeIsoDate(siteRow?.updatedAt),
+              changefreq: 'monthly',
+              priority: '0.7',
+            }),
+          ]
+        : []),
       ...(siteRow?.privacyPolicyJson?.enabled !== false
         ? [
             renderSitemapUrl({
@@ -2244,6 +2276,63 @@ app.get('/api/public/search', async (req, res) => {
   }
 });
 
+function rankRelatedPosts<
+  T extends {
+    id: number;
+    pageId: number | null;
+    category: string;
+    content: string;
+    publishedAt: Date | string;
+  },
+>(currentPost: T, candidates: T[]): T[] {
+  const curMeta = extractPostMeta(currentPost.content);
+  const curKeywords = new Set(
+    [
+      ...(curMeta.labels || []),
+      ...(curMeta.seoTags || []),
+      ...(curMeta.focusKeyword ? [curMeta.focusKeyword] : []),
+      ...(curMeta.secondaryKeywords || []),
+    ]
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const curCategory = (currentPost.category || '').trim().toLowerCase();
+
+  return candidates
+    .map((candidate) => {
+      let score = 0;
+      if (candidate.pageId === currentPost.pageId) score += 4;
+      if ((candidate.category || '').trim().toLowerCase() === curCategory && curCategory) {
+        score += 3;
+      }
+      const candMeta = extractPostMeta(candidate.content);
+      const candKeywords = new Set(
+        [
+          ...(candMeta.labels || []),
+          ...(candMeta.seoTags || []),
+          ...(candMeta.focusKeyword ? [candMeta.focusKeyword] : []),
+          ...(candMeta.secondaryKeywords || []),
+        ]
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean),
+      );
+      for (const kw of candKeywords) {
+        if (curKeywords.has(kw)) score += 2;
+      }
+      return {
+        candidate,
+        score,
+        time: new Date(candidate.publishedAt).getTime() || 0,
+      };
+    })
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return b.time - a.time;
+    })
+    .slice(0, 3)
+    .map((item) => item.candidate);
+}
+
 app.get('/api/public/blog/:slug', async (req, res) => {
   try {
     if (!isDbConfigured) {
@@ -2273,15 +2362,14 @@ app.get('/api/public/blog/:slug', async (req, res) => {
         post.linkedAppId !== null && post.linkedAppId !== undefined
           ? mockStore.apps.find((a) => a.id === post.linkedAppId && a.visible !== false) || null
           : null;
-      const relatedPosts = mockStore.blogPosts
-        .filter(
-          (p) =>
-            p.id !== post.id &&
-            p.pageId === post.pageId &&
-            (p.status === 'published' || (p.status === 'scheduled' && p.publishedAt.getTime() <= nowTime)),
-        )
-        .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime())
-        .slice(0, 3);
+      const candidatePosts = mockStore.blogPosts.filter(
+        (p) =>
+          p.id !== post.id &&
+          (p.status === 'published' || (p.status === 'scheduled' && p.publishedAt.getTime() <= nowTime)) &&
+          (p.pageId === null ||
+            mockStore.customPages.some((pg) => pg.id === p.pageId && pg.status === 'published')),
+      );
+      const relatedPosts = rankRelatedPosts(post, candidatePosts);
       res.json({ post, page: parentPage, linkedApp, relatedPosts });
       return;
     }
@@ -2322,18 +2410,21 @@ app.get('/api/public/blog/:slug', async (req, res) => {
       linkedApp = foundApp || null;
     }
 
-    const relatedPosts = await db
+    const publishedPages = await db
+      .select({ id: customPages.id })
+      .from(customPages)
+      .where(eq(customPages.status, 'published'));
+    const publishedPageIdSet = new Set(publishedPages.map((pg) => pg.id));
+    const candidateRows = await db
       .select()
       .from(blogPosts)
-      .where(
-        and(
-          publishedFilter(),
-          ne(blogPosts.id, post.id),
-          post.pageId ? eq(blogPosts.pageId, post.pageId) : isNull(blogPosts.pageId),
-        ),
-      )
+      .where(and(publishedFilter(), ne(blogPosts.id, post.id)))
       .orderBy(desc(blogPosts.publishedAt))
-      .limit(3);
+      .limit(40);
+    const liveCandidates = candidateRows.filter(
+      (c) => c.pageId === null || publishedPageIdSet.has(c.pageId),
+    );
+    const relatedPosts = rankRelatedPosts(post, liveCandidates);
 
     res.json({ post, page: parentPage, linkedApp, relatedPosts });
   } catch (error) {
@@ -3753,11 +3844,17 @@ const headerConfigSchema = z.object({
   moreMenuLabel: z.string().trim().max(30).default('More'),
   moreMenuIncludeCustomPages: z.boolean().default(true),
   moreMenuLinks: z
-    .array(z.object({ label: z.string().trim().min(1).max(60), href: safeUrlSchema }))
+    .array(
+      z.object({
+        label: z.string().trim().min(1).max(60),
+        href: safeUrlSchema,
+        openInNewTab: z.boolean().optional().default(false),
+      }),
+    )
     .default([
-      { label: 'Apps', href: '/apps' },
-      { label: 'Privacy Policy', href: '/privacy-policy' },
-      { label: 'Contact', href: '#contact' },
+      { label: 'Apps', href: '/apps', openInNewTab: false },
+      { label: 'Privacy Policy', href: '/privacy-policy', openInNewTab: false },
+      { label: 'Contact', href: '#contact', openInNewTab: false },
     ]),
 });
 
@@ -3786,6 +3883,51 @@ const privacyPolicySchema = z.object({
   subtitle: z.string().trim().max(300).default(''),
   lastUpdated: z.string().trim().max(60).default(''),
   content: z.string().trim().min(1).max(40000),
+  seoTitle: z.string().trim().max(140).default(''),
+  seoDescription: z.string().trim().max(260).default(''),
+});
+
+const aboutUsSchema = z.object({
+  enabled: z.boolean().default(true),
+  kicker: z.string().trim().max(80).default('About Thard Studio'),
+  title: z.string().trim().min(1).max(160),
+  subtitle: z.string().trim().max(400).default(''),
+  heroImageUrl: safeUrlSchema.or(z.literal('')).default(''),
+  heroImageAlt: z.string().trim().max(200).default(''),
+  foundedLabel: z.string().trim().max(60).default(''),
+  locationLabel: z.string().trim().max(80).default(''),
+  storyHeading: z.string().trim().min(1).max(160),
+  storyContent: z.string().trim().min(1).max(40000),
+  principlesHeading: z.string().trim().max(160).default('How we make product decisions'),
+  principles: z
+    .array(
+      z.object({
+        title: z.string().trim().min(1).max(120),
+        description: z.string().trim().max(400).default(''),
+      }),
+    )
+    .max(12)
+    .default([]),
+  teamHeading: z.string().trim().max(160).default('People behind the studio'),
+  teamSubtitle: z.string().trim().max(300).default(''),
+  teamMembers: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(100),
+        role: z.string().trim().max(100).default(''),
+        bio: z.string().trim().max(400).default(''),
+        avatarUrl: safeUrlSchema.or(z.literal('')).optional().default(''),
+      }),
+    )
+    .max(24)
+    .default([]),
+  showAppStats: z.boolean().default(true),
+  showWorkflowSection: z.boolean().default(true),
+  showServicesSection: z.boolean().default(true),
+  ctaHeading: z.string().trim().max(160).default(''),
+  ctaDescription: z.string().trim().max(300).default(''),
+  ctaButtonLabel: z.string().trim().max(60).default('Contact our studio'),
+  ctaButtonHref: safeUrlSchema.or(z.literal('')).default('/#contact'),
   seoTitle: z.string().trim().max(140).default(''),
   seoDescription: z.string().trim().max(260).default(''),
 });
@@ -3820,7 +3962,13 @@ const siteSettingsSchema = z.object({
   faqVisible: z.boolean().default(true),
   blogVisible: z.boolean().default(true),
   contactVisible: z.boolean().default(true),
-  navLinksJson: z.array(z.object({ label: z.string().trim().min(1), href: safeUrlSchema })),
+  navLinksJson: z.array(
+    z.object({
+      label: z.string().trim().min(1),
+      href: safeUrlSchema,
+      openInNewTab: z.boolean().optional().default(false),
+    }),
+  ),
   footerLinksJson: z.array(
     z.object({
       title: z.string().trim().min(1),
@@ -3831,6 +3979,7 @@ const siteSettingsSchema = z.object({
   headerConfigJson: headerConfigSchema.nullable().optional(),
   footerConfigJson: footerConfigSchema.nullable().optional(),
   privacyPolicyJson: privacyPolicySchema.nullable().optional(),
+  aboutUsJson: aboutUsSchema.nullable().optional(),
   notificationSettingsJson: notificationSettingsSchema.nullable().optional(),
   appAdsTxt: z.string().max(20000).default(''),
   adsTxt: z.string().max(20000).default(''),
@@ -3844,7 +3993,13 @@ const seoFilesSchema = z.object({
 });
 
 const headerFooterUpdateSchema = z.object({
-  navLinksJson: z.array(z.object({ label: z.string().trim().min(1), href: safeUrlSchema })),
+  navLinksJson: z.array(
+    z.object({
+      label: z.string().trim().min(1),
+      href: safeUrlSchema,
+      openInNewTab: z.boolean().optional().default(false),
+    }),
+  ),
   footerLinksJson: z.array(
     z.object({
       title: z.string().trim().min(1),
@@ -3925,6 +4080,7 @@ app.put('/api/admin/site', requireAuth, requireAdmin, async (req, res) => {
         headerConfigJson: parsed.data.headerConfigJson ?? mockStore.siteSettings.headerConfigJson,
         footerConfigJson: parsed.data.footerConfigJson ?? mockStore.siteSettings.footerConfigJson,
         privacyPolicyJson: parsed.data.privacyPolicyJson ?? mockStore.siteSettings.privacyPolicyJson,
+        aboutUsJson: parsed.data.aboutUsJson ?? mockStore.siteSettings.aboutUsJson,
         notificationSettingsJson:
           parsed.data.notificationSettingsJson ?? mockStore.siteSettings.notificationSettingsJson,
         updatedAt: new Date(),
@@ -4019,6 +4175,42 @@ app.patch('/api/admin/site/privacy', requireAuth, requireAdmin, async (req, res)
   } catch (error) {
     console.error('Update privacy policy failed:', error);
     res.status(500).json({ error: 'Failed to update privacy policy' });
+  }
+});
+
+app.patch('/api/admin/site/about', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const parsed = aboutUsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Invalid About Us fields',
+      });
+      return;
+    }
+    if (!isDbConfigured) {
+      mockStore.siteSettings = {
+        ...mockStore.siteSettings,
+        aboutUsJson: parsed.data,
+        updatedAt: new Date(),
+      };
+      res.json(mockStore.siteSettings);
+      return;
+    }
+    await ensureSeeded();
+    const [existing] = await db.select().from(siteSettings).limit(1);
+    if (!existing) {
+      res.status(404).json({ error: 'Site settings record not found' });
+      return;
+    }
+    const [updated] = await db
+      .update(siteSettings)
+      .set({ aboutUsJson: parsed.data, updatedAt: new Date() })
+      .where(eq(siteSettings.id, existing.id))
+      .returning();
+    res.json(updated);
+  } catch (error) {
+    console.error('Update About Us page failed:', error);
+    res.status(500).json({ error: 'Failed to update About Us page' });
   }
 });
 
@@ -5206,6 +5398,8 @@ app.delete('/api/admin/pricing/:id', requireAuth, requireAdmin, async (req, res)
 
 // ---------- CUSTOM PAGES MANAGER ----------
 const RESERVED_SLUGS = new Set([
+  'about',
+  'about-us',
   'apps',
   'changelog',
   'app-ads.txt',
@@ -5842,6 +6036,58 @@ app.put('/api/admin/blog/:id', requireAuth, async (req, res) => {
   } catch (error) {
     console.error('Update blog post failed:', error);
     res.status(500).json({ error: 'Failed to update post (ensure slug is unique)' });
+  }
+});
+
+const patchBlogStatusSchema = z.object({
+  status: z.enum(['draft', 'published', 'scheduled', 'archived']),
+});
+
+app.patch('/api/admin/blog/:id/status', requireAuth, async (req, res) => {
+  try {
+    const id = parseIdParam(req.params['id']);
+    if (!id) {
+      res.status(400).json({ error: 'Invalid post ID' });
+      return;
+    }
+    const parsed = patchBlogStatusSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid post status' });
+      return;
+    }
+
+    if (!isDbConfigured) {
+      const idx = mockStore.blogPosts.findIndex((p) => p.id === id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Post not found' });
+        return;
+      }
+      const updated = {
+        ...mockStore.blogPosts[idx],
+        status: parsed.data.status,
+        updatedAt: new Date(),
+      };
+      mockStore.blogPosts[idx] = updated;
+      res.json(updated);
+      return;
+    }
+
+    const [updated] = await db
+      .update(blogPosts)
+      .set({
+        status: parsed.data.status,
+        updatedAt: new Date(),
+      })
+      .where(eq(blogPosts.id, id))
+      .returning();
+    if (!updated) {
+      res.status(404).json({ error: 'Post not found' });
+      return;
+    }
+    res.json(updated);
+  } catch (error) {
+    console.error('Update blog post status failed:', error);
+    res.status(500).json({ error: 'Failed to update post status' });
   }
 });
 
@@ -6763,6 +7009,36 @@ function renderPostContentSsrHtml(origin: string, rawContent: string): string {
         }
         if (itemParts.length > 0) parts.push(`<div>${itemParts.join('')}</div>`);
       }
+    } else if (block.type === 'faq') {
+      const faqHeading = block.heading?.trim() ? `<h2>${escapeSsrText(block.heading)}</h2>` : '<h2>Frequently Asked Questions</h2>';
+      const faqDesc = block.description?.trim() ? `<p>${escapeSsrText(block.description)}</p>` : '';
+      const qaItems = (block.items || [])
+        .filter((it) => it.question?.trim() && it.answer?.trim())
+        .map((it) => `<dt><h3>${escapeSsrText(it.question)}</h3></dt><dd>${renderSsrParagraphs(it.answer)}</dd>`)
+        .join('');
+      if (qaItems) parts.push(`<section>${faqHeading}${faqDesc}<dl>${qaItems}</dl></section>`);
+    } else if (block.type === 'table') {
+      const tblHeading = block.heading?.trim() ? `<h2>${escapeSsrText(block.heading)}</h2>` : '';
+      const tblCaption = block.caption?.trim() ? `<caption>${escapeSsrText(block.caption)}</caption>` : '';
+      const headCells = (block.columns || []).map((col) => `<th scope="col">${escapeSsrText(col.label)}</th>`).join('');
+      const bodyRows = (block.rows || [])
+        .map((row) => `<tr>${(block.columns || []).map((_, idx) => `<td>${escapeSsrText(row.cells[idx] || '')}</td>`).join('')}</tr>`)
+        .join('');
+      if (headCells) {
+        parts.push(`<section>${tblHeading}<table>${tblCaption}<thead><tr>${headCells}</tr></thead><tbody>${bodyRows}</tbody></table></section>`);
+      }
+    } else if (block.type === 'gallery') {
+      const galHeading = block.heading?.trim() ? `<h2>${escapeSsrText(block.heading)}</h2>` : '';
+      const figs = (block.items || [])
+        .map((item) => {
+          const imgUrl = toAbsoluteSeoUrl(origin, item.imageUrl);
+          if (!imgUrl || !isSafeUrl(imgUrl)) return '';
+          const cap = item.caption?.trim() ? `<figcaption>${escapeSsrText(item.caption)}</figcaption>` : '';
+          return `<figure><img src="${escapeHtmlAttr(imgUrl)}" alt="${escapeHtmlAttr(item.alt || item.caption || '')}" loading="lazy" />${cap}</figure>`;
+        })
+        .filter(Boolean)
+        .join('');
+      if (figs) parts.push(`<section>${galHeading}<div>${figs}</div></section>`);
     }
   }
   return parts.join('');
@@ -6773,11 +7049,13 @@ function wrapSsrShell(params: {
   tagline?: string;
   pages: Array<{ slug: string; title: string }>;
   privacyEnabled?: boolean;
+  aboutEnabled?: boolean;
   mainHtml: string;
 }): string {
   const navLinks = [
     `<a href="/">Home</a>`,
     `<a href="/apps">Apps</a>`,
+    ...(params.aboutEnabled !== false ? [`<a href="/about">About</a>`] : []),
     `<a href="/blog">Blog</a>`,
     `<a href="/changelog">Changelog</a>`,
     ...params.pages.slice(0, 8).map(
@@ -6794,7 +7072,7 @@ function wrapSsrShell(params: {
     `<main class="max-w-4xl mx-auto px-6 py-10 space-y-6">${params.mainHtml}</main>`,
     `<footer class="border-t border-neutral-100 px-6 py-8 text-sm text-neutral-600"><div class="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-4">`,
     `<span>${escapeSsrText(params.siteName)}${params.tagline ? ` — ${escapeSsrText(params.tagline)}` : ''}</span>`,
-    `<div class="flex flex-wrap gap-4"><a href="/apps">Apps</a><a href="/blog">Blog</a><a href="/changelog">Changelog</a>${params.privacyEnabled !== false ? '<a href="/privacy-policy">Privacy Policy</a>' : ''}</div>`,
+    `<div class="flex flex-wrap gap-4"><a href="/apps">Apps</a>${params.aboutEnabled !== false ? '<a href="/about">About Us</a>' : ''}<a href="/blog">Blog</a><a href="/changelog">Changelog</a>${params.privacyEnabled !== false ? '<a href="/privacy-policy">Privacy Policy</a>' : ''}</div>`,
     `</div></footer>`,
     `</div>`,
   ].join('');
@@ -6856,52 +7134,69 @@ function buildPostJsonLd(
 
   const doc = parsePostDocument(post.content || '');
   const showAuthor = doc?.meta?.showAuthorPublic === true;
+  const schemaFaqs = extractSchemaFaqs(post.content || '');
+
+  const graphNodes: Record<string, unknown>[] = [
+    {
+      '@type': 'BlogPosting',
+      '@id': `${fullUrl}#article`,
+      headline: post.title,
+      description: post.seoDescription || post.excerpt,
+      url: fullUrl,
+      inLanguage: 'en',
+      ...(coverAbs ? { image: [coverAbs] } : {}),
+      datePublished: pubIso,
+      dateModified: modIso,
+      articleSection: post.category,
+      ...(wordCount > 0 ? { wordCount } : {}),
+      timeRequired: `PT${readMins}M`,
+      ...(extracted.tags.length > 0 ? { keywords: extracted.tags.join(', ') } : {}),
+      author: showAuthor
+        ? {
+            '@type': 'Person',
+            name: post.authorName || siteName,
+          }
+        : {
+            '@type': 'Organization',
+            name: siteName,
+            url: `${origin}/`,
+          },
+      publisher: {
+        '@type': 'Organization',
+        name: siteName,
+        url: `${origin}/`,
+        ...(siteLogo ? { logo: { '@type': 'ImageObject', url: siteLogo } } : {}),
+      },
+      mainEntityOfPage: {
+        '@type': 'WebPage',
+        '@id': fullUrl,
+      },
+    },
+    {
+      '@type': 'BreadcrumbList',
+      itemListElement: crumbs,
+    },
+  ];
+
+  if (schemaFaqs.length > 0) {
+    graphNodes.push({
+      '@type': 'FAQPage',
+      mainEntity: schemaFaqs.map((faq) => ({
+        '@type': 'Question',
+        name: faq.question,
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: faq.answer,
+        },
+      })),
+    });
+  }
 
   return {
     tags: extracted.tags,
     jsonLd: {
       '@context': 'https://schema.org',
-      '@graph': [
-        {
-          '@type': 'BlogPosting',
-          '@id': `${fullUrl}#article`,
-          headline: post.title,
-          description: post.seoDescription || post.excerpt,
-          url: fullUrl,
-          inLanguage: 'en',
-          ...(coverAbs ? { image: [coverAbs] } : {}),
-          datePublished: pubIso,
-          dateModified: modIso,
-          articleSection: post.category,
-          ...(wordCount > 0 ? { wordCount } : {}),
-          timeRequired: `PT${readMins}M`,
-          ...(extracted.tags.length > 0 ? { keywords: extracted.tags.join(', ') } : {}),
-          author: showAuthor
-            ? {
-                '@type': 'Person',
-                name: post.authorName || siteName,
-              }
-            : {
-                '@type': 'Organization',
-                name: siteName,
-                url: `${origin}/`,
-              },
-          publisher: {
-            '@type': 'Organization',
-            name: siteName,
-            url: `${origin}/`,
-            ...(siteLogo ? { logo: { '@type': 'ImageObject', url: siteLogo } } : {}),
-          },
-          mainEntityOfPage: {
-            '@type': 'WebPage',
-            '@id': fullUrl,
-          },
-        },
-        {
-          '@type': 'BreadcrumbList',
-          itemListElement: crumbs,
-        },
-      ],
+      '@graph': graphNodes,
     },
   };
 }
@@ -6959,6 +7254,14 @@ function buildPostSsrHtml(
     `<time datetime="${escapeHtmlAttr(pubDate.toISOString())}">${escapeSsrText(pubDate.toDateString())}</time>`,
   ];
 
+  const visibleMetaFaqs = extractVisibleFaqs(post.content || '');
+  const metaFaqSectionHtml =
+    visibleMetaFaqs.length > 0
+      ? `<section aria-label="Frequently Asked Questions"><h2>Frequently Asked Questions</h2><dl>${visibleMetaFaqs
+          .map((faq) => `<dt><h3>${escapeSsrText(faq.question)}</h3></dt><dd>${renderSsrParagraphs(faq.answer)}</dd>`)
+          .join('')}</dl></section>`
+      : '';
+
   return [
     `<article class="space-y-6">`,
     backLink,
@@ -6971,6 +7274,7 @@ function buildPostSsrHtml(
       ? `<img src="${escapeHtmlAttr(coverAbs)}" alt="${escapeHtmlAttr(coverAlt)}" />`
       : '',
     `<div class="space-y-4">${renderPostContentSsrHtml(origin, post.content || '')}</div>`,
+    metaFaqSectionHtml,
     `</article>`,
   ].join('');
 }
@@ -7053,6 +7357,7 @@ async function resolveSeoPayload(req: express.Request): Promise<SsrSeoMeta> {
     status: string;
   }> = [];
   let privacyEnabled = true;
+  let aboutEnabled = true;
 
   if (reqPath === '/admin' || reqPath.startsWith('/admin/')) {
     return {
@@ -7078,6 +7383,7 @@ async function resolveSeoPayload(req: express.Request): Promise<SsrSeoMeta> {
       defaultDesc = site.seoDescription || site.description || defaultDesc;
       defaultImage = toAbsoluteSeoUrl(origin, site.logoUrl);
       privacyEnabled = site.privacyPolicyJson?.enabled !== false;
+      aboutEnabled = site.aboutUsJson?.enabled !== false;
       publishedPages = mockStore.customPages
         .filter((p) => p.status === 'published')
         .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
@@ -7270,6 +7576,84 @@ async function resolveSeoPayload(req: express.Request): Promise<SsrSeoMeta> {
         };
       }
 
+      if (reqPath === '/about' || reqPath === '/about-us') {
+        const ab = normalizeAboutUs(site.aboutUsJson);
+        if (!aboutEnabled) {
+          return {
+            title: `Page unavailable — ${siteName}`,
+            description: 'This About Us page is currently unavailable.',
+            image: defaultImage,
+            url: `${origin}/about`,
+            origin,
+            type: 'website',
+            siteName,
+            statusCode: 404,
+            noIndex: true,
+            robotsDirective: NOINDEX_ROBOTS,
+            bodyHtml: wrapSsrShell({
+              siteName,
+              tagline,
+              pages: publishedPages,
+              privacyEnabled,
+              aboutEnabled,
+              mainHtml: '<h1>Page unavailable</h1><p>This About Us page is currently hidden.</p>',
+            }),
+          };
+        }
+        const abTitle = ab.seoTitle || `About Us — ${siteName}`;
+        const abDesc = ab.seoDescription || ab.subtitle || defaultDesc;
+        const abImage = toAbsoluteSeoUrl(origin, ab.heroImageUrl) || defaultImage;
+        const mainHtml = [
+          `<h1>${escapeSsrText(ab.title)}</h1>`,
+          ab.subtitle ? `<p>${escapeSsrText(ab.subtitle)}</p>` : '',
+          `<h2>${escapeSsrText(ab.storyHeading)}</h2>`,
+          renderSsrParagraphs(ab.storyContent || ''),
+          ab.principles.length > 0
+            ? `<h2>${escapeSsrText(ab.principlesHeading)}</h2><ul>${ab.principles
+                .map((p) => `<li><strong>${escapeSsrText(p.title)}</strong>: ${escapeSsrText(p.description)}</li>`)
+                .join('')}</ul>`
+            : '',
+          ab.teamMembers.length > 0
+            ? `<h2>${escapeSsrText(ab.teamHeading)}</h2><ul>${ab.teamMembers
+                .map((m) => `<li><strong>${escapeSsrText(m.name)}</strong>${m.role ? ` (${escapeSsrText(m.role)})` : ''}${m.bio ? `: ${escapeSsrText(m.bio)}` : ''}</li>`)
+                .join('')}</ul>`
+            : '',
+        ].join('');
+        return {
+          title: abTitle,
+          description: abDesc,
+          image: abImage,
+          imageAlt: ab.heroImageAlt || abTitle,
+          url: `${origin}/about`,
+          origin,
+          type: 'website',
+          siteName,
+          jsonLd: buildAboutPageJsonLdGraph({
+            origin,
+            siteName,
+            title: abTitle,
+            description: abDesc,
+            pageUrl: `${origin}/about`,
+            logoUrl: site.logoUrl,
+            imageUrl: ab.heroImageUrl,
+            socialLinks: site.socialLinksJson,
+            teamMembers: ab.teamMembers,
+            appsCount: visibleApps.length,
+          }),
+          statusCode: 200,
+          noIndex: false,
+          robotsDirective: INDEXABLE_ROBOTS,
+          bodyHtml: wrapSsrShell({
+            siteName,
+            tagline,
+            pages: publishedPages,
+            privacyEnabled,
+            aboutEnabled,
+            mainHtml,
+          }),
+        };
+      }
+
       if (reqPath === '/privacy-policy' || reqPath === '/privacy') {
         const pp = site.privacyPolicyJson;
         if (!privacyEnabled) {
@@ -7289,6 +7673,7 @@ async function resolveSeoPayload(req: express.Request): Promise<SsrSeoMeta> {
               tagline,
               pages: publishedPages,
               privacyEnabled,
+              aboutEnabled,
               mainHtml: '<h1>Page unavailable</h1><p>This privacy policy page is currently hidden.</p>',
             }),
           };
@@ -7323,7 +7708,7 @@ async function resolveSeoPayload(req: express.Request): Promise<SsrSeoMeta> {
           statusCode: 200,
           noIndex: false,
           robotsDirective: INDEXABLE_ROBOTS,
-          bodyHtml: wrapSsrShell({ siteName, tagline, pages: publishedPages, privacyEnabled, mainHtml }),
+          bodyHtml: wrapSsrShell({ siteName, tagline, pages: publishedPages, privacyEnabled, aboutEnabled, mainHtml }),
         };
       }
 
@@ -7618,6 +8003,7 @@ async function resolveSeoPayload(req: express.Request): Promise<SsrSeoMeta> {
         defaultDesc = site.seoDescription || site.description || defaultDesc;
         defaultImage = toAbsoluteSeoUrl(origin, site.logoUrl);
         privacyEnabled = site.privacyPolicyJson?.enabled !== false;
+        aboutEnabled = site.aboutUsJson?.enabled !== false;
       }
 
       if (reqPath === '/') {
@@ -7826,6 +8212,84 @@ async function resolveSeoPayload(req: express.Request): Promise<SsrSeoMeta> {
         };
       }
 
+      if (reqPath === '/about' || reqPath === '/about-us') {
+        const ab = normalizeAboutUs(site?.aboutUsJson);
+        if (!aboutEnabled) {
+          return {
+            title: `Page unavailable — ${siteName}`,
+            description: 'This About Us page is currently unavailable.',
+            image: defaultImage,
+            url: `${origin}/about`,
+            origin,
+            type: 'website',
+            siteName,
+            statusCode: 404,
+            noIndex: true,
+            robotsDirective: NOINDEX_ROBOTS,
+            bodyHtml: wrapSsrShell({
+              siteName,
+              tagline,
+              pages: publishedPages,
+              privacyEnabled,
+              aboutEnabled,
+              mainHtml: '<h1>Page unavailable</h1><p>This About Us page is currently hidden.</p>',
+            }),
+          };
+        }
+        const abTitle = ab.seoTitle || `About Us — ${siteName}`;
+        const abDesc = ab.seoDescription || ab.subtitle || defaultDesc;
+        const abImage = toAbsoluteSeoUrl(origin, ab.heroImageUrl) || defaultImage;
+        const mainHtml = [
+          `<h1>${escapeSsrText(ab.title)}</h1>`,
+          ab.subtitle ? `<p>${escapeSsrText(ab.subtitle)}</p>` : '',
+          `<h2>${escapeSsrText(ab.storyHeading)}</h2>`,
+          renderSsrParagraphs(ab.storyContent || ''),
+          ab.principles.length > 0
+            ? `<h2>${escapeSsrText(ab.principlesHeading)}</h2><ul>${ab.principles
+                .map((p) => `<li><strong>${escapeSsrText(p.title)}</strong>: ${escapeSsrText(p.description)}</li>`)
+                .join('')}</ul>`
+            : '',
+          ab.teamMembers.length > 0
+            ? `<h2>${escapeSsrText(ab.teamHeading)}</h2><ul>${ab.teamMembers
+                .map((m) => `<li><strong>${escapeSsrText(m.name)}</strong>${m.role ? ` (${escapeSsrText(m.role)})` : ''}${m.bio ? `: ${escapeSsrText(m.bio)}` : ''}</li>`)
+                .join('')}</ul>`
+            : '',
+        ].join('');
+        return {
+          title: abTitle,
+          description: abDesc,
+          image: abImage,
+          imageAlt: ab.heroImageAlt || abTitle,
+          url: `${origin}/about`,
+          origin,
+          type: 'website',
+          siteName,
+          jsonLd: buildAboutPageJsonLdGraph({
+            origin,
+            siteName,
+            title: abTitle,
+            description: abDesc,
+            pageUrl: `${origin}/about`,
+            logoUrl: site?.logoUrl,
+            imageUrl: ab.heroImageUrl,
+            socialLinks: site?.socialLinksJson,
+            teamMembers: ab.teamMembers,
+            appsCount: visibleApps.length,
+          }),
+          statusCode: 200,
+          noIndex: false,
+          robotsDirective: INDEXABLE_ROBOTS,
+          bodyHtml: wrapSsrShell({
+            siteName,
+            tagline,
+            pages: publishedPages,
+            privacyEnabled,
+            aboutEnabled,
+            mainHtml,
+          }),
+        };
+      }
+
       if (reqPath === '/privacy-policy' || reqPath === '/privacy') {
         const pp = site?.privacyPolicyJson;
         if (!privacyEnabled) {
@@ -7845,6 +8309,7 @@ async function resolveSeoPayload(req: express.Request): Promise<SsrSeoMeta> {
               tagline,
               pages: publishedPages,
               privacyEnabled,
+              aboutEnabled,
               mainHtml: '<h1>Page unavailable</h1><p>This privacy policy page is currently hidden.</p>',
             }),
           };
@@ -7879,7 +8344,7 @@ async function resolveSeoPayload(req: express.Request): Promise<SsrSeoMeta> {
           statusCode: 200,
           noIndex: false,
           robotsDirective: INDEXABLE_ROBOTS,
-          bodyHtml: wrapSsrShell({ siteName, tagline, pages: publishedPages, privacyEnabled, mainHtml }),
+          bodyHtml: wrapSsrShell({ siteName, tagline, pages: publishedPages, privacyEnabled, aboutEnabled, mainHtml }),
         };
       }
 

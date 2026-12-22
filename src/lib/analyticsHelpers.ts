@@ -132,6 +132,22 @@ export function extractPostSearchData(rawContent: string): ExtractedPostSearchDa
       chunks.push(block.title || '', block.language || '');
     } else if (block.type === 'prompt') {
       chunks.push(block.title || '', block.description || '', block.prompt || '');
+    } else if (block.type === 'faq') {
+      chunks.push(block.heading || '', block.description || '');
+      for (const item of block.items || []) {
+        chunks.push(item.question || '', item.answer || '');
+      }
+    } else if (block.type === 'table') {
+      chunks.push(block.heading || '', block.caption || '');
+      chunks.push(...(block.columns || []).map((c) => c.label || ''));
+      for (const row of block.rows || []) {
+        chunks.push(...(row.cells || []));
+      }
+    } else if (block.type === 'gallery') {
+      chunks.push(block.heading || '');
+      for (const item of block.items || []) {
+        chunks.push(item.alt || '', item.caption || '');
+      }
     }
   }
 

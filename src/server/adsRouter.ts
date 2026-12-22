@@ -3,10 +3,11 @@ import { asc, eq, gte } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, isDbConfigured } from '../db/index.ts';
 import { mockStore, nextMockId } from '../db/mockStore.ts';
-import { adEvents, adUnits, blogPosts, customPages } from '../db/schema.ts';
+import { adEvents, adUnits, blogPosts, customPages, siteSettings } from '../db/schema.ts';
 import { ensureSeeded } from '../db/seed.ts';
 import { parsePostDocument, serializePostDocument } from '../lib/postBlocks.ts';
 import { requireAdmin, requireAuth, type AuthRequest } from '../middleware/auth.ts';
+import { auditAdsTxtConfig } from './adsAudit.ts';
 import type {
   AdAlignOption,
   AdAnalyticsDayRow,
@@ -680,6 +681,60 @@ adsAdminRouter.delete('/analytics', requireAdmin, async (_req: AuthRequest, res)
   } catch (err) {
     console.error('Admin ad analytics clear error:', err);
     res.status(500).json({ error: 'Failed to clear ad analytics' });
+  }
+});
+
+// ---------- ADMIN ADS.TXT & MONETIZATION AUDIT ----------
+adsAdminRouter.get('/audit', requireAdmin, async (_req: AuthRequest, res) => {
+  try {
+    let adsTxt = '';
+    let appAdsTxt = '';
+    let units: Array<{ key: string; name: string; adType: string; code: string; enabled: boolean }> = [];
+
+    if (!isDbConfigured) {
+      adsTxt = mockStore.siteSettings.adsTxt || '';
+      appAdsTxt = mockStore.siteSettings.appAdsTxt || '';
+      units = mockStore.adUnits.map((u) => ({
+        key: u.key,
+        name: u.name,
+        adType: u.adType,
+        code: u.code || '',
+        enabled: Boolean(u.enabled),
+      }));
+    } else {
+      await ensureSeeded();
+      const [[site], unitRows] = await Promise.all([
+        db
+          .select({ adsTxt: siteSettings.adsTxt, appAdsTxt: siteSettings.appAdsTxt })
+          .from(siteSettings)
+          .limit(1),
+        db
+          .select({
+            key: adUnits.key,
+            name: adUnits.name,
+            adType: adUnits.adType,
+            code: adUnits.code,
+            enabled: adUnits.enabled,
+          })
+          .from(adUnits)
+          .orderBy(asc(adUnits.id)),
+      ]);
+      adsTxt = site?.adsTxt || '';
+      appAdsTxt = site?.appAdsTxt || '';
+      units = unitRows.map((u) => ({
+        key: u.key,
+        name: u.name,
+        adType: u.adType,
+        code: u.code || '',
+        enabled: Boolean(u.enabled),
+      }));
+    }
+
+    const audit = auditAdsTxtConfig({ adsTxt, appAdsTxt, units });
+    res.json({ audit });
+  } catch (err) {
+    console.error('Admin ads.txt audit error:', err);
+    res.status(500).json({ error: 'Failed to run ads.txt audit' });
   }
 });
 

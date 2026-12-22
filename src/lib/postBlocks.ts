@@ -201,6 +201,69 @@ export interface AdPostBlock {
   hidden?: boolean;
 }
 
+export interface FaqBlockItem {
+  id: string;
+  question: string;
+  answer: string;
+  defaultOpen?: boolean;
+}
+
+export interface FaqPostBlock {
+  id: string;
+  type: 'faq';
+  heading: string;
+  description: string;
+  allowMultiple: boolean;
+  items: FaqBlockItem[];
+  style: BlockSpacingStyle;
+  hidden?: boolean;
+}
+
+export interface TableColumnDef {
+  id: string;
+  label: string;
+  highlight?: boolean;
+}
+
+export interface TableRowDef {
+  id: string;
+  cells: string[];
+}
+
+export interface TablePostBlock {
+  id: string;
+  type: 'table';
+  heading: string;
+  caption: string;
+  columns: TableColumnDef[];
+  rows: TableRowDef[];
+  striped: boolean;
+  compact: boolean;
+  style: BlockSpacingStyle;
+  hidden?: boolean;
+}
+
+export interface GalleryImageItem {
+  id: string;
+  imageUrl: string;
+  alt: string;
+  caption: string;
+}
+
+export interface GalleryPostBlock {
+  id: string;
+  type: 'gallery';
+  heading: string;
+  columns: 2 | 3 | 4;
+  aspect: 'auto' | 'square' | 'landscape' | 'portrait';
+  rounded: number;
+  gap: number;
+  enableLightbox: boolean;
+  items: GalleryImageItem[];
+  style: BlockSpacingStyle;
+  hidden?: boolean;
+}
+
 export type PostBlock =
   | TextPostBlock
   | ImagePostBlock
@@ -212,7 +275,10 @@ export type PostBlock =
   | ColumnsPostBlock
   | CodePostBlock
   | PromptPostBlock
-  | AdPostBlock;
+  | AdPostBlock
+  | FaqPostBlock
+  | TablePostBlock
+  | GalleryPostBlock;
 
 export interface PostPageStyle {
   containerWidth: 'narrow' | 'medium' | 'wide' | 'full';
@@ -460,6 +526,75 @@ export function makeDefaultBlock(type: PostBlock['type']): PostBlock {
         labelOverride: 'inherit',
         style: { ...DEFAULT_BLOCK_STYLE },
       };
+    case 'faq':
+      return {
+        id,
+        type: 'faq',
+        heading: 'Frequently Asked Questions',
+        description: '',
+        allowMultiple: false,
+        items: [
+          {
+            id: `faq_${Date.now().toString(36)}_1`,
+            question: 'How does this compare to standard workflows?',
+            answer: 'It streamlines setup with reusable presets while keeping full manual control when needed.',
+            defaultOpen: false,
+          },
+          {
+            id: `faq_${Date.now().toString(36)}_2`,
+            question: 'Can I customize the layout on mobile and desktop?',
+            answer: 'Yes — every block adapts cleanly across phone, tablet, and widescreen screens.',
+            defaultOpen: false,
+          },
+        ],
+        style: { ...DEFAULT_BLOCK_STYLE },
+      };
+    case 'table':
+      return {
+        id,
+        type: 'table',
+        heading: 'Feature Comparison',
+        caption: 'Side-by-side breakdown of key capabilities and plans.',
+        columns: [
+          { id: `col_${Date.now().toString(36)}_1`, label: 'Feature', highlight: false },
+          { id: `col_${Date.now().toString(36)}_2`, label: 'Starter', highlight: false },
+          { id: `col_${Date.now().toString(36)}_3`, label: 'Pro', highlight: true },
+        ],
+        rows: [
+          { id: `row_${Date.now().toString(36)}_1`, cells: ['Cloud sync', 'yes', 'yes'] },
+          { id: `row_${Date.now().toString(36)}_2`, cells: ['Custom themes', 'no', 'yes'] },
+          { id: `row_${Date.now().toString(36)}_3`, cells: ['Export formats', 'CSV', 'CSV, JSON, PDF'] },
+        ],
+        striped: true,
+        compact: false,
+        style: { ...DEFAULT_BLOCK_STYLE },
+      };
+    case 'gallery':
+      return {
+        id,
+        type: 'gallery',
+        heading: 'Image Gallery',
+        columns: 3,
+        aspect: 'landscape',
+        rounded: 16,
+        gap: 14,
+        enableLightbox: true,
+        items: [
+          {
+            id: `gal_${Date.now().toString(36)}_1`,
+            imageUrl: '/src/assets/images/blog_habit_design_1797594592921.jpg',
+            alt: 'Clean mobile interface showcase',
+            caption: 'Calm daily habit workspace',
+          },
+          {
+            id: `gal_${Date.now().toString(36)}_2`,
+            imageUrl: '/src/assets/images/blog_mobile_craft_1797594592096.jpg',
+            alt: 'Responsive product detail screen',
+            caption: 'Thoughtful interaction details',
+          },
+        ],
+        style: { ...DEFAULT_BLOCK_STYLE },
+      };
   }
 }
 
@@ -585,15 +720,20 @@ function normalizeStringList(raw: unknown, maxItems = 20): string[] {
   return out;
 }
 
-export function normalizePostMeta(raw: Partial<PostSeoMeta> | undefined): PostSeoMeta {
+export function normalizePostMeta(
+  raw: Partial<PostSeoMeta> | undefined,
+  options?: { dropEmptyFaqs?: boolean },
+): PostSeoMeta {
+  const dropEmpty = Boolean(options?.dropEmptyFaqs);
   const rawFaqs = Array.isArray(raw?.faqs) ? raw.faqs : [];
   const faqs: PostFaqItem[] = rawFaqs
     .filter((f): f is PostFaqItem => Boolean(f && typeof f === 'object'))
     .map((f) => ({
-      question: String(f.question || '').trim().slice(0, 240),
-      answer: String(f.answer || '').trim().slice(0, 800),
+      question: String(f.question || '').slice(0, 240),
+      answer: String(f.answer || '').slice(0, 800),
     }))
-    .filter((f) => f.question && f.answer)
+    .map((f) => (dropEmpty ? { question: f.question.trim(), answer: f.answer.trim() } : f))
+    .filter((f) => !dropEmpty || (Boolean(f.question) && Boolean(f.answer)))
     .slice(0, 12);
 
   return {
@@ -848,6 +988,115 @@ export function parsePostDocument(rawContent: string): PostDocumentV2 | null {
               hidden: Boolean((blk as PostBlock).hidden),
             };
           }
+          if (blk.type === 'faq') {
+            const rawItems: unknown[] = Array.isArray(blk.items) ? blk.items : [];
+            const items: FaqBlockItem[] = rawItems
+              .filter((it): it is Partial<FaqBlockItem> => Boolean(it && typeof it === 'object'))
+              .slice(0, 30)
+              .map((it, idx) => ({
+                id: typeof it.id === 'string' && it.id ? it.id : `faq_${id}_${idx}`,
+                question: String(it.question || '').slice(0, 280),
+                answer: String(it.answer || '').slice(0, 2000),
+                defaultOpen: Boolean(it.defaultOpen),
+              }));
+            return {
+              id,
+              type: 'faq',
+              heading: String(blk.heading || '').slice(0, 160),
+              description: String(blk.description || '').slice(0, 400),
+              allowMultiple: Boolean(blk.allowMultiple),
+              items:
+                items.length > 0
+                  ? items
+                  : [
+                      {
+                        id: `faq_${id}_0`,
+                        question: 'Sample question',
+                        answer: 'Provide a clear answer here.',
+                        defaultOpen: true,
+                      },
+                    ],
+              style,
+              hidden: Boolean((blk as PostBlock).hidden),
+            };
+          }
+          if (blk.type === 'table') {
+            const rawCols: unknown[] = Array.isArray(blk.columns) ? blk.columns : [];
+            const parsedCols: TableColumnDef[] = rawCols
+              .filter((c): c is Partial<TableColumnDef> => Boolean(c && typeof c === 'object'))
+              .slice(0, 8)
+              .map((c, idx) => ({
+                id: typeof c.id === 'string' && c.id ? c.id : `col_${id}_${idx}`,
+                label: String(c.label || `Column ${idx + 1}`).slice(0, 80),
+                highlight: Boolean(c.highlight),
+              }));
+            const columns: TableColumnDef[] =
+              parsedCols.length >= 2
+                ? parsedCols
+                : [
+                    { id: `col_${id}_0`, label: 'Feature', highlight: false },
+                    { id: `col_${id}_1`, label: 'Details', highlight: false },
+                  ];
+            const rawRows: unknown[] = Array.isArray(blk.rows) ? blk.rows : [];
+            const rows: TableRowDef[] = rawRows
+              .filter((r): r is Partial<TableRowDef> => Boolean(r && typeof r === 'object'))
+              .slice(0, 40)
+              .map((r, idx) => {
+                const rawCells = Array.isArray(r.cells) ? r.cells : [];
+                const cells = columns.map((_, cIdx) =>
+                  typeof rawCells[cIdx] === 'string' ? rawCells[cIdx].slice(0, 300) : String(rawCells[cIdx] ?? '').slice(0, 300),
+                );
+                return {
+                  id: typeof r.id === 'string' && r.id ? r.id : `row_${id}_${idx}`,
+                  cells,
+                };
+              });
+            return {
+              id,
+              type: 'table',
+              heading: String(blk.heading || '').slice(0, 160),
+              caption: String(blk.caption || '').slice(0, 300),
+              columns,
+              rows:
+                rows.length > 0
+                  ? rows
+                  : [{ id: `row_${id}_0`, cells: columns.map(() => '') }],
+              striped: blk.striped !== false,
+              compact: Boolean(blk.compact),
+              style,
+              hidden: Boolean((blk as PostBlock).hidden),
+            };
+          }
+          if (blk.type === 'gallery') {
+            const cols = blk.columns === 2 || blk.columns === 4 ? blk.columns : 3;
+            const aspect =
+              blk.aspect === 'square' || blk.aspect === 'landscape' || blk.aspect === 'portrait'
+                ? blk.aspect
+                : 'auto';
+            const rawItems: unknown[] = Array.isArray(blk.items) ? blk.items : [];
+            const items: GalleryImageItem[] = rawItems
+              .filter((it): it is Partial<GalleryImageItem> => Boolean(it && typeof it === 'object'))
+              .slice(0, 24)
+              .map((it, idx) => ({
+                id: typeof it.id === 'string' && it.id ? it.id : `gal_${id}_${idx}`,
+                imageUrl: String(it.imageUrl || ''),
+                alt: String(it.alt || '').slice(0, 200),
+                caption: String(it.caption || '').slice(0, 220),
+              }));
+            return {
+              id,
+              type: 'gallery',
+              heading: String(blk.heading || '').slice(0, 160),
+              columns: cols,
+              aspect,
+              rounded: clampNum(blk.rounded, 0, 32, 16),
+              gap: clampNum(blk.gap, 4, 36, 14),
+              enableLightbox: blk.enableLightbox !== false,
+              items,
+              style,
+              hidden: Boolean((blk as PostBlock).hidden),
+            };
+          }
           return null;
         })
         .filter((b): b is PostBlock => Boolean(b));
@@ -970,19 +1219,35 @@ export function extractPostMeta(rawContent: string): PostSeoMeta {
   return doc?.meta ? normalizePostMeta(doc.meta) : { ...DEFAULT_POST_META };
 }
 
+export function stripMarkdownSyntax(raw: string): string {
+  return (raw || '')
+    .replace(/```[\w-]*\r?\n?([\s\S]*?)```/g, ' $1 ')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, ' $1 ')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^>\s?/gm, '')
+    .replace(/^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{0,3}:?\s*$/gm, ' ')
+    .replace(/^\s*[-*_]{3,}\s*$/gm, ' ')
+    .replace(/\|/g, ' ')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/[*_~]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function extractPlainSummary(rawContent: string): string {
   const doc = parsePostDocument(rawContent);
-  if (!doc) return rawContent || '';
+  if (!doc) return stripMarkdownSyntax(rawContent || '');
   return doc.blocks
     .filter((b) => !b.hidden)
     .map((b) => {
-      if (b.type === 'text') return `${b.heading} ${b.body}`;
-      if (b.type === 'image_text') return `${b.heading} ${b.body}`;
-      if (b.type === 'quote') return `${b.quote} ${b.author}`;
+      if (b.type === 'text') return `${b.heading} ${stripMarkdownSyntax(b.body)}`;
+      if (b.type === 'image_text') return `${b.heading} ${stripMarkdownSyntax(b.body)}`;
+      if (b.type === 'quote') return `${stripMarkdownSyntax(b.quote)} ${b.author}`;
       if (b.type === 'cta') return `${b.title} ${b.description}`;
       if (b.type === 'html') return stripHtmlTags(b.html);
       if (b.type === 'columns') {
-        return `${b.heading} ${b.items.map((it) => `${it.title} ${it.body}`).join(' ')}`;
+        return `${b.heading} ${b.items.map((it) => `${it.title} ${stripMarkdownSyntax(it.body)}`).join(' ')}`;
       }
       if (b.type === 'code') {
         return `${b.title || ''} ${b.language}`;
@@ -990,9 +1255,19 @@ export function extractPlainSummary(rawContent: string): string {
       if (b.type === 'prompt') {
         return `${b.title} ${b.description} ${b.prompt}`;
       }
+      if (b.type === 'faq') {
+        return `${b.heading} ${b.description} ${b.items.map((it) => `${it.question} ${stripMarkdownSyntax(it.answer)}`).join(' ')}`;
+      }
+      if (b.type === 'table') {
+        return `${b.heading} ${b.caption} ${b.columns.map((c) => c.label).join(' ')} ${b.rows.map((r) => r.cells.join(' ')).join(' ')}`;
+      }
+      if (b.type === 'gallery') {
+        return `${b.heading} ${b.items.map((it) => `${it.alt} ${it.caption}`).join(' ')}`;
+      }
       return '';
     })
     .join(' ')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
@@ -1004,6 +1279,32 @@ export function extractVisibleFaqs(rawContent: string): PostFaqItem[] {
   );
   if (hasHiddenFaqBlock && (!doc.meta.faqs || doc.meta.faqs.length === 0)) return [];
   return Array.isArray(doc.meta.faqs) ? doc.meta.faqs.filter((f) => f.question && f.answer) : [];
+}
+
+export function extractSchemaFaqs(rawContent: string): PostFaqItem[] {
+  const seen = new Set<string>();
+  const out: PostFaqItem[] = [];
+  for (const item of extractVisibleFaqs(rawContent)) {
+    const key = item.question.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  const doc = parsePostDocument(rawContent);
+  if (doc) {
+    for (const blk of doc.blocks) {
+      if (blk.hidden || blk.type !== 'faq') continue;
+      for (const it of blk.items) {
+        const q = it.question.trim();
+        const a = it.answer.trim();
+        const key = q.toLowerCase();
+        if (!q || !a || seen.has(key)) continue;
+        seen.add(key);
+        out.push({ question: q, answer: a });
+      }
+    }
+  }
+  return out;
 }
 
 export interface HeadingOutlineItem {
@@ -1035,8 +1336,14 @@ function collectMarkdownHeadings(
   out: HeadingOutlineItem[],
 ) {
   const lines = (markdown || '').split(/\r?\n/);
+  let inCodeFence = false;
   for (const rawLine of lines) {
     const line = rawLine.trim();
+    if (line.startsWith('```')) {
+      inCodeFence = !inCodeFence;
+      continue;
+    }
+    if (inCodeFence) continue;
     if (line.startsWith('### ')) {
       const text = line
         .slice(4)
@@ -1082,7 +1389,7 @@ export function extractContentHeadings(rawContent: string): HeadingOutlineItem[]
       if (block.body.trim()) {
         collectMarkdownHeadings(block.body, nextId, out);
       }
-    } else if (block.type === 'columns') {
+    } else if (block.type === 'columns' || block.type === 'faq' || block.type === 'table' || block.type === 'gallery') {
       if (block.heading.trim()) {
         const text = block.heading.trim();
         out.push({ id: nextId(text), text, level: 2 });

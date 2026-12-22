@@ -24,6 +24,7 @@ import {
   PAID_ONLY_PROVIDER_SLUGS,
 } from '../lib/aiDefaults.ts';
 import {
+  DEFAULT_ABOUT_US,
   DEFAULT_FOOTER_CONFIG,
   DEFAULT_HEADER_CONFIG,
   DEFAULT_PRIVACY_POLICY,
@@ -128,6 +129,9 @@ async function runSeed(): Promise<void> {
   );
   await db.execute(
     sql`ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS notification_settings_json jsonb`,
+  );
+  await db.execute(
+    sql`ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS about_us_json jsonb`,
   );
   await db.execute(
     sql`ALTER TABLE hero_settings ADD COLUMN IF NOT EXISTS floating_card_app_id integer`,
@@ -544,6 +548,7 @@ async function runSeed(): Promise<void> {
         {
           title: 'Studio',
           links: [
+            { label: 'About Us', href: '/about' },
             { label: 'How we work', href: '#how-we-work' },
             { label: 'Services', href: '#services' },
             { label: 'Pricing', href: '#pricing' },
@@ -569,6 +574,7 @@ async function runSeed(): Promise<void> {
       headerConfigJson: DEFAULT_HEADER_CONFIG,
       footerConfigJson: DEFAULT_FOOTER_CONFIG,
       privacyPolicyJson: DEFAULT_PRIVACY_POLICY,
+      aboutUsJson: DEFAULT_ABOUT_US,
       appAdsTxt: '',
     });
   } else {
@@ -578,20 +584,39 @@ async function runSeed(): Promise<void> {
       if (!existingSite.headerConfigJson) updates.headerConfigJson = DEFAULT_HEADER_CONFIG;
       if (!existingSite.footerConfigJson) updates.footerConfigJson = DEFAULT_FOOTER_CONFIG;
       if (!existingSite.privacyPolicyJson) updates.privacyPolicyJson = DEFAULT_PRIVACY_POLICY;
+      if (!existingSite.aboutUsJson) updates.aboutUsJson = DEFAULT_ABOUT_US;
 
-      const hasPrivacyInFooter = existingSite.footerLinksJson.some((g) =>
+      let nextFooterCols = existingSite.footerLinksJson;
+      const hasPrivacyInFooter = nextFooterCols.some((g) =>
         g.links.some((l) => l.href === '/privacy-policy' || l.href === '/privacy'),
       );
-      if (!hasPrivacyInFooter && existingSite.footerLinksJson.length > 0) {
-        const nextCols = existingSite.footerLinksJson.map((col, idx) =>
-          idx === existingSite.footerLinksJson.length - 1
+      if (!hasPrivacyInFooter && nextFooterCols.length > 0) {
+        nextFooterCols = nextFooterCols.map((col, idx) =>
+          idx === nextFooterCols.length - 1
             ? {
                 ...col,
                 links: [...col.links, { label: 'Privacy Policy', href: '/privacy-policy' }],
               }
             : col,
         );
-        updates.footerLinksJson = nextCols;
+        updates.footerLinksJson = nextFooterCols;
+      }
+
+      const hasAboutInFooter = nextFooterCols.some((g) =>
+        g.links.some((l) => l.href === '/about' || l.href === '/about-us'),
+      );
+      if (!hasAboutInFooter && nextFooterCols.length > 0) {
+        const studioIdx = nextFooterCols.findIndex((g) => g.title.trim().toLowerCase() === 'studio');
+        const targetIdx = studioIdx >= 0 ? studioIdx : nextFooterCols.length > 1 ? 1 : 0;
+        nextFooterCols = nextFooterCols.map((col, idx) =>
+          idx === targetIdx
+            ? {
+                ...col,
+                links: [{ label: 'About Us', href: '/about' }, ...col.links],
+              }
+            : col,
+        );
+        updates.footerLinksJson = nextFooterCols;
       }
 
       if (Object.keys(updates).length > 0) {

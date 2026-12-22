@@ -11,6 +11,7 @@ import {
 export interface NavLinkItem {
   label: string;
   href: string;
+  openInNewTab?: boolean;
 }
 
 export interface FooterLinkItem {
@@ -97,6 +98,45 @@ export interface PrivacyPolicyConfig {
   seoDescription: string;
 }
 
+export interface AboutUsPrinciple {
+  title: string;
+  description: string;
+}
+
+export interface AboutUsMember {
+  name: string;
+  role: string;
+  bio: string;
+  avatarUrl?: string;
+}
+
+export interface AboutUsConfig {
+  enabled: boolean;
+  kicker: string;
+  title: string;
+  subtitle: string;
+  heroImageUrl: string;
+  heroImageAlt: string;
+  foundedLabel: string;
+  locationLabel: string;
+  storyHeading: string;
+  storyContent: string;
+  principlesHeading: string;
+  principles: AboutUsPrinciple[];
+  teamHeading: string;
+  teamSubtitle: string;
+  teamMembers: AboutUsMember[];
+  showAppStats: boolean;
+  showWorkflowSection: boolean;
+  showServicesSection: boolean;
+  ctaHeading: string;
+  ctaDescription: string;
+  ctaButtonLabel: string;
+  ctaButtonHref: string;
+  seoTitle: string;
+  seoDescription: string;
+}
+
 export interface NotificationSettings {
   enabled: boolean;
   notifyEmail: string;
@@ -146,6 +186,7 @@ export const siteSettings = pgTable('site_settings', {
   headerConfigJson: jsonb('header_config_json').$type<HeaderConfig>(),
   footerConfigJson: jsonb('footer_config_json').$type<FooterConfig>(),
   privacyPolicyJson: jsonb('privacy_policy_json').$type<PrivacyPolicyConfig>(),
+  aboutUsJson: jsonb('about_us_json').$type<AboutUsConfig>(),
   appAdsTxt: text('app_ads_txt').default('').notNull(),
   adsTxt: text('ads_txt').default('').notNull(),
   robotsTxt: text('robots_txt').default('').notNull(),

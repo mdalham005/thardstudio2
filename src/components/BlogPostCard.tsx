@@ -56,11 +56,9 @@ export function BlogPostCard({
           </time>
           {postMeta.showLabelsPublic &&
             postMeta.labels.slice(0, 1).map((label) => (
-              <span
-                key={label}
-                className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#7c3aed]/10 text-[#7c3aed] text-[10px] font-semibold"
-              >
-                {label}
+              <span key={label} className="inline-flex items-center gap-1.5">
+                <span aria-hidden="true">·</span>
+                <span className="font-semibold text-[#7c3aed]">{label}</span>
               </span>
             ))}
         </div>

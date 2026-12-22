@@ -703,6 +703,26 @@ export function CompletePostPreviewModal({
                     </section>
                   )}
 
+                  {post.appliedBacklinks && post.appliedBacklinks.length > 0 && (
+                    <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-4 text-[11px] space-y-1.5">
+                      <div className="font-semibold text-neutral-900">
+                        Backlinks to Existing Related Posts ({post.appliedBacklinks.length})
+                      </div>
+                      <div className="space-y-1">
+                        {post.appliedBacklinks.map((link) => (
+                          <div key={link.id} className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-neutral-800 truncate">
+                              {link.title}
+                            </span>
+                            <span className="font-mono text-[10px] text-[#7c3aed] shrink-0">
+                              {link.url}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 text-[11px] space-y-1">
                     <div className="font-semibold text-neutral-800">Search Snippet Preview</div>
                     <div className="text-[#1a0dab] text-sm font-medium truncate">

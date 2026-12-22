@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   BarChart3,
   Bot,
+  Building2,
   CreditCard,
   ExternalLink,
   FileStack,
@@ -65,6 +66,9 @@ const MessagesModule = lazy(() =>
 );
 const PagesModule = lazy(() =>
   import('./PagesModule.tsx').then((m) => ({ default: m.PagesModule })),
+);
+const AboutUsModule = lazy(() =>
+  import('./AboutUsModule.tsx').then((m) => ({ default: m.AboutUsModule })),
 );
 const PrivacyPolicyModule = lazy(() =>
   import('./PrivacyPolicyModule.tsx').then((m) => ({ default: m.PrivacyPolicyModule })),
@@ -250,6 +254,7 @@ export function AdminLayout() {
     { id: 'statistics', label: 'Statistics', icon: BarChart3, adminOnly: true },
     { id: 'visibility', label: 'Feature Toggles', icon: SlidersHorizontal, adminOnly: true },
     { id: 'header-footer', label: 'Header & Footer', icon: PanelTop, adminOnly: true },
+    { id: 'about', label: 'About Us', icon: Building2, adminOnly: true },
     { id: 'privacy', label: 'Privacy Policy', icon: ShieldCheck, adminOnly: true },
     { id: 'site', label: 'Brand & SEO', icon: Globe, adminOnly: true },
     { id: 'hero', label: 'Hero & Offer Bar', icon: Sparkles, adminOnly: true },
@@ -327,6 +332,8 @@ export function AdminLayout() {
         return <VisibilityModule />;
       case 'header-footer':
         return <HeaderFooterModule />;
+      case 'about':
+        return <AboutUsModule />;
       case 'privacy':
         return <PrivacyPolicyModule />;
       case 'site':

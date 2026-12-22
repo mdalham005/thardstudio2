@@ -28,6 +28,10 @@ import type {
   CompletePostSection,
 } from '../../types/ai.ts';
 import { redactSecrets, sanitizeAiGeneratedHtml, sha256Hex } from './crypto.ts';
+import {
+  resolveRequestedBacklinks,
+  weaveMissingBacklinksIntoSections,
+} from './blogBacklinks.ts';
 import { generateImagePrompt } from './imageStudio.ts';
 import { logAiActivity, runAiTask } from './providers.ts';
 
@@ -56,6 +60,10 @@ export const DEFAULT_BLOG_POST_REQUIREMENTS: BlogPostRequirements = {
   faqCount: 4,
   includeCodeBlocks: false,
   includePromptBlock: false,
+  includeBacklinks: true,
+  backlinkCount: 2,
+  backlinkMode: 'auto',
+  selectedBacklinkPostIds: [],
   internalLinkingNotes: 'Link naturally to relevant Thard Studio apps (/apps/<slug>) and related published guides (/blog/<slug>).',
   externalLinkingNotes: 'Reference authoritative documentation or industry research only when verified; do not invent URLs or statistics.',
   customInstructions: 'Use concise paragraphs, actionable bullet lists, zero fluff, and realistic day-to-day examples.',
@@ -168,6 +176,18 @@ function normalizeRequirements(raw?: Partial<BlogPostRequirements> | null): Blog
     faqCount,
     includeCodeBlocks: Boolean(src.includeCodeBlocks ?? false),
     includePromptBlock: Boolean(src.includePromptBlock ?? false),
+    includeBacklinks: src.includeBacklinks !== false,
+    backlinkCount: Math.max(1, Math.min(8, Math.round(Number(src.backlinkCount) || 2))),
+    backlinkMode: src.backlinkMode === 'manual' ? 'manual' : 'auto',
+    selectedBacklinkPostIds: Array.isArray(src.selectedBacklinkPostIds)
+      ? Array.from(
+          new Set(
+            src.selectedBacklinkPostIds
+              .map((n) => Math.round(Number(n)))
+              .filter((n) => Number.isFinite(n) && n > 0),
+          ),
+        ).slice(0, 8)
+      : [],
     internalLinkingNotes: String(src.internalLinkingNotes ?? base.internalLinkingNotes).trim().slice(0, 600),
     externalLinkingNotes: String(src.externalLinkingNotes ?? base.externalLinkingNotes).trim().slice(0, 600),
     customInstructions: String(src.customInstructions ?? base.customInstructions).trim().slice(0, 1500),
@@ -649,11 +669,26 @@ export async function generateCompletePostFromIdea(params: {
         ? '1,500–2,000 words (5 detailed H2 sections)'
         : '1,000–1,350 words (4 well-developed H2 sections)';
 
-  const internalTargets = [
-    ...idea.relatedInternalLinksJson.slice(0, 3).map((l) => `${l.title} (${l.url})`),
-    ...catalog.apps.slice(0, 3).map((a) => `${a.name} (/apps/${a.slug})`),
-    ...catalog.posts.slice(0, 3).map((p) => `${p.title} (/blog/${p.slug})`),
-  ].slice(0, 6);
+  const backlinkTargets = await resolveRequestedBacklinks({
+    topic: idea.title,
+    category: idea.suggestedCategory,
+    keywords: [focusKeyword, ...secondaryKeywords],
+    excludePostId: idea.draftPostId ?? null,
+    excludeSlug: idea.slug,
+    includeBacklinks: req.includeBacklinks !== false,
+    backlinkMode: req.backlinkMode || 'auto',
+    backlinkCount: req.backlinkCount || 2,
+    selectedPostIds: req.selectedBacklinkPostIds || [],
+  });
+
+  const internalTargets = Array.from(
+    new Set([
+      ...backlinkTargets.map((b) => `${b.title} (${b.url})`),
+      ...idea.relatedInternalLinksJson.slice(0, 3).map((l) => `${l.title} (${l.url})`),
+      ...catalog.apps.slice(0, 3).map((a) => `${a.name} (/apps/${a.slug})`),
+      ...catalog.posts.slice(0, 3).map((p) => `${p.title} (/blog/${p.slug})`),
+    ]),
+  ).slice(0, 10);
 
   const defaultHeadings =
     idea.headingsJson.length >= 3
@@ -750,6 +785,13 @@ export async function generateCompletePostFromIdea(params: {
     .filter(Boolean)
     .join(' ');
 
+  const backlinkDirective =
+    req.includeBacklinks !== false && backlinkTargets.length > 0
+      ? `MUST include natural contextual Markdown backlinks ([Post Title](url)) to these existing related blog posts across different body sections: ${backlinkTargets
+          .map((b) => `[${b.title}](${b.url})`)
+          .join(', ')}.`
+      : '';
+
   const aiPrompt = JSON.stringify({
     idea: {
       title: idea.title,
@@ -774,9 +816,10 @@ export async function generateCompletePostFromIdea(params: {
       faqCount: req.includeFaqs ? req.faqCount : 0,
       includeCodeBlocks: Boolean(req.includeCodeBlocks),
       includePromptBlock: Boolean(req.includePromptBlock),
-      internalLinkingNotes: req.internalLinkingNotes,
+      internalLinkingNotes: [req.internalLinkingNotes, backlinkDirective].filter(Boolean).join(' '),
       externalLinkingNotes: req.externalLinkingNotes,
       customInstructions: [req.customInstructions, extrasInstructions].filter(Boolean).join(' '),
+      requiredBacklinks: backlinkTargets.map((b) => ({ title: b.title, url: b.url, category: b.category })),
       availableInternalLinks: internalTargets,
     },
   });
@@ -864,6 +907,19 @@ export async function generateCompletePostFromIdea(params: {
   if (req.seoPreferences.includeKeywordInTitle && !metaTitle.toLowerCase().includes(focusKeyword.toLowerCase())) {
     const candidate = `${title} — ${focusKeyword}`;
     metaTitle = candidate.length <= 68 ? candidate : metaTitle;
+  }
+
+  // Guarantee requested existing-post backlinks appear cleanly distributed across sections
+  let appliedBacklinks = [] as typeof backlinkTargets;
+  if (req.includeBacklinks !== false && backlinkTargets.length > 0) {
+    const woven = weaveMissingBacklinksIntoSections({
+      sections,
+      conclusion,
+      targets: backlinkTargets,
+    });
+    sections = woven.sections;
+    conclusion = woven.conclusion;
+    appliedBacklinks = woven.usedTargets;
   }
 
   // Step 2: Cover image prompt only (no automatic image generation — copy prompt for ChatGPT or Gemini)
@@ -954,6 +1010,7 @@ export async function generateCompletePostFromIdea(params: {
     faqs,
     htmlContent,
     coverImage,
+    appliedBacklinks,
     usedAi,
     tokensUsed,
     note,

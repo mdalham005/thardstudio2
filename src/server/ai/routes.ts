@@ -24,6 +24,7 @@ import {
   regenerateCoverForIdea,
   savePostRequirements,
 } from './ideaPostPublisher.ts';
+import { listRankedBacklinkCandidates } from './blogBacklinks.ts';
 import { hasConfiguredMasterKey, redactSecrets } from './crypto.ts';
 import {
   getHealthHistory,
@@ -501,6 +502,10 @@ const blogPostRequirementsSchema = z.object({
   faqCount: z.number().int().min(0).max(8).optional(),
   includeCodeBlocks: z.boolean().optional(),
   includePromptBlock: z.boolean().optional(),
+  includeBacklinks: z.boolean().optional(),
+  backlinkCount: z.number().int().min(1).max(8).optional(),
+  backlinkMode: z.enum(['auto', 'manual']).optional(),
+  selectedBacklinkPostIds: z.array(z.number().int().positive()).max(8).optional(),
   internalLinkingNotes: z.string().max(600).optional(),
   externalLinkingNotes: z.string().max(600).optional(),
   customInstructions: z.string().max(1500).optional(),
@@ -514,6 +519,28 @@ const blogPostRequirementsSchema = z.object({
       providerSlug: z.enum(['gemini']).optional(),
     })
     .optional(),
+});
+
+aiRouter.get('/backlink-candidates', async (req: AuthRequest, res) => {
+  try {
+    const topic = typeof req.query['topic'] === 'string' ? req.query['topic'] : '';
+    const category = typeof req.query['category'] === 'string' ? req.query['category'] : '';
+    const keyword = typeof req.query['keyword'] === 'string' ? req.query['keyword'] : '';
+    const excludePostId =
+      typeof req.query['excludePostId'] === 'string' && /^\d+$/.test(req.query['excludePostId'])
+        ? Number(req.query['excludePostId'])
+        : null;
+    const candidates = await listRankedBacklinkCandidates({
+      topic,
+      category,
+      keywords: keyword ? [keyword] : [],
+      excludePostId,
+      limit: 50,
+    });
+    res.json({ candidates });
+  } catch (err) {
+    res.status(500).json({ error: redactSecrets(err instanceof Error ? err.message : 'Failed to load backlink candidates') });
+  }
 });
 
 aiRouter.get('/blog-ideas/requirements', async (_req: AuthRequest, res) => {
@@ -1174,6 +1201,14 @@ const generateArticleSchema = z.object({
       showAutoAds: z.boolean().optional(),
       adSlotCount: z.number().int().min(0).max(3).optional(),
       adUnitKey: z.string().max(64).optional(),
+    })
+    .optional(),
+  backlinkSettings: z
+    .object({
+      includeBacklinks: z.boolean().optional(),
+      backlinkCount: z.number().int().min(1).max(8).optional(),
+      backlinkMode: z.enum(['auto', 'manual']).optional(),
+      selectedPostIds: z.array(z.number().int().positive()).max(8).optional(),
     })
     .optional(),
 });

@@ -4,7 +4,6 @@ import { trackPublicVisit } from '../lib/trackVisit.ts';
 import {
   ArrowRight,
   Check,
-  ChevronDown,
   Loader2,
   Send,
   CheckCircle2,
@@ -526,59 +525,56 @@ export function HomePage() {
 
       {/* 10. FAQ Accordion */}
       {siteSettings.faqVisible !== false && faq.length > 0 && (
-      <section id="faq" className="w-full py-9 sm:py-11 bg-[#fff9f6] border-t border-neutral-100">
+      <section id="faq" className="w-full py-9 sm:py-11 bg-white border-t border-neutral-100">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
         <div className="max-w-3xl mx-auto">
           <Reveal>
-          <div className="text-center mb-6">
-            <p className="text-xs font-semibold tracking-wide text-[#7c3aed] mb-1.5">
-              Questions & Answers
-            </p>
-            <h2 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950">
-              Frequently asked questions
+          <div className="rounded-2xl border border-neutral-200 bg-neutral-50/60 p-5 sm:p-7 space-y-4">
+            <h2 className="font-display text-xl sm:text-2xl font-bold text-neutral-950">
+              Frequently Asked Questions
             </h2>
-          </div>
-          </Reveal>
-
-          <Reveal delay={70}>
-          <div className="space-y-2.5">
-            {faq.map((item) => {
-              const isOpen = openFaqId === item.id;
-              return (
-                <div
-                  key={item.id}
-                  className="rounded-2xl border border-neutral-200/90 bg-white overflow-hidden transition-colors hover:border-neutral-300"
-                >
-                  <button
-                    type="button"
-                    aria-expanded={isOpen}
-                    onClick={() => setOpenFaqId(isOpen ? null : item.id)}
-                    className="w-full px-5 py-3.5 text-left flex items-center justify-between gap-4 hover:bg-neutral-50/70 transition-colors cursor-pointer"
-                  >
-                    <span className="font-display text-base font-semibold text-neutral-950">
-                      {item.title}
-                    </span>
-                    <ChevronDown
-                      className={`w-4 h-4 text-neutral-500 shrink-0 transition-transform duration-200 ${
-                        isOpen ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
+            <div className="space-y-3">
+              {faq.map((item) => {
+                const isOpen = openFaqId === item.id;
+                return (
                   <div
-                    aria-hidden={!isOpen}
-                    className={`grid transition-[grid-template-rows,opacity] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
-                      isOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
-                    }`}
+                    key={item.id}
+                    className="rounded-xl border border-neutral-200 bg-white overflow-hidden"
                   >
-                    <div className="overflow-hidden">
-                      <div className="px-5 pb-4 pt-1 text-sm text-neutral-600 leading-relaxed border-t border-neutral-100">
-                        {item.description}
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      onClick={() => setOpenFaqId(isOpen ? null : item.id)}
+                      className="w-full px-4 py-3 text-left flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <span className="font-display text-sm font-semibold text-neutral-950">
+                        {item.title}
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className={`text-[#7c3aed] text-base leading-none shrink-0 transition-transform duration-200 ${
+                          isOpen ? 'rotate-45' : ''
+                        }`}
+                      >
+                        +
+                      </span>
+                    </button>
+                    <div
+                      aria-hidden={!isOpen}
+                      className={`grid transition-[grid-template-rows,opacity] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
+                        isOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+                      }`}
+                    >
+                      <div className="overflow-hidden">
+                        <div className="px-4 pb-3 -mt-1 text-sm text-neutral-600 leading-relaxed">
+                          {item.description}
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
           </Reveal>
         </div>

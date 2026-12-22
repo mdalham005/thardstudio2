@@ -1,4 +1,9 @@
-import type { FooterConfig, HeaderConfig, PrivacyPolicyConfig } from '../types/cms.ts';
+import type {
+  AboutUsConfig,
+  FooterConfig,
+  HeaderConfig,
+  PrivacyPolicyConfig,
+} from '../types/cms.ts';
 
 export const DEFAULT_HEADER_CONFIG: HeaderConfig = {
   showLogo: true,
@@ -19,7 +24,9 @@ export const DEFAULT_HEADER_CONFIG: HeaderConfig = {
   moreMenuLabel: 'More',
   moreMenuIncludeCustomPages: true,
   moreMenuLinks: [
+    { label: 'About Us', href: '/about' },
     { label: 'Apps', href: '/apps' },
+    { label: 'Changelog', href: '/changelog' },
     { label: 'Privacy Policy', href: '/privacy-policy' },
     { label: 'Contact', href: '#contact' },
   ],
@@ -92,7 +99,10 @@ export function normalizeHeaderConfig(raw?: Partial<HeaderConfig> | null): Heade
     moreMenuLabel: merged.moreMenuLabel?.trim() || 'More',
     moreMenuIncludeCustomPages: merged.moreMenuIncludeCustomPages !== false,
     moreMenuLinks: Array.isArray(raw?.moreMenuLinks)
-      ? raw.moreMenuLinks
+      ? raw.moreMenuLinks.map((item) => ({
+          ...item,
+          openInNewTab: Boolean(item?.openInNewTab),
+        }))
       : DEFAULT_HEADER_CONFIG.moreMenuLinks,
   };
 }
@@ -105,8 +115,87 @@ export function normalizeFooterConfig(raw?: Partial<FooterConfig> | null): Foote
   return merged;
 }
 
+export const DEFAULT_ABOUT_US: AboutUsConfig = {
+  enabled: true,
+  kicker: 'About Thard Studio',
+  title: 'We design calm mobile apps built for everyday clarity.',
+  subtitle:
+    'Thard Studio is an independent mobile product studio crafting fast, offline-first utilities and consumer apps for iOS and Android—without cluttered feeds or forced accounts.',
+  heroImageUrl: '/src/assets/images/about_studio_workspace_1797954300851.jpg',
+  heroImageAlt: 'Thard Studio product designers sketching mobile interfaces and testing apps at a sunlit desk',
+  foundedLabel: 'Est. 2024',
+  locationLabel: 'Remote-First Studio',
+  storyHeading: 'Why we build focused everyday tools',
+  storyContent: `Most mobile utilities start simple and slowly turn noisy—crowded by popups, mandatory sign-up walls, and bloated menus. **Thard Studio** was founded around the opposite idea: everyday tools should open instantly, work cleanly offline, and stay out of your way once the job is done.
+
+Across **PulseDaily**, **SpendWise**, **CalmNotes**, and **SleepTide**, our small multidisciplinary team handles research, interface typography, native engineering, and ongoing monthly polish under one roof.
+
+Whether we are launching a consumer utility for hundreds of thousands of downloads or partnering with a product founder on a custom mobile build, we ship with the same standard: predictable speed, respectful privacy, and interfaces that feel calm at 7:00 AM and midnight alike.`,
+  principlesHeading: 'How we make product decisions',
+  principles: [
+    {
+      title: 'Local-first speed and offline reliability',
+      description:
+        'Core actions save directly on-device with zero network wait—whether you are checking off habits on a morning commute or logging notes mid-flight.',
+    },
+    {
+      title: 'Respectful software without dark patterns',
+      description:
+        'No manipulative streak traps, no invasive ad trackers, and no forced accounts just to try basic features.',
+    },
+    {
+      title: 'Focused scope shipped consistently',
+      description:
+        'Each release solves one daily problem thoroughly, backed by biweekly quality updates shaped directly by reader and tester feedback.',
+    },
+  ],
+  teamHeading: 'People behind the studio',
+  teamSubtitle:
+    'A compact design and engineering crew building consumer mobile software and client product sprints.',
+  teamMembers: [
+    {
+      name: 'Maya Lin',
+      role: 'Lead Product Designer',
+      bio: 'Shapes visual systems, typography hierarchy, and calm interaction patterns across the Thard Studio app suite.',
+      avatarUrl: '/src/assets/images/studio_team_avatar_1797594593930.jpg',
+    },
+    {
+      name: 'Liam Carter',
+      role: 'Mobile Systems Engineer',
+      bio: 'Leads offline-first storage architecture, low-latency gesture animations, and iOS & Android release pipelines.',
+      avatarUrl: '/src/assets/images/blog_mobile_craft_1797594592096.jpg',
+    },
+    {
+      name: 'Nadia Patel',
+      role: 'Product Quality & Community',
+      bio: 'Runs closed Google Play testing waves, release notes, and user research loops before every public rollout.',
+      avatarUrl: '/src/assets/images/blog_focus_flow_1797594592072.jpg',
+    },
+  ],
+  showAppStats: true,
+  showWorkflowSection: true,
+  showServicesSection: true,
+  ctaHeading: 'Building a mobile product together?',
+  ctaDescription:
+    'Explore our published iOS and Android apps or reach out to collaborate on a focused design sprint or full mobile build.',
+  ctaButtonLabel: 'Contact our studio',
+  ctaButtonHref: '/#contact',
+  seoTitle: 'About Us — Thard Studio',
+  seoDescription:
+    'Meet the independent design and engineering team behind Thard Studio and our calm, offline-first iOS and Android apps.',
+};
+
 export function normalizePrivacyPolicy(
   raw?: Partial<PrivacyPolicyConfig> | null,
 ): PrivacyPolicyConfig {
   return { ...DEFAULT_PRIVACY_POLICY, ...(raw || {}) };
+}
+
+export function normalizeAboutUs(raw?: Partial<AboutUsConfig> | null): AboutUsConfig {
+  const merged = { ...DEFAULT_ABOUT_US, ...(raw || {}) };
+  return {
+    ...merged,
+    principles: Array.isArray(raw?.principles) ? raw.principles : DEFAULT_ABOUT_US.principles,
+    teamMembers: Array.isArray(raw?.teamMembers) ? raw.teamMembers : DEFAULT_ABOUT_US.teamMembers,
+  };
 }

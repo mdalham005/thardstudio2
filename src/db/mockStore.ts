@@ -1,4 +1,5 @@
 import {
+  DEFAULT_ABOUT_US,
   DEFAULT_FOOTER_CONFIG,
   DEFAULT_HEADER_CONFIG,
   DEFAULT_PRIVACY_POLICY,
@@ -63,6 +64,7 @@ export const mockStore = {
       {
         title: 'Studio',
         links: [
+          { label: 'About Us', href: '/about' },
           { label: 'How we work', href: '#how-we-work' },
           { label: 'Services', href: '#services' },
           { label: 'Pricing', href: '#pricing' },
@@ -100,6 +102,7 @@ export const mockStore = {
     headerConfigJson: DEFAULT_HEADER_CONFIG,
     footerConfigJson: DEFAULT_FOOTER_CONFIG,
     privacyPolicyJson: DEFAULT_PRIVACY_POLICY,
+    aboutUsJson: DEFAULT_ABOUT_US,
     appAdsTxt: '',
     adsTxt: '',
     robotsTxt: '',

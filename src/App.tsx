@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { AuthProvider } from './lib/authContext.tsx';
+import { AboutPage } from './pages/AboutPage.tsx';
 import { AppDetailPage } from './pages/AppDetailPage.tsx';
 import { AppLegalPage } from './pages/AppLegalPage.tsx';
 import { AppsPage } from './pages/AppsPage.tsx';
@@ -47,6 +48,8 @@ export default function App() {
           <Route path="/apps/:slug" element={<AppDetailPage />} />
           <Route path="/apps/:slug/:legalSlug" element={<AppLegalPage />} />
           <Route path="/changelog" element={<ChangelogPage />} />
+          <Route path="/about" element={<AboutPage />} />
+          <Route path="/about-us" element={<Navigate to="/about" replace />} />
           <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
           <Route path="/privacy" element={<Navigate to="/privacy-policy" replace />} />
           <Route path="/blog" element={<BlogListPage />} />

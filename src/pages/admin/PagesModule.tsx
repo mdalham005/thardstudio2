@@ -17,6 +17,7 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
+import { AdPlacementPreview } from '../../components/AdPlacementPreview.tsx';
 import { AdBlockView } from '../../components/AdSlotView.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 import {
@@ -34,6 +35,8 @@ import type { AppItem, CustomPage } from '../../types/cms.ts';
 import { MediaPickerModal } from './MediaModule.tsx';
 
 const RESERVED_SLUGS = new Set([
+  'about',
+  'about-us',
   'apps',
   'changelog',
   'privacy',
@@ -96,6 +99,7 @@ export function PagesModule({
   const [activeBlockId, setActiveBlockId] = useState<string | null>(null);
   const [dragBlockIndex, setDragBlockIndex] = useState<number | null>(null);
   const [dragOverBlockIndex, setDragOverBlockIndex] = useState<number | null>(null);
+  const [pageEditorTab, setPageEditorTab] = useState<'edit' | 'ad_preview'>('edit');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -152,6 +156,7 @@ export function PagesModule({
     setActiveBlockId(parsed.blocks[0]?.id ?? null);
     setDragBlockIndex(null);
     setDragOverBlockIndex(null);
+    setPageEditorTab('edit');
     void loadAdUnits();
   };
 
@@ -304,6 +309,81 @@ export function PagesModule({
           </div>
         )}
 
+        {/* Mode Switcher: Edit Blocks vs Visual Ad Placement Preview */}
+        <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl bg-neutral-100 border border-neutral-200/80">
+          <button
+            type="button"
+            onClick={() => setPageEditorTab('edit')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              pageEditorTab === 'edit'
+                ? 'bg-white text-neutral-950 shadow-xs'
+                : 'text-neutral-600 hover:text-neutral-950'
+            }`}
+          >
+            <Pencil className="w-3.5 h-3.5" />
+            <span>Edit Page &amp; Blocks ({pageDoc.blocks.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPageEditorTab('ad_preview')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              pageEditorTab === 'ad_preview'
+                ? 'bg-white text-[#7c3aed] shadow-xs'
+                : 'text-neutral-600 hover:text-neutral-950'
+            }`}
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>Visual Ad Preview</span>
+          </button>
+        </div>
+
+        {pageEditorTab === 'ad_preview' ? (
+          <AdPlacementPreview
+            kind="page"
+            title={editing.title || 'Untitled Custom Page'}
+            subtitle={editing.subtitle || undefined}
+            coverImage={editing.coverImage || undefined}
+            coverAlt={editing.title || 'Page cover'}
+            coverSize={editing.coverSize || 'md'}
+            doc={pageDoc}
+            adUnits={adUnits}
+            onReorderBlocks={reorderPageBlock}
+            onToggleBlockHidden={(blockId) =>
+              updatePageBlock(blockId, (b) => ({ ...b, hidden: !b.hidden }))
+            }
+            onToggleAllAds={() =>
+              setPageDoc((prev) => ({
+                ...prev,
+                meta: {
+                  ...(prev.meta || DEFAULT_POST_META),
+                  showAds: prev.meta?.showAds === false ? true : false,
+                },
+              }))
+            }
+            onToggleAutoAds={() =>
+              setPageDoc((prev) => ({
+                ...prev,
+                meta: {
+                  ...(prev.meta || DEFAULT_POST_META),
+                  showAutoAds: prev.meta?.showAutoAds === false ? true : false,
+                },
+              }))
+            }
+            onInsertAdBlockAt={(insertIdx) => {
+              const newAd = makeDefaultBlock('ad');
+              setPageDoc((prev) => {
+                const next = [...prev.blocks];
+                next.splice(Math.max(0, Math.min(next.length, insertIdx)), 0, newAd);
+                return { ...prev, blocks: next };
+              });
+            }}
+            onChangeAdUnitKey={(blockId, adUnitKey) =>
+              updatePageBlock(blockId, (b) => (b.type === 'ad' ? { ...b, adUnitKey } : b))
+            }
+            onRemoveBlock={removePageBlock}
+          />
+        ) : (
+        <>
         <div className="rounded-2xl border border-neutral-200 bg-white p-6 space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
@@ -602,6 +682,14 @@ export function PagesModule({
                 }`}
               >
                 <span>Auto Top/Bottom: {pageAutoAdsEnabled ? 'Shown' : 'Hidden'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPageEditorTab('ad_preview')}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#7c3aed]/35 bg-[#7c3aed]/10 text-[#7c3aed] text-[11px] font-semibold hover:bg-[#7c3aed]/15 cursor-pointer"
+              >
+                <Eye className="w-3 h-3" />
+                <span>Visual Ad Preview</span>
               </button>
             </div>
 
@@ -1031,6 +1119,8 @@ export function PagesModule({
             </div>
           )}
         </div>
+        </>
+        )}
 
         <button
           type="submit"

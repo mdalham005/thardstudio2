@@ -1,14 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Code,
   Image as ImageIcon,
+  Link2,
   Loader2,
+  Search,
   Sparkles,
   Wand2,
   X,
 } from 'lucide-react';
+import { useAuth } from '../../../lib/authContext.tsx';
 import type {
   AiBlogIdeaItem,
+  BacklinkCandidatePost,
   BlogPostArticleLength,
   BlogPostContentFormat,
   BlogPostCoverAspectRatio,
@@ -56,8 +60,12 @@ export function GeneratePostConfirmModal({
   onClose: () => void;
   onConfirm: (config: BlogPostRequirements, saveAsDefault: boolean) => Promise<void> | void;
 }) {
+  const { authFetch } = useAuth();
   const [config, setConfig] = useState<BlogPostRequirements | null>(null);
   const [saveAsDefault, setSaveAsDefault] = useState(false);
+  const [candidates, setCandidates] = useState<BacklinkCandidatePost[]>([]);
+  const [loadingCandidates, setLoadingCandidates] = useState(false);
+  const [backlinkSearch, setBacklinkSearch] = useState('');
   const lastInitKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -89,6 +97,10 @@ export function GeneratePostConfirmModal({
       faqCount: 4,
       includeCodeBlocks: false,
       includePromptBlock: false,
+      includeBacklinks: true,
+      backlinkCount: 2,
+      backlinkMode: 'auto',
+      selectedBacklinkPostIds: [],
       internalLinkingNotes:
         'Link naturally to relevant Thard Studio apps (/apps/<slug>) and related published guides (/blog/<slug>).',
       externalLinkingNotes:
@@ -109,12 +121,49 @@ export function GeneratePostConfirmModal({
       seoStrength: base.seoStrength || 'normal',
       includeCodeBlocks: Boolean(base.includeCodeBlocks),
       includePromptBlock: Boolean(base.includePromptBlock),
+      includeBacklinks: base.includeBacklinks !== false,
+      backlinkCount: Math.max(1, Math.min(8, Number(base.backlinkCount) || 2)),
+      backlinkMode: base.backlinkMode === 'manual' ? 'manual' : 'auto',
+      selectedBacklinkPostIds: Array.isArray(base.selectedBacklinkPostIds)
+        ? [...base.selectedBacklinkPostIds]
+        : [],
       primaryKeyword: base.primaryKeyword.trim() || idea.focusKeyword || '',
       coverImage: { ...base.coverImage },
       seoPreferences: { ...base.seoPreferences },
     });
+    setBacklinkSearch('');
     setSaveAsDefault(false);
   }, [open, idea, baseRequirements]);
+
+  useEffect(() => {
+    if (!open || !idea) return;
+    let cancelled = false;
+    setLoadingCandidates(true);
+    const qs = new URLSearchParams();
+    if (idea.title) qs.set('topic', idea.title);
+    if (idea.suggestedCategory) qs.set('category', idea.suggestedCategory);
+    if (idea.focusKeyword) qs.set('keyword', idea.focusKeyword);
+    if (idea.draftPostId) qs.set('excludePostId', String(idea.draftPostId));
+
+    void authFetch(`/api/admin/ai/backlink-candidates?${qs.toString()}`)
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!cancelled) {
+          setCandidates(Array.isArray(data.candidates) ? data.candidates : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setCandidates([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingCandidates(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, idea, authFetch]);
 
   useEffect(() => {
     if (!open) return;
@@ -125,7 +174,36 @@ export function GeneratePostConfirmModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, generating, onClose]);
 
+  const filteredCandidates = useMemo(() => {
+    const q = backlinkSearch.trim().toLowerCase();
+    if (!q) return candidates;
+    return candidates.filter(
+      (c) =>
+        c.title.toLowerCase().includes(q) ||
+        c.category.toLowerCase().includes(q) ||
+        c.url.toLowerCase().includes(q),
+    );
+  }, [candidates, backlinkSearch]);
+
   if (!open || !idea || !config) return null;
+
+  const selectedIds = config.selectedBacklinkPostIds || [];
+  const backlinkMode = config.backlinkMode || 'auto';
+  const backlinkCount = Math.max(1, Math.min(8, Number(config.backlinkCount) || 2));
+  const autoPreview = candidates.slice(0, backlinkCount);
+
+  const toggleBacklinkPost = (postId: number) => {
+    const exists = selectedIds.includes(postId);
+    const next = exists
+      ? selectedIds.filter((id) => id !== postId)
+      : [...selectedIds, postId].slice(0, 8);
+    setConfig({
+      ...config,
+      backlinkMode: 'manual',
+      selectedBacklinkPostIds: next,
+      backlinkCount: Math.max(1, next.length || backlinkCount),
+    });
+  };
 
   const setSeoStrength = (val: BlogPostSeoStrength) => {
     const density =
@@ -470,6 +548,172 @@ export function GeneratePostConfirmModal({
                   </select>
                 </div>
               </div>
+            )}
+          </div>
+
+          {/* Backlinks to Existing Related Blog Posts */}
+          <div className="rounded-2xl border border-violet-200/80 bg-violet-50/40 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-neutral-900 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={generating}
+                  checked={config.includeBacklinks !== false}
+                  onChange={(e) =>
+                    setConfig({ ...config, includeBacklinks: e.target.checked })
+                  }
+                  className="rounded border-neutral-300 accent-[#7c3aed]"
+                />
+                <Link2 className="w-3.5 h-3.5 text-[#7c3aed]" />
+                <span>Link back to existing related blog posts</span>
+              </label>
+
+              {config.includeBacklinks !== false && (
+                <div className="inline-flex rounded-lg border border-neutral-200 bg-white p-0.5 gap-0.5">
+                  <button
+                    type="button"
+                    disabled={generating}
+                    onClick={() => setConfig({ ...config, backlinkMode: 'auto' })}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                      backlinkMode === 'auto'
+                        ? 'bg-[#7c3aed] text-white'
+                        : 'text-neutral-600 hover:bg-neutral-100'
+                    }`}
+                  >
+                    Auto-match related
+                  </button>
+                  <button
+                    type="button"
+                    disabled={generating}
+                    onClick={() => setConfig({ ...config, backlinkMode: 'manual' })}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                      backlinkMode === 'manual'
+                        ? 'bg-[#7c3aed] text-white'
+                        : 'text-neutral-600 hover:bg-neutral-100'
+                    }`}
+                  >
+                    Pick multiple ({selectedIds.length})
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {config.includeBacklinks !== false && (
+              <>
+                {loadingCandidates ? (
+                  <div className="flex items-center gap-2 text-[11px] text-neutral-500">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Scanning published blog posts for related links...</span>
+                  </div>
+                ) : candidates.length === 0 ? (
+                  <div className="text-[11px] text-neutral-500">
+                    No other published blog posts available yet. Once you publish posts, AI will automatically link back to them.
+                  </div>
+                ) : backlinkMode === 'auto' ? (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-neutral-600">
+                        Backlinks to weave into sections:
+                      </span>
+                      <div className="inline-flex rounded-lg border border-neutral-200 bg-white p-0.5 gap-0.5">
+                        {[1, 2, 3, 4, 5].map((cnt) => (
+                          <button
+                            key={cnt}
+                            type="button"
+                            disabled={generating}
+                            onClick={() => setConfig({ ...config, backlinkCount: cnt })}
+                            className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold cursor-pointer ${
+                              backlinkCount === cnt
+                                ? 'bg-neutral-950 text-white'
+                                : 'text-neutral-600 hover:bg-neutral-100'
+                            }`}
+                          >
+                            {cnt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-neutral-200/80 bg-white p-2.5 space-y-1.5">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-neutral-500">
+                        Top matched existing posts ({autoPreview.length})
+                      </div>
+                      {autoPreview.map((post) => (
+                        <div
+                          key={post.id}
+                          className="flex items-center justify-between gap-2 text-[11px]"
+                        >
+                          <span className="font-medium text-neutral-800 truncate">
+                            {post.title}
+                          </span>
+                          <span className="font-mono text-[10px] text-[#7c3aed] shrink-0">
+                            {post.url}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="relative flex-1 min-w-[180px]">
+                        <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          disabled={generating}
+                          value={backlinkSearch}
+                          onChange={(e) => setBacklinkSearch(e.target.value)}
+                          placeholder="Filter published posts by title or slug..."
+                          className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs"
+                        />
+                      </div>
+                      {selectedIds.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={generating}
+                          onClick={() =>
+                            setConfig({ ...config, selectedBacklinkPostIds: [] })
+                          }
+                          className="px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-[11px] font-semibold text-neutral-600 hover:bg-neutral-100 cursor-pointer"
+                        >
+                          Clear ({selectedIds.length})
+                        </button>
+                      )}
+                    </div>
+                    <div className="max-h-40 overflow-y-auto rounded-xl border border-neutral-200 bg-white divide-y divide-neutral-100">
+                      {filteredCandidates.map((post) => {
+                        const checked = selectedIds.includes(post.id);
+                        return (
+                          <label
+                            key={post.id}
+                            className={`flex items-center justify-between gap-2 px-3 py-2 text-xs cursor-pointer hover:bg-neutral-50 ${
+                              checked ? 'bg-violet-50/60' : ''
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <input
+                                type="checkbox"
+                                disabled={generating}
+                                checked={checked}
+                                onChange={() => toggleBacklinkPost(post.id)}
+                                className="rounded border-neutral-300 accent-[#7c3aed] shrink-0"
+                              />
+                              <span className="truncate font-medium text-neutral-800">
+                                {post.title}
+                              </span>
+                            </span>
+                            <span className="font-mono text-[10px] text-neutral-500 shrink-0">
+                              {post.url}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    <div className="text-[10px] text-neutral-500">
+                      Select multiple existing posts (up to 8). If none are checked, AI falls back to the top {backlinkCount} auto-matched posts.
+                    </div>
+                  </div>
+                )}
+              </>
             )}
           </div>
 

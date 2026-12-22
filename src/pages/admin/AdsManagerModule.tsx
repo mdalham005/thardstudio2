@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   BarChart3,
   Check,
+  CheckCircle2,
   Code2,
   Copy,
   CopyPlus,
@@ -15,8 +16,10 @@ import {
   Monitor,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   ShieldAlert,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   Trash2,
@@ -35,6 +38,7 @@ import {
   type AdFormatType,
   type AdPlacementType,
   type AdRenderMode,
+  type AdsTxtAuditResult,
   type AdUnitItem,
 } from '../../types/ads.ts';
 
@@ -110,6 +114,24 @@ export function AdsManagerModule() {
   const [formatFilter, setFormatFilter] = useState<'all' | AdFormatType>('all');
   const [sortMode, setSortMode] = useState<SortMode>('default');
   const [search, setSearch] = useState('');
+  const [audit, setAudit] = useState<AdsTxtAuditResult | null>(null);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [copiedSampleLine, setCopiedSampleLine] = useState<string | null>(null);
+
+  const loadAudit = useCallback(async () => {
+    setAuditLoading(true);
+    try {
+      const res = await authFetch('/api/admin/ads/audit');
+      if (res.ok) {
+        const data = (await res.json()) as { audit?: AdsTxtAuditResult };
+        if (data.audit) setAudit(data.audit);
+      }
+    } catch {
+      // Ignore audit background errors
+    } finally {
+      setAuditLoading(false);
+    }
+  }, [authFetch]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -124,7 +146,8 @@ export function AdsManagerModule() {
     } finally {
       setLoading(false);
     }
-  }, [authFetch]);
+    void loadAudit();
+  }, [authFetch, loadAudit]);
 
   useEffect(() => {
     void load();
@@ -404,6 +427,16 @@ export function AdsManagerModule() {
     }
   };
 
+  const copySampleLine = async (line: string) => {
+    try {
+      await navigator.clipboard.writeText(line);
+      setCopiedSampleLine(line);
+      window.setTimeout(() => setCopiedSampleLine((prev) => (prev === line ? null : prev)), 2000);
+    } catch {
+      // Ignore clipboard errors
+    }
+  };
+
   const enabledCount = ads.filter((a) => a.enabled).length;
   const totalReferences = ads.reduce((sum, a) => sum + (a.usedInPosts || 0), 0);
 
@@ -521,6 +554,137 @@ export function AdsManagerModule() {
           </div>
         </div>
       </div>
+
+      {/* Ads Readiness & ads.txt Verification Strip */}
+      {audit && (
+        <div
+          className={`rounded-2xl border p-4 space-y-3 ${
+            audit.status === 'fail'
+              ? 'border-red-200 bg-red-50/70'
+              : audit.status === 'warn'
+                ? 'border-amber-200 bg-amber-50/70'
+                : 'border-emerald-200 bg-emerald-50/60'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              {audit.status === 'pass' ? (
+                <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+              ) : (
+                <AlertTriangle
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    audit.status === 'fail' ? 'text-red-700' : 'text-amber-700'
+                  }`}
+                />
+              )}
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-xs font-bold text-neutral-950">
+                    Ads Readiness &amp; ads.txt Verification
+                  </h3>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${
+                      audit.status === 'fail'
+                        ? 'bg-red-100 text-red-800'
+                        : audit.status === 'warn'
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-emerald-100 text-emerald-800'
+                    }`}
+                  >
+                    {audit.status === 'pass'
+                      ? 'Verified'
+                      : audit.status === 'warn'
+                        ? 'Needs Attention'
+                        : 'Action Required'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-neutral-600 mt-0.5">
+                  /ads.txt: <span className="font-semibold">{audit.adsTxtValidEntries}</span> valid rules
+                  {' · '}
+                  /app-ads.txt: <span className="font-semibold">{audit.appAdsTxtValidEntries}</span> valid rules
+                  {audit.detectedPublisherIds.length > 0 && (
+                    <>
+                      {' · '}
+                      Active publisher IDs:{' '}
+                      <span className="font-mono font-semibold text-neutral-800">
+                        {audit.detectedPublisherIds.join(', ')}
+                      </span>
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <a
+                href="/ads.txt"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-[11px] font-semibold text-neutral-700 hover:bg-neutral-50"
+              >
+                <ExternalLink className="w-3 h-3" />
+                <span>View /ads.txt</span>
+              </a>
+              <button
+                type="button"
+                disabled={auditLoading}
+                onClick={() => void loadAudit()}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-[11px] font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw className={`w-3 h-3 ${auditLoading ? 'animate-spin' : ''}`} />
+                <span>Re-check</span>
+              </button>
+            </div>
+          </div>
+
+          {audit.recommendations.length > 0 && (
+            <ul className="space-y-1 text-[11px] text-neutral-700 pl-6 list-disc">
+              {audit.recommendations.map((rec, i) => (
+                <li key={i}>{rec}</li>
+              ))}
+            </ul>
+          )}
+
+          {audit.invalidLines.length > 0 && (
+            <div className="rounded-xl border border-red-200 bg-white/90 p-2.5 space-y-1 text-[11px]">
+              <div className="font-semibold text-red-800">Syntax warnings</div>
+              {audit.invalidLines.slice(0, 4).map((inv, idx) => (
+                <div key={idx} className="text-neutral-700 font-mono text-[11px] truncate">
+                  {inv.file}:{inv.lineNumber} — {inv.reason}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {audit.sampleLines.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-white px-3 py-2 text-[11px]">
+              <div className="min-w-0">
+                <span className="text-neutral-500 mr-2">Copy into Growth &amp; SEO → ads.txt:</span>
+                <code className="font-mono font-semibold text-neutral-900">
+                  {audit.sampleLines[0]}
+                </code>
+              </div>
+              <button
+                type="button"
+                onClick={() => void copySampleLine(audit.sampleLines[0])}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-neutral-950 text-white text-[11px] font-semibold hover:bg-neutral-800 cursor-pointer shrink-0"
+              >
+                {copiedSampleLine === audit.sampleLines[0] ? (
+                  <>
+                    <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3 h-3" />
+                    <span>Copy Line</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {banner && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-800 flex items-center justify-between gap-2">

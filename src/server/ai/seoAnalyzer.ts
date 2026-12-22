@@ -113,6 +113,11 @@ function countMissingImageAlts(rawContent: string, coverImage: string | null, co
           if (it.imageUrl?.trim() && !it.alt?.trim()) missing += 1;
         }
       }
+      if (blk.type === 'gallery') {
+        for (const it of blk.items) {
+          if (it.imageUrl?.trim() && !it.alt?.trim()) missing += 1;
+        }
+      }
       if (blk.type === 'html') {
         const imgs = blk.html.match(/<img\b[^>]*>/gi) || [];
         for (const imgTag of imgs) {
@@ -413,6 +418,21 @@ export async function runFullSeoAudit(actorEmail = 'system'): Promise<{
         )
         .join(' '),
     },
+    ...(catalog.site.aboutUsJson?.enabled !== false
+      ? [
+          {
+            url: '/about',
+            title: catalog.site.aboutUsJson?.seoTitle || `About Us — ${catalog.site.brandName}`,
+            desc:
+              catalog.site.aboutUsJson?.seoDescription ||
+              catalog.site.aboutUsJson?.subtitle ||
+              `Meet the team and product philosophy behind ${catalog.site.brandName}.`,
+            body:
+              catalog.site.aboutUsJson?.storyContent ||
+              `${catalog.site.brandName} ${catalog.site.description}`,
+          },
+        ]
+      : []),
     {
       url: '/privacy-policy',
       title: `Privacy Policy — ${catalog.site.brandName}`,

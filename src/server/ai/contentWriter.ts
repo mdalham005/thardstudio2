@@ -19,9 +19,14 @@ import {
 } from '../../lib/postBlocks.ts';
 import type {
   AiTaskItem,
+  BacklinkCandidatePost,
   GeneratedArticleSection,
   WriterSeoSuggestions,
 } from '../../types/ai.ts';
+import {
+  resolveRequestedBacklinks,
+  weaveMissingBacklinksIntoSections,
+} from './blogBacklinks.ts';
 import { sha256Hex } from './crypto.ts';
 import { logAiActivity, runAiTask } from './providers.ts';
 import {
@@ -331,6 +336,19 @@ export interface WriterAdSummary {
   adUnitKey: string;
 }
 
+export interface WriterBacklinkSettings {
+  includeBacklinks?: boolean;
+  backlinkCount?: number;
+  backlinkMode?: 'auto' | 'manual';
+  selectedPostIds?: number[];
+}
+
+export interface WriterBacklinkSummary {
+  enabled: boolean;
+  insertedCount: number;
+  links: Array<{ title: string; url: string }>;
+}
+
 function buildPostDocumentFromSections(params: {
   sections: GeneratedArticleSection[];
   seo: WriterSeoSuggestions;
@@ -411,6 +429,7 @@ export async function generateArticleWithCheckpoints(input: {
   providerSlug?: string;
   model?: string;
   adSettings?: WriterAdSettings;
+  backlinkSettings?: WriterBacklinkSettings;
   actorUserId?: number | null;
   actorName?: string;
   actorEmail?: string;
@@ -422,6 +441,7 @@ export async function generateArticleWithCheckpoints(input: {
   usedAi: boolean;
   resumedFromCheckpoint: boolean;
   adSummary: WriterAdSummary;
+  backlinkSummary: WriterBacklinkSummary;
 }> {
   if (!input.approved) {
     throw new Error('Explicit prompt approval is required before generating the full article.');
@@ -479,6 +499,24 @@ export async function generateArticleWithCheckpoints(input: {
     configJson: { ...cfg, sections: rawSections },
   });
 
+  const backlinkTargets: BacklinkCandidatePost[] =
+    input.backlinkSettings?.includeBacklinks === false
+      ? []
+      : await resolveRequestedBacklinks({
+          topic,
+          category,
+          keywords: [focusKeyword, ...secondaryKeywords],
+          excludePostId: task.draftPostId ?? null,
+          includeBacklinks: true,
+          backlinkMode: input.backlinkSettings?.backlinkMode || 'auto',
+          backlinkCount: input.backlinkSettings?.backlinkCount || 2,
+          selectedPostIds: input.backlinkSettings?.selectedPostIds || [],
+        });
+
+  const bodySectionKeys = enabledSections
+    .filter((s) => s.kind === 'section' || s.kind === 'custom')
+    .map((s) => s.key);
+
   const generatedSections: GeneratedArticleSection[] = [];
   const completedSteps = new Set<string>(task.completedStepsJson || []);
   let totalPromptTokens = task.totalPromptTokens || 0;
@@ -520,6 +558,11 @@ export async function generateArticleWithCheckpoints(input: {
           insertedSlots: 0,
           adUnitKey: sanitizeAdUnitKey(input.adSettings?.adUnitKey),
         },
+        backlinkSummary: {
+          enabled: input.backlinkSettings?.includeBacklinks !== false,
+          insertedCount: 0,
+          links: [],
+        },
       };
     }
 
@@ -537,6 +580,18 @@ export async function generateArticleWithCheckpoints(input: {
         ? 'You write concise, accurate FAQ entries for a tech & mobile app blog. Return strict JSON: {"heading": string, "faqs": [{"question": string, "answer": string}]} with 3–4 helpful Q&As. No hype, no invented stats.'
         : 'You write clear, engaging, human-sounding blog sections in Markdown (paragraphs and optional bullet lists, no H1). Return strict JSON: {"heading": string, "body": string}. Do not repeat the article title.';
 
+    const bodyIdx = bodySectionKeys.indexOf(sec.key);
+    const assignedBacklinks =
+      bodyIdx >= 0 && backlinkTargets.length > 0
+        ? backlinkTargets.filter((_, bIdx) => bIdx % Math.max(1, bodySectionKeys.length) === bodyIdx)
+        : [];
+    const backlinkInstruction =
+      assignedBacklinks.length > 0
+        ? `Naturally include Markdown internal link(s) back to these existing related blog post(s): ${assignedBacklinks
+            .map((b) => `[${b.title}](${b.url})`)
+            .join(', ')}.`
+        : '';
+
     const secPrompt = [
       `Approved editorial brief:\n${approvedPrompt.slice(0, 2200)}`,
       `Article topic: ${topic}`,
@@ -544,6 +599,7 @@ export async function generateArticleWithCheckpoints(input: {
       `Write ONLY this single section: "${sec.label}" (kind: ${sec.kind}, suggested heading: "${sec.heading || sec.label}").`,
       sec.kind === 'intro' ? 'Keep heading empty ("") and write a crisp 2-paragraph opening hook.' : '',
       sec.kind === 'conclusion' ? 'Write a concise takeaway paragraph plus a subtle next-step note.' : '',
+      backlinkInstruction,
       `Keep it concise and token-efficient.`,
     ]
       .filter(Boolean)
@@ -650,6 +706,41 @@ export async function generateArticleWithCheckpoints(input: {
     });
   }
 
+  // Guarantee every requested backlink to existing related posts is present across sections
+  let appliedBacklinks: BacklinkCandidatePost[] = [];
+  if (input.backlinkSettings?.includeBacklinks !== false && backlinkTargets.length > 0) {
+    const eligibleIndices = generatedSections
+      .map((s, idx) => ({ s, idx }))
+      .filter(({ s }) => !s.hidden && (s.kind === 'section' || s.kind === 'custom'))
+      .map(({ idx }) => idx);
+    const conclusionIdx = generatedSections.findIndex((s) => !s.hidden && s.kind === 'conclusion');
+    const targetIndices =
+      eligibleIndices.length > 0
+        ? eligibleIndices
+        : generatedSections
+            .map((s, idx) => ({ s, idx }))
+            .filter(({ s }) => !s.hidden && s.kind !== 'faq')
+            .map(({ idx }) => idx);
+
+    if (targetIndices.length > 0) {
+      const woven = weaveMissingBacklinksIntoSections({
+        sections: targetIndices.map((idx) => generatedSections[idx]),
+        conclusion: conclusionIdx >= 0 ? generatedSections[conclusionIdx].body : '',
+        targets: backlinkTargets,
+      });
+      targetIndices.forEach((secIdx, i) => {
+        generatedSections[secIdx] = woven.sections[i];
+      });
+      if (conclusionIdx >= 0 && woven.conclusion) {
+        generatedSections[conclusionIdx] = {
+          ...generatedSections[conclusionIdx],
+          body: woven.conclusion,
+        };
+      }
+      appliedBacklinks = woven.usedTargets;
+    }
+  }
+
   // Generate SEO metadata (reuses checkpoint if present)
   const faqSection = generatedSections.find((s) => s.kind === 'faq' && !s.hidden);
   const plainBody = generatedSections
@@ -668,6 +759,18 @@ export async function generateArticleWithCheckpoints(input: {
     useAi: usedAi,
     providerSlug: preferredProvider,
   });
+
+  if (appliedBacklinks.length > 0) {
+    const existingUrls = new Set(seo.internalLinks.map((l) => l.url));
+    const backlinkEntries = appliedBacklinks
+      .filter((b) => !existingUrls.has(b.url))
+      .map((b) => ({
+        title: b.title,
+        url: b.url,
+        reason: `Backlink to related ${b.category} post`,
+      }));
+    seo.internalLinks = [...backlinkEntries, ...seo.internalLinks].slice(0, 8);
+  }
 
   if (faqSection?.faqs?.length && seo.faqs.length === 0) {
     seo.faqs = faqSection.faqs;
@@ -790,12 +893,18 @@ export async function generateArticleWithCheckpoints(input: {
     },
   });
 
+  const backlinkSummary: WriterBacklinkSummary = {
+    enabled: input.backlinkSettings?.includeBacklinks !== false,
+    insertedCount: appliedBacklinks.length,
+    links: appliedBacklinks.map((b) => ({ title: b.title, url: b.url })),
+  };
+
   await logAiActivity({
     actorUserId: input.actorUserId ?? null,
     actorEmail,
     action: 'WRITER_DRAFT_GENERATED',
     taskType: 'blog_draft',
-    summary: `Saved draft "${topic}" (#${draftPostId}) with ${generatedSections.length} sections, ads=${adSummary.showAds ? 'on' : 'off'}, autoAds=${adSummary.showAutoAds ? 'on' : 'off'}, inlineSlots=${adSummary.insertedSlots} (strictly draft, not published).`,
+    summary: `Saved draft "${topic}" (#${draftPostId}) with ${generatedSections.length} sections, backlinks=${backlinkSummary.insertedCount}, ads=${adSummary.showAds ? 'on' : 'off'}, autoAds=${adSummary.showAutoAds ? 'on' : 'off'}, inlineSlots=${adSummary.insertedSlots} (strictly draft, not published).`,
     tokensUsed: totalTokens,
   });
 
@@ -807,6 +916,7 @@ export async function generateArticleWithCheckpoints(input: {
     usedAi,
     resumedFromCheckpoint,
     adSummary,
+    backlinkSummary,
   };
 }
 

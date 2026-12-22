@@ -121,6 +121,30 @@ export interface AdAnalyticsResponse {
   byDay: AdAnalyticsDayRow[];
 }
 
+export interface AdsTxtInvalidLine {
+  file: 'ads.txt' | 'app-ads.txt';
+  lineNumber: number;
+  raw: string;
+  reason: string;
+}
+
+export interface AdsTxtAuditResult {
+  status: 'pass' | 'warn' | 'fail';
+  adsTxtConfigured: boolean;
+  appAdsTxtConfigured: boolean;
+  adsTxtValidEntries: number;
+  appAdsTxtValidEntries: number;
+  invalidLines: AdsTxtInvalidLine[];
+  detectedPublisherIds: string[];
+  declaredPublisherIds: string[];
+  missingPublisherIds: string[];
+  hasEnabledAdSense: boolean;
+  hasEnabledUnits: boolean;
+  recommendations: string[];
+  sampleLines: string[];
+  checkedAt: string;
+}
+
 export const AD_FORMAT_OPTIONS: ReadonlyArray<{ value: AdFormatType; label: string; hint: string }> = [
   { value: 'adsense', label: 'Google AdSense', hint: 'AdSense <ins> + script snippet' },
   { value: 'html', label: 'HTML Ad Code', hint: 'Standard HTML / link / styled unit' },

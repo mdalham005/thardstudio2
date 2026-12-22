@@ -4,12 +4,16 @@ import { desc, eq, sql } from 'drizzle-orm';
 import { db, isDbConfigured } from '../../db/index.ts';
 import { mockStore, nextMockId } from '../../db/mockStore.ts';
 import {
+  adUnits,
   aiUsageLogs,
   apps,
   blogPosts,
   customPages,
+  heroSettings,
+  offerSettings,
   securityAlerts,
   siteSettings,
+  urlRedirects,
   users,
   websiteHealthReports,
 } from '../../db/schema.ts';
@@ -20,6 +24,7 @@ import type {
   SecurityAlertItem,
   WebsiteHealthReportItem,
 } from '../../types/ai.ts';
+import { auditAdsTxtConfig } from '../adsAudit.ts';
 import { hasConfiguredMasterKey } from './crypto.ts';
 import { getAiSettings, logAiActivity } from './providers.ts';
 
@@ -84,45 +89,170 @@ function isValidProbeOrigin(raw?: string): string | null {
   }
 }
 
-function extractInternalPathsFromSite(data: {
-  site: { navLinksJson: Array<{ href: string }>; footerLinksJson: Array<{ links: Array<{ href: string }> }> };
-  posts: Array<{ content: string }>;
-  pages: Array<{ body: string }>;
-}): string[] {
-  const rawUrls: string[] = [
-    ...(data.site.navLinksJson || []).map((n) => n.href),
-    ...(data.site.footerLinksJson || []).flatMap((grp) => (grp.links || []).map((l) => l.href)),
-  ];
+interface InternalLinkRef {
+  path: string;
+  source: string;
+}
 
+function normalizeInternalPath(raw: string): string | null {
+  const cleaned = (raw || '').split('#')[0].split('?')[0].trim();
+  if (!cleaned.startsWith('/') || cleaned.startsWith('//') || cleaned.length === 0) {
+    return null;
+  }
+  return cleaned;
+}
+
+function scanStringForInternalPaths(rawText: string): string[] {
+  if (!rawText) return [];
+  const results: string[] = [];
   const regex = /(?:href|to)=["'](\/[^"'#\s?]*)["']|\]\((\/[^)#\s?]*)\)/gi;
-  for (const post of data.posts) {
-    let m: RegExpExecArray | null;
-    while ((m = regex.exec(post.content)) !== null) {
-      rawUrls.push(m[1] || m[2]);
-    }
-    const doc = parsePostDocument(post.content);
-    if (doc) {
-      for (const blk of doc.blocks) {
-        if (blk.type === 'cta' && blk.buttonUrl?.startsWith('/')) {
-          rawUrls.push(blk.buttonUrl.split('#')[0]);
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(rawText)) !== null) {
+    const candidate = m[1] || m[2];
+    if (candidate) results.push(candidate);
+  }
+  return results;
+}
+
+function extractPostDocumentLinks(
+  rawContent: string,
+  sourceLabel: string,
+  pushRef: (rawUrl: string | undefined, source: string) => void,
+) {
+  const doc = parsePostDocument(rawContent);
+  if (!doc) return;
+  for (const blk of doc.blocks) {
+    if (blk.hidden) continue;
+    if (blk.type === 'cta' && blk.buttonUrl) {
+      pushRef(blk.buttonUrl, `${sourceLabel} CTA`);
+    } else if (blk.type === 'columns') {
+      for (const item of blk.items || []) {
+        if (item.buttonUrl) pushRef(item.buttonUrl, `${sourceLabel} grid`);
+        for (const raw of scanStringForInternalPaths(item.body || '')) {
+          pushRef(raw, `${sourceLabel} grid`);
         }
+      }
+    } else if (blk.type === 'faq') {
+      for (const item of blk.items || []) {
+        for (const raw of scanStringForInternalPaths(item.answer || '')) {
+          pushRef(raw, `${sourceLabel} FAQ`);
+        }
+      }
+    } else if (blk.type === 'table') {
+      for (const row of blk.rows || []) {
+        for (const cell of row.cells || []) {
+          for (const raw of scanStringForInternalPaths(cell || '')) {
+            pushRef(raw, `${sourceLabel} table`);
+          }
+        }
+      }
+    } else if (blk.type === 'text' || blk.type === 'image_text') {
+      for (const raw of scanStringForInternalPaths(blk.body || '')) {
+        pushRef(raw, sourceLabel);
+      }
+    } else if (blk.type === 'html') {
+      for (const raw of scanStringForInternalPaths(blk.html || '')) {
+        pushRef(raw, sourceLabel);
       }
     }
   }
-  for (const pg of data.pages) {
-    let m: RegExpExecArray | null;
-    while ((m = regex.exec(pg.body)) !== null) {
-      rawUrls.push(m[1] || m[2]);
+}
+
+function extractInternalLinkRefs(data: {
+  site: {
+    navLinksJson: Array<{ label?: string; href: string }>;
+    headerConfigJson?: {
+      showCtaButton?: boolean;
+      ctaLabel?: string;
+      ctaHref?: string;
+      moreMenuLinks?: Array<{ label?: string; href: string }>;
+    } | null;
+    footerLinksJson: Array<{ title?: string; links: Array<{ label?: string; href: string }> }>;
+  };
+  hero?: {
+    primaryBtnLabel?: string;
+    primaryBtnHref?: string;
+    secondaryBtnLabel?: string;
+    secondaryBtnHref?: string;
+  } | null;
+  offer?: {
+    enabled?: boolean;
+    linkLabel?: string;
+    linkHref?: string;
+  } | null;
+  posts: Array<{ title?: string; slug?: string; status?: string; content: string }>;
+  pages: Array<{ title?: string; slug?: string; status?: string; body: string }>;
+}): InternalLinkRef[] {
+  const refs: InternalLinkRef[] = [];
+  const seenPairs = new Set<string>();
+
+  const pushRef = (rawUrl: string | undefined, source: string) => {
+    const normalized = normalizeInternalPath(rawUrl || '');
+    if (!normalized) return;
+    const key = `${normalized}::${source}`;
+    if (seenPairs.has(key)) return;
+    seenPairs.add(key);
+    refs.push({ path: normalized, source });
+  };
+
+  for (const nav of data.site.navLinksJson || []) {
+    pushRef(nav.href, `Nav "${(nav.label || nav.href || 'link').slice(0, 32)}"`);
+  }
+
+  for (const more of data.site.headerConfigJson?.moreMenuLinks || []) {
+    pushRef(more.href, `More menu "${(more.label || more.href || 'link').slice(0, 32)}"`);
+  }
+
+  if (data.site.headerConfigJson?.showCtaButton && data.site.headerConfigJson?.ctaHref) {
+    pushRef(
+      data.site.headerConfigJson.ctaHref,
+      `Header CTA "${(data.site.headerConfigJson.ctaLabel || 'CTA').slice(0, 32)}"`,
+    );
+  }
+
+  if (data.hero?.primaryBtnHref) {
+    pushRef(
+      data.hero.primaryBtnHref,
+      `Hero button "${(data.hero.primaryBtnLabel || 'Primary').slice(0, 28)}"`,
+    );
+  }
+  if (data.hero?.secondaryBtnHref) {
+    pushRef(
+      data.hero.secondaryBtnHref,
+      `Hero button "${(data.hero.secondaryBtnLabel || 'Secondary').slice(0, 28)}"`,
+    );
+  }
+  if (data.offer?.enabled !== false && data.offer?.linkHref) {
+    pushRef(
+      data.offer.linkHref,
+      `Offer bar "${(data.offer.linkLabel || 'Offer').slice(0, 28)}"`,
+    );
+  }
+
+  for (const grp of data.site.footerLinksJson || []) {
+    for (const link of grp.links || []) {
+      pushRef(link.href, `Footer "${(link.label || link.href || 'link').slice(0, 32)}"`);
     }
   }
 
-  return Array.from(
-    new Set(
-      rawUrls
-        .map((u) => (u || '').split('#')[0].split('?')[0].trim())
-        .filter((u) => u.startsWith('/') && !u.startsWith('//') && u.length > 0),
-    ),
-  ).slice(0, 40);
+  for (const post of data.posts) {
+    if (post.status === 'archived') continue;
+    const postLabel = `Post "${(post.title || post.slug || 'untitled').slice(0, 34)}"`;
+    for (const raw of scanStringForInternalPaths(post.content)) {
+      pushRef(raw, postLabel);
+    }
+    extractPostDocumentLinks(post.content, postLabel, pushRef);
+  }
+
+  for (const pg of data.pages) {
+    const pageLabel = `Page "${(pg.title || pg.slug || 'untitled').slice(0, 34)}"`;
+    for (const raw of scanStringForInternalPaths(pg.body)) {
+      pushRef(raw, pageLabel);
+    }
+    extractPostDocumentLinks(pg.body, pageLabel, pushRef);
+  }
+
+  return refs.slice(0, 160);
 }
 
 export async function runHealthAndSecurityScan(
@@ -198,43 +328,57 @@ export async function runHealthAndSecurityScan(
     });
   }
 
-  // 2. Gather catalog data for route/link validation
+  // 2. Gather catalog data for route/link validation & ads.txt audit
   const siteData = !isDbConfigured
     ? {
         site: mockStore.siteSettings,
+        hero: mockStore.heroSettings,
+        offer: mockStore.offerSettings,
         apps: mockStore.apps,
         pages: mockStore.customPages,
         posts: mockStore.blogPosts,
+        redirects: mockStore.urlRedirects,
         users: mockStore.users,
         usageLogs: mockStore.aiUsageLogs,
+        adUnits: mockStore.adUnits,
       }
     : await (async () => {
         await ensureSeeded();
-        const [s, a, p, bp, u, logs] = await Promise.all([
+        const [s, h, o, a, p, bp, redir, u, logs, units] = await Promise.all([
           db.select().from(siteSettings).limit(1),
+          db.select().from(heroSettings).limit(1),
+          db.select().from(offerSettings).limit(1),
           db.select().from(apps),
           db.select().from(customPages),
           db.select().from(blogPosts),
+          db.select().from(urlRedirects),
           db.select({ id: users.id, role: users.role, passwordHash: users.passwordHash }).from(users),
           db.select().from(aiUsageLogs).orderBy(desc(aiUsageLogs.createdAt)).limit(50),
+          db.select().from(adUnits),
         ]);
         return {
           site: s[0] || mockStore.siteSettings,
+          hero: h[0] || mockStore.heroSettings,
+          offer: o[0] || mockStore.offerSettings,
           apps: a,
           pages: p,
           posts: bp,
+          redirects: redir,
           users: u,
           usageLogs: logs,
+          adUnits: units,
         };
       })();
 
   // 3. Probe core HTTP endpoints
   const privacyEnabled = siteData.site.privacyPolicyJson?.enabled !== false;
+  const aboutEnabled = siteData.site.aboutUsJson?.enabled !== false;
   const coreRoutes = [
     '/',
     '/apps',
     '/blog',
     '/changelog',
+    ...(aboutEnabled ? ['/about'] : []),
     ...(privacyEnabled ? ['/privacy-policy'] : []),
     '/sitemap.xml',
     '/robots.txt',
@@ -289,6 +433,8 @@ export async function runHealthAndSecurityScan(
   // 4. Internal broken links check
   const knownValidRoutes = new Set<string>([
     '/',
+    '/about',
+    '/about-us',
     '/apps',
     '/blog',
     '/changelog',
@@ -310,10 +456,15 @@ export async function runHealthAndSecurityScan(
     }
   }
   const publishedPageSlugMap = new Map<number, string>();
+  const allPageSlugMap = new Map<number, string>();
+  const draftOrUnpublishedRoutes = new Set<string>();
   for (const pg of siteData.pages) {
+    allPageSlugMap.set(pg.id, pg.slug);
     if (pg.status === 'published') {
       knownValidRoutes.add(`/${pg.slug}`);
       publishedPageSlugMap.set(pg.id, pg.slug);
+    } else {
+      draftOrUnpublishedRoutes.add(`/${pg.slug}`);
     }
   }
   const nowMs = Date.now();
@@ -321,24 +472,64 @@ export async function runHealthAndSecurityScan(
     const isLive =
       post.status === 'published' ||
       (post.status === 'scheduled' && new Date(post.publishedAt).getTime() <= nowMs);
-    if (!isLive) continue;
+    const parentSlug =
+      post.pageId !== null && post.pageId !== undefined ? allPageSlugMap.get(post.pageId) : null;
+    const postPath = parentSlug ? `/${parentSlug}/${post.slug}` : `/blog/${post.slug}`;
+    if (!isLive) {
+      draftOrUnpublishedRoutes.add(postPath);
+      continue;
+    }
     if (post.pageId !== null && post.pageId !== undefined) {
       const pSlug = publishedPageSlugMap.get(post.pageId);
-      if (!pSlug) continue;
+      if (!pSlug) {
+        draftOrUnpublishedRoutes.add(postPath);
+        continue;
+      }
       knownValidRoutes.add(`/${pSlug}/${post.slug}`);
     } else {
       knownValidRoutes.add(`/blog/${post.slug}`);
     }
   }
 
-  const referencedPaths = extractInternalPathsFromSite({
+  const redirectMap = new Map<string, string>();
+  for (const redir of siteData.redirects || []) {
+    const fromNorm = normalizeInternalPath(redir.fromPath);
+    const toClean = (redir.toPath || '').trim();
+    if (fromNorm && toClean) {
+      redirectMap.set(fromNorm, toClean);
+    }
+  }
+
+  const isStaticAssetOrApi = (p: string) =>
+    p.startsWith('/uploads/') ||
+    p.startsWith('/src/') ||
+    p.startsWith('/assets/') ||
+    p.startsWith('/api/');
+
+  const isResolvableTarget = (p: string, depth = 0): boolean => {
+    if (depth > 3) return false;
+    if (knownValidRoutes.has(p) || isStaticAssetOrApi(p)) return true;
+    const redirected = redirectMap.get(p);
+    if (!redirected) return false;
+    if (/^https?:\/\//i.test(redirected)) return true;
+    const nextPath = normalizeInternalPath(redirected);
+    if (!nextPath) return false;
+    return isResolvableTarget(nextPath, depth + 1);
+  };
+
+  const linkRefs = extractInternalLinkRefs({
     site: siteData.site,
+    hero: siteData.hero,
+    offer: siteData.offer,
     posts: siteData.posts,
     pages: siteData.pages,
   });
-  const brokenLinks = referencedPaths.filter(
-    (p) => !knownValidRoutes.has(p) && !p.startsWith('/uploads/') && !p.startsWith('/src/') && !p.startsWith('/assets/'),
-  );
+  const brokenRefs = linkRefs.filter((ref) => !isResolvableTarget(ref.path));
+  const brokenLinks = Array.from(new Set(brokenRefs.map((r) => r.path)));
+  const brokenSummaryList = brokenRefs.slice(0, 6).map((r) => {
+    const suffix = draftOrUnpublishedRoutes.has(r.path) ? ' (draft/unpublished target)' : '';
+    return `${r.source} → ${r.path}${suffix}`;
+  });
 
   checks.push({
     id: 'broken_links',
@@ -347,15 +538,89 @@ export async function runHealthAndSecurityScan(
     status: brokenLinks.length === 0 ? 'pass' : 'warn',
     detail:
       brokenLinks.length === 0
-        ? `Checked ${referencedPaths.length} internal links across navigation, CTAs, and posts — zero broken paths.`
-        : `Found ${brokenLinks.length} internal path(s) pointing to unpublished or unknown targets: ${brokenLinks.slice(0, 5).join(', ')}`,
+        ? `Checked ${linkRefs.length} internal link references across header menus, hero/offer CTAs, footers, pages, redirects, and post blocks — zero broken paths.`
+        : `Found ${brokenLinks.length} broken internal target(s): ${brokenSummaryList.join('; ')}`,
     metric: `${brokenLinks.length} broken`,
     recommendedFix:
       brokenLinks.length > 0
-        ? 'Update outdated navigation or post CTA links, or create 301 redirects in Beta, Ads & SEO.'
+        ? 'Publish draft targets, fix outdated links in Navigation/Hero/Posts/Pages, or configure 301 redirects in Growth & SEO.'
         : undefined,
     priority: brokenLinks.length > 0 ? 'high' : 'low',
   });
+  if (brokenLinks.length > 0) {
+    candidateAlerts.push({
+      severity: 'medium',
+      category: 'broken_links',
+      title: `${brokenLinks.length} broken internal link${brokenLinks.length === 1 ? '' : 's'} detected`,
+      description: `Unresolved internal targets found: ${brokenSummaryList.join('; ')}`,
+      recommendedFix:
+        'Fix the link destinations in Navigation/Header, Posts, or Pages, or add a 301 redirect in Growth & SEO.',
+    });
+  }
+
+  // 4b. Automated ads.txt & AdSense publisher ID verification
+  const [adsTxtProbe, appAdsProbe] = await Promise.all([
+    probeLocalEndpoint(probeOrigin, '/ads.txt', probeHeaders),
+    probeLocalEndpoint(probeOrigin, '/app-ads.txt', probeHeaders),
+  ]);
+  const adsAudit = auditAdsTxtConfig({
+    adsTxt: siteData.site.adsTxt || '',
+    appAdsTxt: siteData.site.appAdsTxt || '',
+    units: (siteData.adUnits || []).map((u) => ({
+      key: u.key,
+      name: u.name,
+      adType: u.adType,
+      code: u.code || '',
+      enabled: Boolean(u.enabled),
+    })),
+  });
+  const adsEndpointFailed = !adsTxtProbe.ok || !appAdsProbe.ok;
+  const adsCheckStatus: 'pass' | 'warn' | 'fail' = adsEndpointFailed
+    ? 'fail'
+    : adsAudit.status;
+
+  checks.push({
+    id: 'ads_txt_verification',
+    category: 'health',
+    name: 'ads.txt & Publisher Verification',
+    status: adsCheckStatus,
+    detail: adsEndpointFailed
+      ? `Verification endpoint error (/ads.txt HTTP ${adsTxtProbe.status}, /app-ads.txt HTTP ${appAdsProbe.status}).`
+      : adsAudit.recommendations.length > 0
+        ? adsAudit.recommendations[0]
+        : `Verified /ads.txt (${adsAudit.adsTxtValidEntries} entries) and /app-ads.txt (${adsAudit.appAdsTxtValidEntries} entries); ${adsAudit.detectedPublisherIds.length} active publisher ID(s) matched cleanly.`,
+    metric:
+      adsAudit.missingPublisherIds.length > 0
+        ? `${adsAudit.missingPublisherIds.length} missing ID`
+        : adsAudit.invalidLines.length > 0
+          ? `${adsAudit.invalidLines.length} syntax err`
+          : `${adsAudit.adsTxtValidEntries + adsAudit.appAdsTxtValidEntries} rules`,
+    recommendedFix:
+      adsAudit.sampleLines.length > 0
+        ? `Add to ads.txt: ${adsAudit.sampleLines[0]}`
+        : adsAudit.recommendations[0],
+    priority: adsCheckStatus === 'fail' ? 'high' : adsCheckStatus === 'warn' ? 'medium' : 'low',
+  });
+
+  if (adsCheckStatus !== 'pass') {
+    candidateAlerts.push({
+      severity: adsCheckStatus === 'fail' ? 'high' : 'medium',
+      category: 'monetization_ads_txt',
+      title:
+        adsAudit.missingPublisherIds.length > 0
+          ? `ads.txt missing active AdSense publisher ID (${adsAudit.missingPublisherIds.join(', ')})`
+          : adsAudit.invalidLines.length > 0
+            ? `ads.txt contains ${adsAudit.invalidLines.length} malformed rule line(s)`
+            : 'ads.txt configuration attention needed',
+      description:
+        adsAudit.recommendations.join(' ') ||
+        'Review /ads.txt and /app-ads.txt configuration in Ads Manager or Site Settings.',
+      recommendedFix:
+        adsAudit.sampleLines.length > 0
+          ? `Paste "${adsAudit.sampleLines[0]}" into your ads.txt configuration in Growth & SEO or Site Settings.`
+          : 'Fix flagged lines in ads.txt / app-ads.txt using standard "domain, pub-id, DIRECT|RESELLER, cert_id" format.',
+    });
+  }
 
   // 5. Mobile responsiveness & missing metadata checks
   let hasViewportMeta = false;

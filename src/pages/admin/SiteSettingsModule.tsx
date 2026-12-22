@@ -293,7 +293,10 @@ export function SiteSettingsModule() {
             onClick={() =>
               setForm({
                 ...form,
-                navLinksJson: [...form.navLinksJson, { label: 'New Link', href: '#apps' }],
+                navLinksJson: [
+                  ...form.navLinksJson,
+                  { label: 'New Link', href: '#apps', openInNewTab: false },
+                ],
               })
             }
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-neutral-200 text-xs font-semibold hover:bg-neutral-50 cursor-pointer"
@@ -328,6 +331,29 @@ export function SiteSettingsModule() {
                 placeholder="#section or /blog"
                 className="flex-1 px-3 py-2 rounded-xl border border-neutral-200 text-sm font-mono"
               />
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(link.openInNewTab)}
+                title={
+                  link.openInNewTab
+                    ? 'Opens in a new browser tab or window (click to open in same tab)'
+                    : 'Opens in the same tab (click to open in a new tab or window)'
+                }
+                onClick={() => {
+                  const next = [...form.navLinksJson];
+                  next[idx] = { ...next[idx], openInNewTab: !link.openInNewTab };
+                  setForm({ ...form, navLinksJson: next });
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  link.openInNewTab
+                    ? 'bg-[#7c3aed]/10 border-[#7c3aed]/40 text-[#7c3aed]'
+                    : 'bg-white border-neutral-200 text-neutral-500 hover:bg-neutral-50'
+                }`}
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>New tab</span>
+              </button>
               <div className="flex items-center gap-1">
                 <button
                   type="button"

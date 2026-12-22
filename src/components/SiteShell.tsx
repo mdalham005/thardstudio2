@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, ChevronDown, Mail, Menu, Search, X, Globe, Github, Linkedin, Instagram } from 'lucide-react';
-import type { AppItem, CustomPage, SiteSettings } from '../types/cms.ts';
+import type { AppItem, CustomPage, NavLinkItem, SiteSettings } from '../types/cms.ts';
 import {
+  normalizeAboutUs,
   normalizeFooterConfig,
   normalizeHeaderConfig,
   normalizePrivacyPolicy,
@@ -113,6 +114,7 @@ export function SiteShell({
   const headerCfg = normalizeHeaderConfig(siteSettings.headerConfigJson);
   const footerCfg = normalizeFooterConfig(siteSettings.footerConfigJson);
   const privacyCfg = normalizePrivacyPolicy(siteSettings.privacyPolicyJson);
+  const aboutCfg = normalizeAboutUs(siteSettings.aboutUsJson);
 
   const hiddenHashes = new Set<string>();
   if (siteSettings.appsVisible === false) hiddenHashes.add('#apps');
@@ -126,20 +128,23 @@ export function SiteShell({
 
   const isPrivacyHref = (href: string) =>
     href === '/privacy-policy' || href === '/privacy';
+  const isAboutHref = (href: string) =>
+    href === '/about' || href === '/about-us';
 
   const isNavItemVisible = (href: string) => {
     if (hiddenHashes.has(href)) return false;
     if (href === '/admin') return false;
     if (privacyCfg.enabled === false && isPrivacyHref(href)) return false;
+    if (aboutCfg.enabled === false && isAboutHref(href)) return false;
     return true;
   };
 
   const baseNavLinks = siteSettings.navLinksJson.filter((link) => isNavItemVisible(link.href));
 
   const existingHrefs = new Set(baseNavLinks.map((l) => l.href.toLowerCase()));
-  const extraPageLinks = customPages
+  const extraPageLinks: NavLinkItem[] = customPages
     .filter((p) => p.status === 'published' && p.showInNav)
-    .map((p) => ({ label: p.title, href: `/${p.slug}` }));
+    .map((p) => ({ label: p.title, href: `/${p.slug}`, openInNewTab: false }));
 
   const includePagesInMore = headerCfg.showMoreMenu && headerCfg.moreMenuIncludeCustomPages;
   const visibleNavLinks = includePagesInMore
@@ -165,9 +170,14 @@ export function SiteShell({
       })()
     : [];
 
-  const handleNavClick = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
+  const handleNavClick = (
+    e: React.MouseEvent<HTMLAnchorElement>,
+    href: string,
+    openInNewTab = false,
+  ) => {
     setMobileOpen(false);
     setMoreOpen(false);
+    if (openInNewTab) return;
     if (href.startsWith('#')) {
       e.preventDefault();
       if (location.pathname !== '/') {
@@ -241,12 +251,17 @@ export function SiteShell({
 
   const renderDesktopNavItems = () => (
     <>
-      {visibleNavLinks.map((item, idx) =>
-        item.href.startsWith('/') && !item.href.startsWith('//') ? (
+      {visibleNavLinks.map((item, idx) => {
+        const openNewTab = Boolean(item.openInNewTab);
+        const isInternal = item.href.startsWith('/') && !item.href.startsWith('//');
+        const resolvedHref = openNewTab && item.href.startsWith('#') ? `/${item.href}` : item.href;
+        return isInternal ? (
           <Link
             key={`${item.label}-${item.href}-${idx}`}
             to={item.href}
-            aria-current={isHrefActive(item.href) ? 'page' : undefined}
+            target={openNewTab ? '_blank' : undefined}
+            rel={openNewTab ? 'noopener noreferrer' : undefined}
+            aria-current={!openNewTab && isHrefActive(item.href) ? 'page' : undefined}
             className={`${navLinkClass} ${isHrefActive(item.href) ? activeNavLinkClass : ''}`}
           >
             {item.label}
@@ -254,14 +269,16 @@ export function SiteShell({
         ) : (
           <a
             key={`${item.label}-${item.href}-${idx}`}
-            href={item.href}
-            onClick={(e) => handleNavClick(e, item.href)}
+            href={resolvedHref}
+            target={openNewTab ? '_blank' : undefined}
+            rel={openNewTab ? 'noopener noreferrer' : undefined}
+            onClick={(e) => handleNavClick(e, item.href, openNewTab)}
             className={navLinkClass}
           >
             {item.label}
           </a>
-        ),
-      )}
+        );
+      })}
 
       {headerCfg.showMoreMenu && moreDropdownItems.length > 0 && (
         <div ref={moreMenuRef} className="relative">
@@ -299,12 +316,15 @@ export function SiteShell({
                     : 'text-neutral-700 hover:text-neutral-950 hover:bg-[#fff0ea]/80'
                 }`;
 
+                const openNewTab = Boolean(item.openInNewTab);
                 if (item.href.startsWith('/') && !item.href.startsWith('//')) {
                   return (
                     <Link
                       key={`${item.label}-${item.href}-${idx}`}
                       role="menuitem"
                       to={item.href}
+                      target={openNewTab ? '_blank' : undefined}
+                      rel={openNewTab ? 'noopener noreferrer' : undefined}
                       onClick={() => setMoreOpen(false)}
                       className={itemClass}
                     >
@@ -314,18 +334,15 @@ export function SiteShell({
                   );
                 }
 
-                const isExternal = /^https?:\/\//i.test(item.href);
+                const resolvedHref = openNewTab && item.href.startsWith('#') ? `/${item.href}` : item.href;
                 return (
                   <a
                     key={`${item.label}-${item.href}-${idx}`}
                     role="menuitem"
-                    href={item.href}
-                    target={isExternal ? '_blank' : undefined}
-                    rel={isExternal ? 'noopener noreferrer' : undefined}
-                    onClick={(e) => {
-                      if (!isExternal) handleNavClick(e, item.href);
-                      else setMoreOpen(false);
-                    }}
+                    href={resolvedHref}
+                    target={openNewTab ? '_blank' : undefined}
+                    rel={openNewTab ? 'noopener noreferrer' : undefined}
+                    onClick={(e) => handleNavClick(e, item.href, openNewTab)}
                     className={itemClass}
                   >
                     <span>{item.label}</span>
@@ -540,12 +557,17 @@ export function SiteShell({
                 isHeaderDark ? 'border-white/15' : 'border-neutral-200/70'
               }`}
             >
-              {visibleNavLinks.map((item, idx) =>
-                item.href.startsWith('/') && !item.href.startsWith('//') ? (
+              {visibleNavLinks.map((item, idx) => {
+                const openNewTab = Boolean(item.openInNewTab);
+                const isInternal = item.href.startsWith('/') && !item.href.startsWith('//');
+                const resolvedHref = openNewTab && item.href.startsWith('#') ? `/${item.href}` : item.href;
+                return isInternal ? (
                   <Link
                     key={`${item.label}-${item.href}-${idx}`}
                     to={item.href}
-                    aria-current={isHrefActive(item.href) ? 'page' : undefined}
+                    target={openNewTab ? '_blank' : undefined}
+                    rel={openNewTab ? 'noopener noreferrer' : undefined}
+                    aria-current={!openNewTab && isHrefActive(item.href) ? 'page' : undefined}
                     onClick={() => setMobileOpen(false)}
                     className={`min-h-[40px] flex items-center text-sm py-2 ${
                       isHrefActive(item.href) ? 'font-bold text-[#7c3aed]' : 'font-medium'
@@ -564,16 +586,18 @@ export function SiteShell({
                 ) : (
                   <a
                     key={`${item.label}-${item.href}-${idx}`}
-                    href={item.href}
-                    onClick={(e) => handleNavClick(e, item.href)}
+                    href={resolvedHref}
+                    target={openNewTab ? '_blank' : undefined}
+                    rel={openNewTab ? 'noopener noreferrer' : undefined}
+                    onClick={(e) => handleNavClick(e, item.href, openNewTab)}
                     className={`min-h-[40px] flex items-center text-sm font-medium py-2 ${
                       isHeaderDark ? 'text-white' : 'text-neutral-800'
                     }`}
                   >
                     {item.label}
                   </a>
-                ),
-              )}
+                );
+              })}
 
               {headerCfg.showMoreMenu && moreDropdownItems.length > 0 && (
                 <div
@@ -602,11 +626,14 @@ export function SiteShell({
                         const cls = `min-h-[40px] flex items-center text-sm font-medium py-1.5 ${
                           isHeaderDark ? 'text-white/85' : 'text-neutral-700'
                         }`;
+                        const openNewTab = Boolean(item.openInNewTab);
                         if (item.href.startsWith('/') && !item.href.startsWith('//')) {
                           return (
                             <Link
                               key={`${item.label}-${item.href}-${idx}`}
                               to={item.href}
+                              target={openNewTab ? '_blank' : undefined}
+                              rel={openNewTab ? 'noopener noreferrer' : undefined}
                               onClick={() => setMobileOpen(false)}
                               className={cls}
                             >
@@ -614,17 +641,14 @@ export function SiteShell({
                             </Link>
                           );
                         }
-                        const isExternal = /^https?:\/\//i.test(item.href);
+                        const resolvedHref = openNewTab && item.href.startsWith('#') ? `/${item.href}` : item.href;
                         return (
                           <a
                             key={`${item.label}-${item.href}-${idx}`}
-                            href={item.href}
-                            target={isExternal ? '_blank' : undefined}
-                            rel={isExternal ? 'noopener noreferrer' : undefined}
-                            onClick={(e) => {
-                              if (!isExternal) handleNavClick(e, item.href);
-                              else setMobileOpen(false);
-                            }}
+                            href={resolvedHref}
+                            target={openNewTab ? '_blank' : undefined}
+                            rel={openNewTab ? 'noopener noreferrer' : undefined}
+                            onClick={(e) => handleNavClick(e, item.href, openNewTab)}
                             className={cls}
                           >
                             {item.label}
@@ -748,6 +772,7 @@ export function SiteShell({
                   if (link.href === '/admin') return false;
                   if (hiddenHashes.has(link.href)) return false;
                   if (privacyCfg.enabled === false && isPrivacyHref(link.href)) return false;
+                  if (aboutCfg.enabled === false && isAboutHref(link.href)) return false;
                   return true;
                 });
                 const sourceLinks =

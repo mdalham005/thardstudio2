@@ -12,6 +12,10 @@ import {
   type PostBlock,
 } from '../../lib/postBlocks.ts';
 import type { AiBlogIdeaItem } from '../../types/ai.ts';
+import {
+  resolveRequestedBacklinks,
+  weaveMissingBacklinksIntoSections,
+} from './blogBacklinks.ts';
 import { sanitizeAiGeneratedHtml, sha256Hex } from './crypto.ts';
 import { logAiActivity, runAiTask } from './providers.ts';
 import { discoverLiveTrends, type TrendTopic } from './trendService.ts';
@@ -801,7 +805,21 @@ export async function convertIdeaToBlogDraft(params: {
   let tokensUsed = 0;
   let aiNote: string | undefined;
 
+  const backlinkTargets = await resolveRequestedBacklinks({
+    topic: idea.title,
+    category: idea.suggestedCategory,
+    keywords: [idea.focusKeyword, ...(idea.secondaryKeywordsJson || [])],
+    excludePostId: idea.draftPostId ?? null,
+    excludeSlug: idea.slug,
+    includeBacklinks: true,
+    backlinkCount: 2,
+  });
+
   if (params.generateFullArticle) {
+    const internalHints = [
+      ...backlinkTargets.map((b) => `${b.title} (${b.url})`),
+      ...idea.relatedInternalLinksJson.map((l) => `${l.title} (${l.url})`),
+    ];
     const aiRes = await runAiTask({
       taskType: 'full_article',
       complexity: 'advanced',
@@ -814,7 +832,7 @@ export async function convertIdeaToBlogDraft(params: {
         `Meta description: ${idea.metaDescription}`,
         `Planned headings: ${idea.headingsJson.join(' | ')}`,
         `Outline points: ${idea.outlineJson.join(' | ')}`,
-        `Internal links to mention naturally: ${idea.relatedInternalLinksJson.map((l) => `${l.title} (${l.url})`).join(', ')}`,
+        `Internal links to existing related posts & pages to include naturally: ${internalHints.join(', ')}`,
       ].join('\n'),
       expectJson: true,
       maxOutputTokens: 2800,
@@ -839,6 +857,14 @@ export async function convertIdeaToBlogDraft(params: {
       }
     } else {
       aiNote = aiRes.error;
+    }
+
+    if (backlinkTargets.length > 0) {
+      const woven = weaveMissingBacklinksIntoSections({
+        sections,
+        targets: backlinkTargets,
+      });
+      sections = woven.sections;
     }
   }
 
