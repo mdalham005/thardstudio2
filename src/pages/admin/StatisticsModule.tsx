@@ -28,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { DynamicIcon } from '../../components/Icons.tsx';
+import { AdminModuleSkeleton } from '../../components/LoadingSkeleton.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 
 type RangeKey = '7d' | '30d' | '90d' | 'all';
@@ -626,22 +627,7 @@ export function StatisticsModule({
   );
 
   if (loading && !data) {
-    return (
-      <div className="space-y-6 animate-pulse">
-        <div className="h-14 rounded-2xl bg-neutral-200/70" />
-        <div className="h-14 rounded-2xl bg-neutral-200/50" />
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-32 rounded-2xl bg-neutral-200/70" />
-          ))}
-        </div>
-        <div className="h-80 rounded-2xl bg-neutral-200/70" />
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="h-64 rounded-2xl bg-neutral-200/70" />
-          <div className="h-64 rounded-2xl bg-neutral-200/70" />
-        </div>
-      </div>
-    );
+    return <AdminModuleSkeleton variant="dashboard" />;
   }
 
   if (error && !data) {
@@ -1367,6 +1353,10 @@ export function StatisticsModule({
                           <img
                             src={appItem.iconUrl}
                             alt={appItem.name}
+                            width={32}
+                            height={32}
+                            loading="lazy"
+                            decoding="async"
                             className="w-8 h-8 rounded-lg object-cover border border-neutral-200 shrink-0"
                           />
                         ) : (

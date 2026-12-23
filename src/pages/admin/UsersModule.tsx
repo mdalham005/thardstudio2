@@ -262,6 +262,9 @@ export function UsersModule() {
               <img
                 src={avatarUrl.trim()}
                 alt={name || 'Author'}
+                width={36}
+                height={36}
+                decoding="async"
                 referrerPolicy="no-referrer"
                 className="w-9 h-9 rounded-full object-cover border border-neutral-200 shrink-0"
               />
@@ -366,6 +369,9 @@ export function UsersModule() {
                           <img
                             src={u.avatarUrl.trim()}
                             alt={u.name}
+                            width={32}
+                            height={32}
+                            decoding="async"
                             referrerPolicy="no-referrer"
                             className="w-8 h-8 rounded-full object-cover border border-neutral-200 shrink-0"
                           />
@@ -551,6 +557,9 @@ export function UsersModule() {
                     <img
                       src={editAvatarUrl.trim()}
                       alt={editName || 'Author'}
+                      width={40}
+                      height={40}
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-10 h-10 rounded-full object-cover border border-neutral-200 shrink-0"
                     />

@@ -20,18 +20,26 @@ export interface AssistantReply {
 export async function askAdminAssistant(params: {
   question: string;
   actorEmail?: string;
+  isAdmin?: boolean;
 }): Promise<AssistantReply> {
   const question = params.question.trim();
+  const isAdmin = Boolean(params.isAdmin);
   const [seo, health, recs, ideas, usage] = await Promise.all([
     getLatestSeoAudit(),
-    getHealthHistory(),
+    isAdmin ? getHealthHistory() : Promise.resolve({ latest: null, reports: [], alerts: [] }),
     listRecommendations(),
     listBlogIdeas(),
-    getAiUsageStats(),
+    isAdmin
+      ? getAiUsageStats()
+      : Promise.resolve({
+          summary: { totalTokens: 0, totalRequests: 0, cacheHits: 0, estimatedCostUsd: '0.000000' },
+          byProvider: [],
+          recentLogs: [],
+        }),
   ]);
 
   const openRecs = recs.filter((r) => r.status === 'open');
-  const openAlerts = health.alerts.filter((a) => a.status === 'open');
+  const openAlerts = isAdmin ? health.alerts.filter((a) => a.status === 'open') : [];
   const worstPages = [...seo.pages].sort((a, b) => a.score - b.score).slice(0, 5);
   const outdatedPosts = seo.pages.filter((p) => p.isOutdated || p.isThinContent);
 
@@ -41,16 +49,20 @@ export async function askAdminAssistant(params: {
       value: seo.report ? `${seo.report.overallScore}/100` : 'Not audited yet',
       tab: 'ai-seo',
     },
-    {
-      label: 'Health Score',
-      value: health.latest ? `${health.latest.healthScore}/100` : 'Not scanned yet',
-      tab: 'ai-health',
-    },
-    {
-      label: 'Security Alerts',
-      value: `${openAlerts.length} open`,
-      tab: 'ai-security',
-    },
+    ...(isAdmin
+      ? [
+          {
+            label: 'Health Score',
+            value: health.latest ? `${health.latest.healthScore}/100` : 'Not scanned yet',
+            tab: 'ai-health',
+          },
+          {
+            label: 'Security Alerts',
+            value: `${openAlerts.length} open`,
+            tab: 'ai-security',
+          },
+        ]
+      : []),
     {
       label: 'Recommendations',
       value: `${openRecs.length} open`,
@@ -80,23 +92,30 @@ export async function askAdminAssistant(params: {
           })),
         }
       : 'No SEO audit recorded yet.',
-    healthSummary: health.latest
+    ...(isAdmin
       ? {
-          healthScore: health.latest.healthScore,
-          securityScore: health.latest.securityScore,
-          uptimeStatus: health.latest.uptimeStatus,
-          brokenLinksCount: health.latest.brokenLinksCount,
-          httpErrorsCount: health.latest.httpErrorsCount,
-          failingChecks: health.latest.checksJson
-            .filter((c) => c.status !== 'pass')
-            .map((c) => `${c.name}: ${c.detail}`),
+          healthSummary: health.latest
+            ? {
+                healthScore: health.latest.healthScore,
+                securityScore: health.latest.securityScore,
+                uptimeStatus: health.latest.uptimeStatus,
+                brokenLinksCount: health.latest.brokenLinksCount,
+                httpErrorsCount: health.latest.httpErrorsCount,
+                failingChecks: health.latest.checksJson
+                  .filter((c) => c.status !== 'pass')
+                  .map((c) => `${c.name}: ${c.detail}`),
+              }
+            : 'No health check recorded yet.',
+          openSecurityAlerts: openAlerts.slice(0, 5).map((a) => ({
+            severity: a.severity,
+            title: a.title,
+            recommendedFix: a.recommendedFix,
+          })),
+          usageSummary: usage.summary,
         }
-      : 'No health check recorded yet.',
-    openSecurityAlerts: openAlerts.slice(0, 5).map((a) => ({
-      severity: a.severity,
-      title: a.title,
-      recommendedFix: a.recommendedFix,
-    })),
+      : {
+          accessScope: 'editor (SEO & content recommendations only; health/security/billing are admin-restricted)',
+        }),
     topRecommendations: openRecs.slice(0, 6).map((r) => ({
       category: r.category,
       priority: r.priority,
@@ -109,7 +128,6 @@ export async function askAdminAssistant(params: {
       opportunityScore: i.opportunityScore,
       verifiedTrend: i.isVerifiedTrend,
     })),
-    usageSummary: usage.summary,
   };
 
   // Deterministic grounded fallback answer (0 tokens)
@@ -118,15 +136,19 @@ export async function askAdminAssistant(params: {
     const parts: string[] = [];
 
     if (q.includes('health') || q.includes('security') || q.includes('error') || q.includes('broken')) {
-      parts.push(
-        health.latest
-          ? `Website Health is ${health.latest.healthScore}/100 (${health.latest.uptimeStatus}) and Security Score is ${health.latest.securityScore}/100 with ${health.latest.brokenLinksCount} broken links and ${openAlerts.length} open security alerts.`
-          : 'No health scan has run yet — click "Run Health Check" in Website Health to probe routes and links.',
-      );
-      if (openAlerts.length > 0) {
+      if (!isAdmin) {
+        parts.push('Website health checks, security alerts, and AI infrastructure usage metrics are restricted to Administrator accounts.');
+      } else {
         parts.push(
-          `Open security items:\n${openAlerts.slice(0, 4).map((a) => `- [${a.severity.toUpperCase()}] ${a.title} -> ${a.recommendedFix}`).join('\n')}`,
+          health.latest
+            ? `Website Health is ${health.latest.healthScore}/100 (${health.latest.uptimeStatus}) and Security Score is ${health.latest.securityScore}/100 with ${health.latest.brokenLinksCount} broken links and ${openAlerts.length} open security alerts.`
+            : 'No health scan has run yet — click "Run Health Check" in Website Health to probe routes and links.',
         );
+        if (openAlerts.length > 0) {
+          parts.push(
+            `Open security items:\n${openAlerts.slice(0, 4).map((a) => `- [${a.severity.toUpperCase()}] ${a.title} -> ${a.recommendedFix}`).join('\n')}`,
+          );
+        }
       }
     }
 
@@ -165,7 +187,7 @@ export async function askAdminAssistant(params: {
     systemInstruction:
       'You are the Thard Studio Admin Operations & SEO Assistant. Answer concisely in clear bullet points strictly grounded in the provided JSON metrics. Never promise Google ranking increases, never invent metrics, and never request or reveal secrets.',
     prompt: `Admin Question: ${question}\n\nVerified Site Snapshot JSON:\n${JSON.stringify(compactSnapshot)}`,
-    contentHash: sha256Hex(`assistant|${question.toLowerCase()}|${JSON.stringify(compactSnapshot)}`),
+    contentHash: sha256Hex(`assistant|${isAdmin ? 'admin' : 'editor'}|${question.toLowerCase()}|${JSON.stringify(compactSnapshot)}`),
     maxOutputTokens: 900,
   });
 

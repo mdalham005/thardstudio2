@@ -78,15 +78,60 @@ async function probeLocalEndpoint(
   }
 }
 
-function isValidProbeOrigin(raw?: string): string | null {
+function isValidProbeOrigin(raw?: string, expectedPort?: number): string | null {
   if (!raw) return null;
   try {
     const parsed = new URL(raw);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    return parsed.origin;
+    const configuredAppUrl = (process.env['APP_URL'] || '').trim();
+    if (configuredAppUrl) {
+      try {
+        const parsedEnv = new URL(configuredAppUrl);
+        if (parsed.origin === parsedEnv.origin) {
+          return parsedEnv.origin;
+        }
+      } catch {
+        // Ignore invalid APP_URL
+      }
+    }
+    const hostname = parsed.hostname.toLowerCase();
+    const portNum = parsed.port
+      ? Number(parsed.port)
+      : parsed.protocol === 'https:'
+        ? 443
+        : 80;
+    if (
+      (hostname === '127.0.0.1' || hostname === 'localhost') &&
+      expectedPort &&
+      portNum === expectedPort
+    ) {
+      return parsed.origin;
+    }
+    return null;
   } catch {
     return null;
   }
+}
+
+function isAllowedProbeHost(rawHost: string | undefined, expectedPort: number): string | undefined {
+  const host = (rawHost || '').trim();
+  if (!host || !/^[a-z0-9.:-]+$/i.test(host)) return undefined;
+  const configuredAppUrl = (process.env['APP_URL'] || '').trim();
+  if (configuredAppUrl) {
+    try {
+      const parsedEnv = new URL(configuredAppUrl);
+      if (host.toLowerCase() === parsedEnv.host.toLowerCase()) {
+        return host;
+      }
+    } catch {
+      // Ignore invalid APP_URL
+    }
+  }
+  const lower = host.toLowerCase();
+  if (lower === `localhost:${expectedPort}` || lower === `127.0.0.1:${expectedPort}`) {
+    return host;
+  }
+  return undefined;
 }
 
 interface InternalLinkRef {
@@ -267,14 +312,11 @@ export async function runHealthAndSecurityScan(
     activeServerPort ||
     Number(process.env['PORT'] || 3000);
   let probeOrigin = `http://127.0.0.1:${port}`;
-  const safeHostHeader =
-    options?.requestHost && /^[a-z0-9.:-]+$/i.test(options.requestHost.trim())
-      ? options.requestHost.trim()
-      : undefined;
+  const safeHostHeader = isAllowedProbeHost(options?.requestHost, port);
   let probeHeaders: Record<string, string> | undefined = safeHostHeader
     ? { Host: safeHostHeader }
     : undefined;
-  const fallbackOrigin = isValidProbeOrigin(options?.requestOrigin);
+  const fallbackOrigin = isValidProbeOrigin(options?.requestOrigin, port);
   const checks: HealthCheckDetail[] = [];
   const candidateAlerts: Array<{
     severity: 'critical' | 'high' | 'medium' | 'low';

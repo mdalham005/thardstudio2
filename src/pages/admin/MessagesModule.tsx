@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Download, Mail, Trash2 } from 'lucide-react';
+import { AdminModuleSkeleton } from '../../components/LoadingSkeleton.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 import type { ContactMessage } from '../../types/cms.ts';
 
@@ -157,7 +158,7 @@ export function MessagesModule() {
 
       <div className="space-y-3">
         {loading ? (
-          <div className="h-40 rounded-2xl bg-neutral-100 animate-pulse" />
+          <AdminModuleSkeleton variant="list" />
         ) : filteredMessages.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-neutral-200 bg-white p-12 text-center text-sm text-neutral-500">
             {messages.length === 0

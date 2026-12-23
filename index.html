@@ -39,12 +39,49 @@
     />
     <link rel="alternate" type="application/rss+xml" title="Thard Studio RSS Feed" href="/rss.xml" />
     <link rel="alternate" type="text/plain" title="Thard Studio AI Context (llms.txt)" href="/llms.txt" />
+    <link rel="ai-catalog" type="application/json" href="/.well-known/ai-catalog.json" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      id="gfonts-css"
       rel="stylesheet"
+      media="print"
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     />
+    <script>
+      (function () {
+        if (window.trustedTypes && window.trustedTypes.createPolicy && !window.trustedTypes.defaultPolicy) {
+          try {
+            window.trustedTypes.createPolicy('default', {
+              createHTML: function (s) { return s; },
+              createScript: function (s) { return s; },
+              createScriptURL: function (u) {
+                var parsed = new URL(u, window.location.href);
+                if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.href;
+                throw new TypeError('Blocked untrusted script URL');
+              }
+            });
+          } catch (e) {}
+        }
+        var link = document.getElementById('gfonts-css');
+        if (!link) return;
+        function activate() {
+          if (link.media !== 'all') link.media = 'all';
+        }
+        if (link.sheet) {
+          activate();
+          return;
+        }
+        link.addEventListener('load', activate, { once: true });
+        link.addEventListener('error', activate, { once: true });
+      })();
+    </script>
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",

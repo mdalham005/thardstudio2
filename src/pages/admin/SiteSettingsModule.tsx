@@ -13,6 +13,7 @@ import {
   Send,
   Trash2,
 } from 'lucide-react';
+import { AdminModuleSkeleton } from '../../components/LoadingSkeleton.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 import { buildRecommendedRobotsTxt } from '../../lib/robotsTxt.ts';
 import { applySiteFavicon } from '../../lib/seoHead.ts';
@@ -149,7 +150,7 @@ export function SiteSettingsModule() {
   };
 
   if (loading) {
-    return <div className="h-64 rounded-2xl bg-neutral-100 animate-pulse" />;
+    return <AdminModuleSkeleton variant="form" />;
   }
 
   if (!form) {

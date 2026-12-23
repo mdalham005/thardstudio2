@@ -3,15 +3,16 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, Smartphone } from 'lucide-react';
 import { AppCard } from '../components/AppsShowcaseSection.tsx';
 import { HorizontalScrollStrip } from '../components/HorizontalScrollStrip.tsx';
+import { PublicPageSkeleton } from '../components/LoadingSkeleton.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import { UpcomingAppsSection } from '../components/UpcomingAppsSection.tsx';
+import { getPublicSiteData, peekPublicSiteData } from '../lib/publicSiteCache.ts';
 import { applySeoHead } from '../lib/seoHead.ts';
 import { buildAppsDirectoryJsonLdGraph } from '../lib/structuredData.ts';
 import { trackPublicVisit } from '../lib/trackVisit.ts';
 import type {
   AppItem,
   CustomPage,
-  PublicSiteData,
   SiteSettings,
   UpcomingAppItem,
 } from '../types/cms.ts';
@@ -19,59 +20,64 @@ import type {
 export function AppsPage() {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(null);
-  const [customPages, setCustomPages] = useState<CustomPage[]>([]);
-  const [apps, setApps] = useState<AppItem[]>([]);
-  const [upcomingApps, setUpcomingApps] = useState<UpcomingAppItem[]>([]);
+  const [initialData] = useState(() => peekPublicSiteData());
+  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(() => initialData?.siteSettings ?? null);
+  const [customPages, setCustomPages] = useState<CustomPage[]>(() => initialData?.customPages || []);
+  const [apps, setApps] = useState<AppItem[]>(() => initialData?.apps || []);
+  const [upcomingApps, setUpcomingApps] = useState<UpcomingAppItem[]>(() => initialData?.upcomingApps || []);
   const rawCategory = searchParams.get('category')?.trim() || 'All';
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    fetch('/api/public/site')
-      .then(async (r) => {
-        if (!r.ok) throw new Error('Unable to load apps');
-        return (await r.json()) as PublicSiteData;
-      })
-      .then((d) => {
-        if (!active) return;
-        setSiteSettings(d.siteSettings);
-        setCustomPages(d.customPages || []);
-        setApps(d.apps || []);
-        setUpcomingApps(d.upcomingApps || []);
-        const desc = `Explore every mobile app crafted by ${d.siteSettings.brandName}.`;
-        const visibleApps = (d.apps || []).filter((a) => a.visible !== false);
-        applySeoHead({
-          title: `Apps — ${d.siteSettings.brandName}`,
-          description: desc,
-          image: d.siteSettings.logoUrl || undefined,
-          imageAlt: `${d.siteSettings.brandName} Apps`,
-          url: '/apps',
-          type: 'website',
+    const applyPayload = (d: NonNullable<typeof initialData>) => {
+      setSiteSettings(d.siteSettings);
+      setCustomPages(d.customPages || []);
+      setApps(d.apps || []);
+      setUpcomingApps(d.upcomingApps || []);
+      const desc = `Explore every mobile app crafted by ${d.siteSettings.brandName}.`;
+      const visibleApps = (d.apps || []).filter((a) => a.visible !== false);
+      applySeoHead({
+        title: `Apps — ${d.siteSettings.brandName}`,
+        description: desc,
+        image: d.siteSettings.logoUrl || undefined,
+        imageAlt: `${d.siteSettings.brandName} Apps`,
+        url: '/apps',
+        type: 'website',
+        siteName: d.siteSettings.brandName,
+        jsonLd: buildAppsDirectoryJsonLdGraph({
+          origin: window.location.origin,
           siteName: d.siteSettings.brandName,
-          jsonLd: buildAppsDirectoryJsonLdGraph({
-            origin: window.location.origin,
-            siteName: d.siteSettings.brandName,
-            description: desc,
-            apps: visibleApps,
-          }),
-        });
-      })
-      .catch((err) => {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : 'Something went wrong');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+          description: desc,
+          apps: visibleApps,
+        }),
       });
+    };
+
+    if (initialData) {
+      applyPayload(initialData);
+    } else {
+      getPublicSiteData()
+        .then((d) => {
+          if (!active) return;
+          applyPayload(d);
+        })
+        .catch((err) => {
+          if (!active) return;
+          setError(err instanceof Error ? err.message : 'Something went wrong');
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    }
 
     trackPublicVisit('/apps');
 
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialData]);
 
   useEffect(() => {
     if (loading || !location.hash || location.hash.length <= 1) return;
@@ -117,18 +123,7 @@ export function AppsPage() {
   }, [apps, activeCategory]);
 
   if (loading && !siteSettings) {
-    return (
-      <div className="min-h-screen bg-white w-full py-10 px-6 sm:px-10 lg:px-14">
-        <div className="max-w-[1400px] mx-auto min-h-[540px] animate-pulse space-y-6">
-          <div className="h-10 bg-neutral-100 rounded-xl w-48" />
-          <div className="h-44 bg-[#fff0ea] rounded-2xl" />
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <div className="h-48 bg-neutral-100 rounded-2xl" />
-            <div className="h-48 bg-neutral-100 rounded-2xl" />
-          </div>
-        </div>
-      </div>
-    );
+    return <PublicPageSkeleton variant="listing" />;
   }
 
   if (error || !siteSettings) {

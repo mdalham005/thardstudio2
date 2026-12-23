@@ -6,6 +6,7 @@ import {
   TrendingUp,
   XCircle,
 } from 'lucide-react';
+import { AdminModuleSkeleton } from '../../../components/LoadingSkeleton.tsx';
 import { useAuth } from '../../../lib/authContext.tsx';
 import type { AiRecommendationItem } from '../../../types/ai.ts';
 
@@ -124,11 +125,7 @@ export function AiRecommendationsModule() {
       )}
 
       {loading ? (
-        <div className="space-y-3 animate-pulse">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="h-32 rounded-2xl bg-neutral-200/60" />
-          ))}
-        </div>
+        <AdminModuleSkeleton variant="list" />
       ) : visible.length === 0 ? (
         <div className="rounded-2xl border border-neutral-200 bg-white p-10 text-center space-y-2">
           <TrendingUp className="w-7 h-7 text-[#f58a4f] mx-auto" />

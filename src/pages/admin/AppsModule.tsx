@@ -601,6 +601,9 @@ export function AppsModule() {
                   <img
                     src={editing.iconUrl}
                     alt="App icon preview"
+                    width={44}
+                    height={44}
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="w-11 h-11 rounded-xl object-cover ring-1 ring-black/[0.06] shadow-[0_6px_14px_-3px_rgba(17,24,39,0.2)] shrink-0"
                   />
@@ -970,6 +973,9 @@ export function AppsModule() {
                     <img
                       src={editing.featureImageUrl}
                       alt="Feature graphic preview"
+                      width={512}
+                      height={250}
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover object-center"
                     />
@@ -1103,6 +1109,9 @@ export function AppsModule() {
                             <img
                               src={src}
                               alt={`Screenshot ${sIdx + 1}`}
+                              width={48}
+                              height={64}
+                              decoding="async"
                               draggable={false}
                               referrerPolicy="no-referrer"
                               className="w-12 h-16 rounded-lg object-cover bg-neutral-100 pointer-events-none"
@@ -1439,6 +1448,9 @@ export function AppsModule() {
                     <img
                       src={app.iconUrl}
                       alt={app.name || app.slug}
+                      width={40}
+                      height={40}
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-10 h-10 rounded-xl object-cover ring-1 ring-black/[0.06] shadow-[0_6px_14px_-3px_rgba(17,24,39,0.2)] shrink-0"
                     />

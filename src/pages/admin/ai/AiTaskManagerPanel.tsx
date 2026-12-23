@@ -7,6 +7,7 @@ import {
   RefreshCw,
   XCircle,
 } from 'lucide-react';
+import { AdminModuleSkeleton } from '../../../components/LoadingSkeleton.tsx';
 import { useAuth } from '../../../lib/authContext.tsx';
 import type { AiProviderItem, AiTaskCheckpointItem, AiTaskItem } from '../../../types/ai.ts';
 
@@ -155,7 +156,7 @@ export function AiTaskManagerPanel() {
       )}
 
       {loading ? (
-        <div className="h-32 rounded-2xl bg-neutral-200/60 animate-pulse" />
+        <AdminModuleSkeleton variant="list" />
       ) : tasks.length === 0 ? (
         <div className="rounded-2xl border border-neutral-200 bg-white p-10 text-center text-xs text-neutral-500">
           No AI tasks recorded for this filter yet. Start an article draft in AI Content Studio to see live checkpoints here.

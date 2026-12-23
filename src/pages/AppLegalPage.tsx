@@ -2,18 +2,21 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Mail, ShieldCheck, Trash2 } from 'lucide-react';
 import { RichContent } from '../components/RichContent.tsx';
+import { PublicPageSkeleton, ShimmerBar } from '../components/LoadingSkeleton.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
+import { getPublicSiteData, peekPublicSiteData } from '../lib/publicSiteCache.ts';
 import { applySeoHead } from '../lib/seoHead.ts';
 import { buildWebPageBreadcrumbJsonLdGraph } from '../lib/structuredData.ts';
 import { trackPublicVisit } from '../lib/trackVisit.ts';
-import type { AppItem, CustomPage, PublicSiteData, SiteSettings } from '../types/cms.ts';
+import type { AppItem, CustomPage, SiteSettings } from '../types/cms.ts';
 import { NotFoundContent } from './NotFoundPage.tsx';
 
 export function AppLegalPage() {
   const { slug, legalSlug } = useParams<{ slug: string; legalSlug: string }>();
-  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(null);
-  const [customPages, setCustomPages] = useState<CustomPage[]>([]);
-  const [apps, setApps] = useState<AppItem[]>([]);
+  const [initialData] = useState(() => peekPublicSiteData());
+  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(() => initialData?.siteSettings ?? null);
+  const [customPages, setCustomPages] = useState<CustomPage[]>(() => initialData?.customPages || []);
+  const [apps, setApps] = useState<AppItem[]>(() => initialData?.apps || []);
   const [app, setApp] = useState<AppItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -21,10 +24,10 @@ export function AppLegalPage() {
   const requestedSlug = (legalSlug || '').trim().toLowerCase();
 
   useEffect(() => {
+    if (initialData) return;
     let active = true;
-    fetch('/api/public/site')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: PublicSiteData | null) => {
+    getPublicSiteData()
+      .then((d) => {
         if (!active || !d) return;
         setSiteSettings(d.siteSettings);
         setCustomPages(d.customPages || []);
@@ -34,7 +37,7 @@ export function AppLegalPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialData]);
 
   useEffect(() => {
     if (!slug) return;
@@ -124,14 +127,7 @@ export function AppLegalPage() {
   }, [app, matchedMode, privacySlug, dataDeletionSlug, siteSettings]);
 
   if (!siteSettings) {
-    return (
-      <div className="min-h-screen bg-white w-full py-10 px-6 sm:px-10 lg:px-14">
-        <div className="max-w-3xl mx-auto animate-pulse space-y-6">
-          <div className="h-8 bg-neutral-100 rounded-xl w-48" />
-          <div className="h-44 bg-[#fff0ea] rounded-2xl" />
-        </div>
-      </div>
-    );
+    return <PublicPageSkeleton variant="legal" />;
   }
 
   const isMissing = !loading && (notFound || !app || !matchedMode);
@@ -146,9 +142,14 @@ export function AppLegalPage() {
   return (
     <SiteShell siteSettings={siteSettings} customPages={customPages} apps={apps} heroBgHeader={isMissing}>
       {loading ? (
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-14 space-y-6 animate-pulse">
-          <div className="h-8 bg-neutral-100 rounded-xl w-48" />
-          <div className="h-56 bg-neutral-100 rounded-2xl" />
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-12" aria-busy="true">
+          <div className="skeleton-card rounded-3xl p-6 sm:p-8 space-y-4">
+            <ShimmerBar warm className="h-4 w-28 rounded-md" />
+            <ShimmerBar className="h-8 w-1/2 rounded-xl" />
+            <ShimmerBar className="h-4 w-full rounded-md" />
+            <ShimmerBar className="h-4 w-5/6 rounded-md" />
+            <ShimmerBar className="h-40 w-full rounded-xl" />
+          </div>
         </div>
       ) : isMissing || !app || !matchedMode ? (
         <NotFoundContent

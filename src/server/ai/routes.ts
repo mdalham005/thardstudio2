@@ -18,12 +18,19 @@ import {
   toggleFavoriteBlogIdea,
 } from './blogIdeasEngine.ts';
 import {
+  bulkGenerateAndScheduleFromIdeas,
+  bulkScheduleExistingPosts,
   generateCompletePostFromIdea,
   getSavedPostRequirements,
   publishOrSaveCompletePost,
   regenerateCoverForIdea,
   savePostRequirements,
 } from './ideaPostPublisher.ts';
+import {
+  applyInternalLinksToPostContent,
+  isSafeInternalUrl,
+  suggestInternalLinksForPost,
+} from './internalLinksService.ts';
 import { listRankedBacklinkCandidates } from './blogBacklinks.ts';
 import { hasConfiguredMasterKey, redactSecrets } from './crypto.ts';
 import {
@@ -31,6 +38,10 @@ import {
   runHealthAndSecurityScan,
   updateSecurityAlertStatus,
 } from './healthSecurityMonitor.ts';
+import {
+  generateAiImageAltBatch,
+  isSafeImageReference,
+} from './imageAltAndTagsService.ts';
 import {
   createCredential,
   createCredentialsBulk,
@@ -111,68 +122,78 @@ aiRouter.use(requireAuth);
 // ============================================================================
 // OVERVIEW & EXECUTIVE DASHBOARD
 // ============================================================================
-aiRouter.get('/overview', async (_req: AuthRequest, res) => {
+aiRouter.get('/overview', async (req: AuthRequest, res) => {
   try {
     if (isDbConfigured) {
       await ensureSeeded();
     }
-    const [seo, health, recs, ideas, usage, providers, credentials, settings, tasks] = await Promise.all([
+    const isAdmin = req.authUser?.role === 'admin';
+    const [seo, health, recs, ideas, usage, providers, credentials, settings, tasks, recentActivity] = await Promise.all([
       getLatestSeoAudit(),
-      getHealthHistory(),
+      isAdmin ? getHealthHistory() : Promise.resolve({ latest: null, reports: [], alerts: [] }),
       listRecommendations(),
       listBlogIdeas(),
-      getAiUsageStats(),
+      isAdmin
+        ? getAiUsageStats()
+        : Promise.resolve({
+            summary: { totalTokens: 0, totalRequests: 0, cacheHits: 0, estimatedCostUsd: '0.000000' },
+            byProvider: [],
+            recentLogs: [],
+          }),
       listAiProviders(),
-      listMaskedCredentials(),
+      isAdmin ? listMaskedCredentials() : Promise.resolve([]),
       getAiSettings(),
       listTasks({ limit: 30 }),
+      isAdmin
+        ? !isDbConfigured
+          ? Promise.resolve(mockStore.aiActivityLogs.slice(0, 8))
+          : db.select().from(aiActivityLogs).orderBy(desc(aiActivityLogs.createdAt)).limit(8)
+        : Promise.resolve([]),
     ]);
 
     const openRecs = recs.filter((r) => r.status === 'open' || r.status === 'pending' || r.status === 'in_progress');
-    const openAlerts = health.alerts.filter((a) => a.status === 'open');
+    const openAlerts = isAdmin ? health.alerts.filter((a) => a.status === 'open') : [];
     const activeTasks = tasks.filter(
       (t) => t.status === 'running' || t.status === 'awaiting_approval' || t.status === 'paused' || t.status === 'pending',
     );
-    const hasAnyEnvKey = providers.some((p) => Boolean(getEnvFallbackKeyForProvider(p.slug)));
-
-    const recentActivity = !isDbConfigured
-      ? mockStore.aiActivityLogs.slice(0, 8)
-      : await db.select().from(aiActivityLogs).orderBy(desc(aiActivityLogs.createdAt)).limit(8);
+    const hasAnyEnvKey = isAdmin && providers.some((p) => Boolean(getEnvFallbackKeyForProvider(p.slug)));
 
     res.json({
       kpis: {
         seoScore: seo.report?.overallScore ?? null,
         analyzedPages: seo.report?.analyzedCount ?? 0,
         criticalSeoIssues: seo.report?.criticalCount ?? 0,
-        healthScore: health.latest?.healthScore ?? null,
-        securityScore: health.latest?.securityScore ?? null,
+        healthScore: isAdmin ? (health.latest?.healthScore ?? null) : null,
+        securityScore: isAdmin ? (health.latest?.securityScore ?? null) : null,
         openSecurityAlerts: openAlerts.length,
         openRecommendations: openRecs.length,
         totalBlogIdeas: ideas.length,
         verifiedTrendIdeas: ideas.filter((i) => i.isVerifiedTrend).length,
-        totalTokensUsed: usage.summary.totalTokens,
-        estimatedCostUsd: usage.summary.estimatedCostUsd,
-        cacheHits: usage.summary.cacheHits,
-        activeCredentialsCount: credentials.filter((c) => c.enabled).length,
+        totalTokensUsed: isAdmin ? usage.summary.totalTokens : 0,
+        estimatedCostUsd: isAdmin ? usage.summary.estimatedCostUsd : '0.000000',
+        cacheHits: isAdmin ? usage.summary.cacheHits : 0,
+        activeCredentialsCount: isAdmin ? credentials.filter((c) => c.enabled).length : 0,
         activeTasksCount: activeTasks.length,
         hasEnvFallbackKey: hasAnyEnvKey,
-        hasDedicatedMasterKey: hasConfiguredMasterKey(),
+        hasDedicatedMasterKey: isAdmin ? hasConfiguredMasterKey() : false,
       },
       latestSeoReport: seo.report,
-      latestHealthReport: health.latest,
+      latestHealthReport: isAdmin ? health.latest : null,
       recentRecommendations: openRecs.slice(0, 6),
       recentIdeas: ideas.slice(0, 6),
-      recentAlerts: health.alerts.slice(0, 6),
+      recentAlerts: isAdmin ? health.alerts.slice(0, 6) : [],
       activeTasks: activeTasks.slice(0, 6),
       recentActivity,
       providerAvailability: providers.map((p) => {
-        const keyCount = credentials.filter((c) => c.providerId === p.id && c.enabled).length;
-        const envReady = Boolean(getEnvFallbackKeyForProvider(p.slug));
+        const keyCount = isAdmin
+          ? credentials.filter((c) => c.providerId === p.id && c.enabled).length
+          : 0;
+        const envReady = isAdmin ? Boolean(getEnvFallbackKeyForProvider(p.slug)) : false;
         return {
           slug: p.slug,
           name: p.name,
           enabled: p.enabled,
-          ready: p.enabled && (keyCount > 0 || envReady),
+          ready: p.enabled && (isAdmin ? keyCount > 0 || envReady : true),
           keyCount,
           envReady,
         };
@@ -206,6 +227,7 @@ aiRouter.post('/assistant/ask', aiRateLimit(20), async (req: AuthRequest, res) =
     const reply = await askAdminAssistant({
       question: parsed.data.question,
       actorEmail: req.authUser?.email || 'admin',
+      isAdmin: req.authUser?.role === 'admin',
     });
     res.json(reply);
   } catch (err) {
@@ -643,9 +665,9 @@ const saveOrPublishSchema = z.object({
     metaDescription: z.string().max(260).default(''),
     slug: z.string().min(1).max(120),
     category: z.string().max(80).default('Guides'),
-    tags: z.array(z.string().max(60)).max(15).default([]),
+    tags: z.array(z.string().max(60)).max(25).default([]),
     focusKeyword: z.string().max(100).default(''),
-    secondaryKeywords: z.array(z.string().max(60)).max(15).default([]),
+    secondaryKeywords: z.array(z.string().max(60)).max(20).default([]),
     excerpt: z.string().max(400).default(''),
     intro: z.string().max(8000).default(''),
     sections: z
@@ -707,6 +729,174 @@ aiRouter.post('/blog-ideas/:id/save-or-publish', aiRateLimit(12), async (req: Au
 });
 
 // ============================================================================
+// BULK AI POST SCHEDULING & SMART INTERNAL LINK SUGGESTIONS
+// ============================================================================
+const bulkScheduleIdeasSchema = z.object({
+  ideaIds: z.array(z.number().int().positive()).min(1).max(15),
+  startAt: z.string().min(4).max(80),
+  intervalHours: z.number().int().min(1).max(720).default(24),
+  targetStatus: z.enum(['scheduled', 'draft']).default('scheduled'),
+  pageId: z.number().int().positive().nullable().optional(),
+  linkedAppId: z.number().int().positive().nullable().optional(),
+  useAi: z.boolean().default(true),
+  autoInternalLinks: z.boolean().default(true),
+  requirements: blogPostRequirementsSchema.optional(),
+});
+
+aiRouter.post('/blog-ideas/bulk-schedule', aiRateLimit(5), async (req: AuthRequest, res) => {
+  const parsed = bulkScheduleIdeasSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({
+      error: 'Select 1 to 15 blog ideas, a valid start date/time, and an interval between 1 and 720 hours.',
+    });
+    return;
+  }
+  try {
+    const result = await bulkGenerateAndScheduleFromIdeas({
+      ideaIds: parsed.data.ideaIds,
+      startAt: parsed.data.startAt,
+      intervalHours: parsed.data.intervalHours,
+      targetStatus: parsed.data.targetStatus,
+      pageId: parsed.data.pageId ?? null,
+      linkedAppId: parsed.data.linkedAppId ?? null,
+      useAi: parsed.data.useAi,
+      autoInternalLinks: parsed.data.autoInternalLinks,
+      requirementsOverride: parsed.data.requirements as
+        | Parameters<typeof bulkGenerateAndScheduleFromIdeas>[0]['requirementsOverride']
+        | undefined,
+      actorUserId: req.authUser?.id ?? null,
+      actorName: req.authUser?.name || 'Thard Studio Team',
+      actorEmail: req.authUser?.email || 'admin',
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: redactSecrets(err instanceof Error ? err.message : 'Bulk schedule failed'),
+    });
+  }
+});
+
+const bulkSchedulePostsSchema = z.object({
+  postIds: z.array(z.number().int().positive()).min(1).max(30),
+  startAt: z.string().min(4).max(80),
+  intervalHours: z.number().int().min(1).max(720).default(24),
+  targetStatus: z.enum(['scheduled', 'draft', 'published']).default('scheduled'),
+  confirmed: z.boolean().optional(),
+  autoInternalLinks: z.boolean().default(false),
+});
+
+aiRouter.post('/blog-posts/bulk-schedule', aiRateLimit(10), async (req: AuthRequest, res) => {
+  const parsed = bulkSchedulePostsSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({
+      error: 'Select 1 to 30 posts, a valid start date/time, and an interval between 1 and 720 hours.',
+    });
+    return;
+  }
+  if (parsed.data.targetStatus === 'published' && !parsed.data.confirmed) {
+    res.status(400).json({
+      error: 'Explicit confirmation is required before bulk publishing posts live.',
+    });
+    return;
+  }
+  try {
+    const result = await bulkScheduleExistingPosts({
+      postIds: parsed.data.postIds,
+      startAt: parsed.data.startAt,
+      intervalHours: parsed.data.intervalHours,
+      targetStatus: parsed.data.targetStatus,
+      confirmed: parsed.data.confirmed,
+      autoInternalLinks: parsed.data.autoInternalLinks,
+      actorEmail: req.authUser?.email || 'admin',
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: redactSecrets(err instanceof Error ? err.message : 'Bulk post scheduling failed'),
+    });
+  }
+});
+
+const suggestInternalLinksSchema = z.object({
+  postId: z.number().int().positive().nullable().optional(),
+  title: z.string().max(220).optional(),
+  slug: z.string().max(140).optional(),
+  category: z.string().max(80).optional(),
+  focusKeyword: z.string().max(120).optional(),
+  rawContent: z.string().max(500_000).default(''),
+  limit: z.number().int().min(1).max(20).default(10),
+  useAi: z.boolean().default(false),
+  includeAlreadyLinked: z.boolean().default(false),
+});
+
+aiRouter.post('/internal-links/suggest', aiRateLimit(20), async (req: AuthRequest, res) => {
+  const parsed = suggestInternalLinksSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid internal link analysis request.' });
+    return;
+  }
+  try {
+    const result = await suggestInternalLinksForPost({
+      ...parsed.data,
+      actorEmail: req.authUser?.email || 'admin',
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: redactSecrets(err instanceof Error ? err.message : 'Failed to analyze internal links'),
+    });
+  }
+});
+
+const applyInternalLinksSchema = z.object({
+  postId: z.number().int().positive().nullable().optional(),
+  rawContent: z.string().max(500_000).optional(),
+  saveToPost: z.boolean().default(false),
+  links: z
+    .array(
+      z.object({
+        url: z
+          .string()
+          .min(1)
+          .max(240)
+          .refine((u) => isSafeInternalUrl(u), {
+            message: 'Internal links must use safe site-relative paths starting with "/".',
+          }),
+        anchorText: z.string().min(2).max(120),
+        sentence: z.string().max(320).optional(),
+        blockId: z.string().max(80).nullable().optional(),
+      }),
+    )
+    .min(1)
+    .max(12),
+});
+
+aiRouter.post('/internal-links/apply', aiRateLimit(20), async (req: AuthRequest, res) => {
+  const parsed = applyInternalLinksSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({
+      error: 'Provide valid internal link selections with safe relative URLs.',
+    });
+    return;
+  }
+  if (!parsed.data.postId && !parsed.data.rawContent?.trim()) {
+    res.status(400).json({ error: 'Provide either postId or rawContent to insert links into.' });
+    return;
+  }
+  try {
+    const result = await applyInternalLinksToPostContent({
+      ...parsed.data,
+      actorEmail: req.authUser?.email || 'admin',
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: redactSecrets(err instanceof Error ? err.message : 'Failed to insert internal links'),
+    });
+  }
+});
+
+// ============================================================================
 // WEBSITE HEALTH & SECURITY MONITOR (Admin Only)
 // ============================================================================
 aiRouter.get('/health', requireAdmin, async (_req: AuthRequest, res) => {
@@ -719,15 +909,11 @@ aiRouter.get('/health', requireAdmin, async (_req: AuthRequest, res) => {
 
 aiRouter.post('/health/scan', requireAdmin, aiRateLimit(8), async (req: AuthRequest, res) => {
   try {
-    const fwdProto = req.headers['x-forwarded-proto'];
-    const proto = (Array.isArray(fwdProto) ? fwdProto[0] : fwdProto)?.split(',')[0]?.trim() || req.protocol || 'http';
-    const fwdHost = req.headers['x-forwarded-host'];
-    const host = (Array.isArray(fwdHost) ? fwdHost[0] : fwdHost)?.split(',')[0]?.trim() || req.get('host') || '';
-    const requestOrigin = host ? `${proto === 'https' ? 'https' : 'http'}://${host}` : undefined;
+    const configuredAppUrl = (process.env['APP_URL'] || '').trim();
     const result = await runHealthAndSecurityScan(req.authUser?.email || 'admin', {
       requestPort: req.socket.localPort || undefined,
       requestHost: req.get('host') || undefined,
-      requestOrigin,
+      requestOrigin: configuredAppUrl || undefined,
     });
     res.json(result);
   } catch (err) {
@@ -1279,7 +1465,7 @@ const seoAssistSchema = z.object({
   excerpt: z.string().max(500).optional(),
   contentText: z.string().max(15000).optional(),
   focusKeyword: z.string().max(100).optional(),
-  secondaryKeywords: z.array(z.string().max(60)).max(12).optional(),
+  secondaryKeywords: z.array(z.string().max(60)).max(20).optional(),
   useAi: z.boolean().optional(),
   providerSlug: z.string().max(40).optional(),
 });
@@ -1298,6 +1484,54 @@ aiRouter.post('/writer/seo-assist', aiRateLimit(15), async (req: AuthRequest, re
     res.json({ seo });
   } catch (err) {
     res.status(500).json({ error: redactSecrets(err instanceof Error ? err.message : 'SEO assist failed') });
+  }
+});
+
+const generateImageAltSchema = z.object({
+  postTitle: z.string().min(1).max(200),
+  focusKeyword: z.string().max(100).optional(),
+  category: z.string().max(80).optional(),
+  useAi: z.boolean().default(true),
+  providerSlug: z.string().max(40).optional(),
+  images: z
+    .array(
+      z.object({
+        key: z.string().min(1).max(64),
+        imageUrl: z.string().max(6_500_000).optional(),
+        filename: z.string().max(180).optional(),
+        contextHeading: z.string().max(180).optional(),
+        contextBody: z.string().max(600).optional(),
+        currentAlt: z.string().max(220).optional(),
+      }),
+    )
+    .min(1)
+    .max(20),
+});
+
+aiRouter.post('/image-alt/generate', aiRateLimit(20), async (req: AuthRequest, res) => {
+  const parsed = generateImageAltSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide a valid title and 1 to 20 images for alt text generation.' });
+    return;
+  }
+  const unsafeItem = parsed.data.images.find((img) => img.imageUrl && !isSafeImageReference(img.imageUrl));
+  if (unsafeItem) {
+    res.status(400).json({ error: 'Image reference uses an unsupported URL scheme.' });
+    return;
+  }
+  try {
+    const out = await generateAiImageAltBatch({
+      postTitle: parsed.data.postTitle,
+      focusKeyword: parsed.data.focusKeyword,
+      category: parsed.data.category,
+      images: parsed.data.images,
+      useAi: parsed.data.useAi,
+      providerSlug: parsed.data.providerSlug,
+      actorEmail: req.authUser?.email || 'admin',
+    });
+    res.json({ ok: true, ...out });
+  } catch (err) {
+    res.status(500).json({ error: redactSecrets(err instanceof Error ? err.message : 'Image alt generation failed') });
   }
 });
 
@@ -1345,7 +1579,7 @@ const applyOptSchema = z.object({
     metaDescription: z.string().max(260).optional(),
     focusKeyword: z.string().max(100).optional(),
     coverAlt: z.string().max(220).optional(),
-    tags: z.array(z.string().max(48)).max(15).optional(),
+    tags: z.array(z.string().max(48)).max(25).optional(),
     faqs: z
       .array(z.object({ question: z.string().max(240), answer: z.string().max(800) }))
       .max(10)

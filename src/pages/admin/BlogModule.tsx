@@ -9,6 +9,7 @@ import {
   ArrowDown,
   ArrowUp,
   Bold,
+  CalendarClock,
   CheckCircle2,
   Clock,
   Code,
@@ -58,8 +59,13 @@ import { AdPlacementPreview } from '../../components/AdPlacementPreview.tsx';
 import { AdBlockView } from '../../components/AdSlotView.tsx';
 import { CategorySelect, emitCategoriesUpdated } from '../../components/CategorySelect.tsx';
 import { CodeBlockView, PromptBlockView } from '../../components/CopyableBlocks.tsx';
+import {
+  PreviewEditableBlock,
+  PreviewEditableCover,
+  PreviewEditableText,
+} from '../../components/PreviewInlineEditor.tsx';
 import { ResilientImage } from '../../components/ResilientImage.tsx';
-import { PostBlocksView, RichMarkdown } from '../../components/RichContent.tsx';
+import { renderPostBlock, RichMarkdown } from '../../components/RichContent.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 import {
   type BlockSpacingStyle,
@@ -67,6 +73,7 @@ import {
   type CodeLanguage,
   convertContentToDocument,
   createBlockId,
+  createHeadingIdFactory,
   DEFAULT_BLOCK_STYLE,
   DEFAULT_PAGE_STYLE,
   DEFAULT_POST_META,
@@ -91,6 +98,7 @@ import { renderSafeHtmlToReact, stripHtmlTags } from '../../lib/safeHtml.ts';
 import type { AdUnitSummaryItem } from '../../types/ads.ts';
 import type { AppItem, AuthorOption, BlogPost, CustomPage } from '../../types/cms.ts';
 import type { ImportedPostDraft } from '../../lib/postImport.ts';
+import { InternalLinkAssistantPanel } from '../../components/InternalLinkAssistantPanel.tsx';
 import { BlogImportModal } from './BlogImportModal.tsx';
 import { MediaPickerModal } from './MediaModule.tsx';
 
@@ -103,6 +111,12 @@ function toLocalDatetimeInput(iso?: string | null): string {
   }
   const offset = date.getTimezoneOffset() * 60000;
   return new Date(date.getTime() - offset).toISOString().slice(0, 16);
+}
+
+function defaultTomorrowScheduleInput(): string {
+  const tomorrow = new Date(Date.now() + 24 * 3_600_000);
+  tomorrow.setHours(9, 0, 0, 0);
+  return toLocalDatetimeInput(tomorrow.toISOString());
 }
 
 const BG_PRESETS = [
@@ -168,8 +182,11 @@ export function BlogModule({
   const [dragOverBlockIndex, setDragOverBlockIndex] = useState<number | null>(null);
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [previewAdMode, setPreviewAdMode] = useState(true);
+  const [readerInlineEdit, setReaderInlineEdit] = useState(true);
+  const [readerEditingBlockId, setReaderEditingBlockId] = useState<string | null>(null);
   const [seoAssisting, setSeoAssisting] = useState(false);
   const [seoAssistNote, setSeoAssistNote] = useState<string | null>(null);
+  const [altGeneratingKey, setAltGeneratingKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<Partial<BlogPost> | null>(null);
   const [doc, setDoc] = useState<PostDocumentV2>({
@@ -195,6 +212,15 @@ export function BlogModule({
   const [error, setError] = useState<string | null>(null);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importBanner, setImportBanner] = useState<BlogPost[] | null>(null);
+  const [selectedPostIds, setSelectedPostIds] = useState<number[]>([]);
+  const [bulkScheduleOpen, setBulkScheduleOpen] = useState(false);
+  const [bulkStartAt, setBulkStartAt] = useState(defaultTomorrowScheduleInput);
+  const [bulkIntervalHours, setBulkIntervalHours] = useState(24);
+  const [bulkTargetStatus, setBulkTargetStatus] = useState<'scheduled' | 'draft' | 'published'>('scheduled');
+  const [bulkPublishConfirmed, setBulkPublishConfirmed] = useState(false);
+  const [bulkAutoLinks, setBulkAutoLinks] = useState(true);
+  const [bulkScheduling, setBulkScheduling] = useState(false);
+  const [bulkBanner, setBulkBanner] = useState<string | null>(null);
   const [pickerTarget, setPickerTarget] = useState<
     | { kind: 'cover' }
     | { kind: 'block'; blockId: string }
@@ -436,7 +462,7 @@ export function BlogModule({
       .filter(Boolean);
     if (!parts.length) return;
     const current = normalizePostMeta(doc.meta).labels;
-    const merged = Array.from(new Set([...current, ...parts])).slice(0, 10);
+    const merged = Array.from(new Set([...current, ...parts])).slice(0, 14);
     updatePostMeta({ labels: merged });
     setLabelInput('');
   };
@@ -453,7 +479,7 @@ export function BlogModule({
       .filter(Boolean);
     if (!parts.length) return;
     const current = normalizePostMeta(doc.meta).seoTags;
-    const merged = Array.from(new Set([...current, ...parts])).slice(0, 20);
+    const merged = Array.from(new Set([...current, ...parts])).slice(0, 25);
     updatePostMeta({ seoTags: merged });
     setTagInput('');
   };
@@ -461,6 +487,209 @@ export function BlogModule({
   const removeSeoTag = (tag: string) => {
     const current = normalizePostMeta(doc.meta).seoTags;
     updatePostMeta({ seoTags: current.filter((t) => t !== tag) });
+  };
+
+  const generateAiAltForTargets = async (
+    targetKey: string,
+    targets: Array<{
+      key: string;
+      imageUrl?: string;
+      filename?: string;
+      contextHeading?: string;
+      contextBody?: string;
+      currentAlt?: string;
+    }>,
+    onResolved: (altByKey: Map<string, string>) => void,
+  ) => {
+    if (!editing || targets.length === 0) return;
+    setAltGeneratingKey(targetKey);
+    try {
+      const meta = normalizePostMeta(doc.meta);
+      const res = await authFetch('/api/admin/ai/image-alt/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          postTitle: editing.title || editing.seoTitle || 'Blog Post',
+          focusKeyword: meta.focusKeyword || '',
+          category: editing.category || '',
+          useAi: true,
+          images: targets.slice(0, 20),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'AI alt generation failed');
+      const map = new Map<string, string>();
+      for (const item of data.results || []) {
+        if (item?.key && item?.altText) {
+          map.set(String(item.key), String(item.altText));
+        }
+      }
+      if (map.size > 0) {
+        onResolved(map);
+        setSeoAssistNote(
+          `Generated SEO alt text for ${map.size} image${map.size === 1 ? '' : 's'}.`,
+        );
+      }
+    } catch (err) {
+      setSeoAssistNote(err instanceof Error ? err.message : 'AI alt generation failed');
+    } finally {
+      setAltGeneratingKey(null);
+    }
+  };
+
+  const handleAutoFillAllMissingAlts = async (includeExisting = false) => {
+    if (!editing) return;
+    const meta = normalizePostMeta(doc.meta);
+    const items: Array<{
+      key: string;
+      imageUrl?: string;
+      contextHeading?: string;
+      contextBody?: string;
+      currentAlt?: string;
+    }> = [];
+
+    if (includeExisting || !meta.coverAlt?.trim()) {
+      items.push({
+        key: 'cover',
+        imageUrl: editing.coverImage || '',
+        contextHeading: editing.title || editing.seoTitle || '',
+        contextBody: editing.excerpt || editing.seoDescription || '',
+        currentAlt: meta.coverAlt || '',
+      });
+    }
+
+    for (const block of doc.blocks) {
+      if (block.type === 'image' && block.imageUrl.trim() && (includeExisting || !block.alt.trim())) {
+        items.push({
+          key: `block:${block.id}`,
+          imageUrl: block.imageUrl,
+          contextHeading: editing.title || '',
+          contextBody: block.caption || '',
+          currentAlt: block.alt,
+        });
+      } else if (
+        block.type === 'image_text' &&
+        block.imageUrl.trim() &&
+        (includeExisting || !block.alt.trim())
+      ) {
+        items.push({
+          key: `block:${block.id}`,
+          imageUrl: block.imageUrl,
+          contextHeading: block.heading || editing.title || '',
+          contextBody: block.body.slice(0, 260),
+          currentAlt: block.alt,
+        });
+      } else if (block.type === 'columns') {
+        for (const cell of block.items) {
+          if (
+            cell.imageUrl.trim() &&
+            cell.imagePosition !== 'none' &&
+            (includeExisting || !cell.alt.trim())
+          ) {
+            items.push({
+              key: `cell:${block.id}:${cell.id}`,
+              imageUrl: cell.imageUrl,
+              contextHeading: cell.title || block.heading || editing.title || '',
+              contextBody: cell.body.slice(0, 220),
+              currentAlt: cell.alt,
+            });
+          }
+        }
+      } else if (block.type === 'gallery') {
+        for (const gItem of block.items) {
+          if (gItem.imageUrl.trim() && (includeExisting || !gItem.alt.trim())) {
+            items.push({
+              key: `gallery:${block.id}:${gItem.id}`,
+              imageUrl: gItem.imageUrl,
+              contextHeading: block.heading || editing.title || '',
+              contextBody: gItem.caption || '',
+              currentAlt: gItem.alt,
+            });
+          }
+        }
+      }
+    }
+
+    if (items.length === 0) {
+      await handleAutoFillAllMissingAlts(true);
+      return;
+    }
+
+    await generateAiAltForTargets('all', items, (altMap) => {
+      const coverAltVal = altMap.get('cover');
+      setDoc((prev) => ({
+        ...prev,
+        meta: {
+          ...normalizePostMeta(prev.meta),
+          ...(coverAltVal ? { coverAlt: coverAltVal } : {}),
+        },
+        blocks: prev.blocks.map((block) => {
+          if (block.type === 'image' || block.type === 'image_text') {
+            const nextAlt = altMap.get(`block:${block.id}`);
+            return nextAlt ? { ...block, alt: nextAlt } : block;
+          }
+          if (block.type === 'columns') {
+            return {
+              ...block,
+              items: block.items.map((cell) => {
+                const nextAlt = altMap.get(`cell:${block.id}:${cell.id}`);
+                return nextAlt ? { ...cell, alt: nextAlt } : cell;
+              }),
+            };
+          }
+          if (block.type === 'gallery') {
+            return {
+              ...block,
+              items: block.items.map((it) => {
+                const nextAlt = altMap.get(`gallery:${block.id}:${it.id}`);
+                return nextAlt ? { ...it, alt: nextAlt } : it;
+              }),
+            };
+          }
+          return block;
+        }),
+      }));
+    });
+  };
+
+  const handleAiGenerateSeoTags = async () => {
+    if (!editing) return;
+    setSeoAssisting(true);
+    setSeoAssistNote(null);
+    try {
+      const meta = normalizePostMeta(doc.meta);
+      const plainContent = extractPlainSummary(serializePostDocument(doc)).slice(0, 6000);
+      const res = await authFetch('/api/admin/ai/writer/seo-assist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: editing.title || editing.seoTitle || 'Untitled Post',
+          excerpt: editing.excerpt || '',
+          contentText: plainContent,
+          focusKeyword: meta.focusKeyword || '',
+          secondaryKeywords: meta.secondaryKeywords || [],
+          useAi: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to generate tags');
+      const generatedTags: string[] = Array.isArray(data?.seo?.tags) ? data.seo.tags : [];
+      const seen = new Set(meta.seoTags.map((t) => t.toLowerCase()));
+      const merged = [...meta.seoTags];
+      for (const tag of generatedTags) {
+        const clean = String(tag).trim();
+        if (!clean || seen.has(clean.toLowerCase())) continue;
+        seen.add(clean.toLowerCase());
+        merged.push(clean);
+        if (merged.length >= 25) break;
+      }
+      updatePostMeta({ seoTags: merged });
+      setSeoAssistNote(`Updated SEO tags to ${merged.length} tags.`);
+    } catch (err) {
+      setSeoAssistNote(err instanceof Error ? err.message : 'Failed to generate SEO tags');
+    } finally {
+      setSeoAssisting(false);
+    }
   };
 
   const formatBlockBody = (
@@ -1269,9 +1498,41 @@ export function BlogModule({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                    Cover Image Alt Text (SEO)
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="text-xs font-semibold text-neutral-700">
+                      Cover Image Alt Text (SEO)
+                    </label>
+                    <button
+                      type="button"
+                      disabled={altGeneratingKey !== null}
+                      onClick={() =>
+                        void generateAiAltForTargets(
+                          'cover',
+                          [
+                            {
+                              key: 'cover',
+                              imageUrl: editing.coverImage || '',
+                              contextHeading: editing.title || editing.seoTitle || '',
+                              contextBody: editing.excerpt || editing.seoDescription || '',
+                              currentAlt: normalizePostMeta(doc.meta).coverAlt,
+                            },
+                          ],
+                          (map) => {
+                            const val = map.get('cover');
+                            if (val) updatePostMeta({ coverAlt: val });
+                          },
+                        )
+                      }
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7c3aed] hover:underline disabled:opacity-50 cursor-pointer"
+                    >
+                      {altGeneratingKey === 'cover' ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3 h-3" />
+                      )}
+                      <span>{altGeneratingKey === 'cover' ? 'Generating...' : 'Auto AI Alt'}</span>
+                    </button>
+                  </div>
                   <input
                     type="text"
                     value={normalizePostMeta(doc.meta).coverAlt}
@@ -1318,6 +1579,9 @@ export function BlogModule({
                         <img
                           src={activeAvatar}
                           alt={editing.authorName || 'Author'}
+                          width={32}
+                          height={32}
+                          decoding="async"
                           referrerPolicy="no-referrer"
                           className="w-8 h-8 rounded-full object-cover border border-neutral-200 shrink-0"
                         />
@@ -1453,9 +1717,24 @@ export function BlogModule({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                    Quick Add SEO Tags (comma separated)
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="text-xs font-semibold text-neutral-700">
+                      Quick Add SEO Tags ({normalizePostMeta(doc.meta).seoTags.length}/25 · min 10–14)
+                    </label>
+                    <button
+                      type="button"
+                      disabled={seoAssisting}
+                      onClick={() => void handleAiGenerateSeoTags()}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7c3aed] hover:underline disabled:opacity-50 cursor-pointer"
+                    >
+                      {seoAssisting ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3 h-3" />
+                      )}
+                      <span>{seoAssisting ? 'Generating...' : 'AI Tags (10–14+)'}</span>
+                    </button>
+                  </div>
                   <div className="flex gap-2">
                     <input
                       type="text"
@@ -2237,9 +2516,45 @@ export function BlogModule({
                                 </div>
                               </div>
                               <div>
-                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                                  Alt Text (SEO)
-                                </label>
+                                <div className="flex items-center justify-between gap-2 mb-1">
+                                  <label className="text-xs font-semibold text-neutral-700">
+                                    Alt Text (SEO)
+                                  </label>
+                                  <button
+                                    type="button"
+                                    disabled={altGeneratingKey !== null}
+                                    onClick={() =>
+                                      void generateAiAltForTargets(
+                                        `block:${block.id}`,
+                                        [
+                                          {
+                                            key: `block:${block.id}`,
+                                            imageUrl: block.imageUrl,
+                                            contextHeading: editing.title || '',
+                                            contextBody: block.caption || '',
+                                            currentAlt: block.alt,
+                                          },
+                                        ],
+                                        (map) => {
+                                          const val = map.get(`block:${block.id}`);
+                                          if (val) {
+                                            updateBlock(block.id, (b) =>
+                                              b.type === 'image' ? { ...b, alt: val } : b,
+                                            );
+                                          }
+                                        },
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7c3aed] hover:underline disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {altGeneratingKey === `block:${block.id}` ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Sparkles className="w-3 h-3" />
+                                    )}
+                                    <span>AI Alt</span>
+                                  </button>
+                                </div>
                                 <input
                                   type="text"
                                   value={block.alt}
@@ -2533,9 +2848,45 @@ export function BlogModule({
                                 </div>
                               </div>
                               <div>
-                                <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                                  Image Alt Text (SEO)
-                                </label>
+                                <div className="flex items-center justify-between gap-2 mb-1">
+                                  <label className="text-xs font-semibold text-neutral-700">
+                                    Image Alt Text (SEO)
+                                  </label>
+                                  <button
+                                    type="button"
+                                    disabled={altGeneratingKey !== null}
+                                    onClick={() =>
+                                      void generateAiAltForTargets(
+                                        `block:${block.id}`,
+                                        [
+                                          {
+                                            key: `block:${block.id}`,
+                                            imageUrl: block.imageUrl,
+                                            contextHeading: block.heading || editing.title || '',
+                                            contextBody: block.body.slice(0, 260),
+                                            currentAlt: block.alt,
+                                          },
+                                        ],
+                                        (map) => {
+                                          const val = map.get(`block:${block.id}`);
+                                          if (val) {
+                                            updateBlock(block.id, (b) =>
+                                              b.type === 'image_text' ? { ...b, alt: val } : b,
+                                            );
+                                          }
+                                        },
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7c3aed] hover:underline disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {altGeneratingKey === `block:${block.id}` ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Sparkles className="w-3 h-3" />
+                                    )}
+                                    <span>AI Alt</span>
+                                  </button>
+                                </div>
                                 <input
                                   type="text"
                                   value={block.alt}
@@ -3808,15 +4159,49 @@ export function BlogModule({
 
                                       {cell.imageUrl.trim() && cell.imagePosition !== 'none' && (
                                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                          <input
-                                            type="text"
-                                            value={cell.alt}
-                                            onChange={(e) =>
-                                              updateGridCell(cell.id, { alt: e.target.value })
-                                            }
-                                            placeholder="Image Alt Text (SEO)"
-                                            className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 text-[11px]"
-                                          />
+                                          <div className="flex gap-1.5">
+                                            <input
+                                              type="text"
+                                              value={cell.alt}
+                                              onChange={(e) =>
+                                                updateGridCell(cell.id, { alt: e.target.value })
+                                              }
+                                              placeholder="Image Alt Text (SEO)"
+                                              className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-neutral-200 text-[11px]"
+                                            />
+                                            <button
+                                              type="button"
+                                              disabled={altGeneratingKey !== null}
+                                              onClick={() =>
+                                                void generateAiAltForTargets(
+                                                  `cell:${cell.id}`,
+                                                  [
+                                                    {
+                                                      key: `cell:${cell.id}`,
+                                                      imageUrl: cell.imageUrl,
+                                                      contextHeading:
+                                                        cell.title || block.heading || editing.title || '',
+                                                      contextBody: cell.body.slice(0, 220),
+                                                      currentAlt: cell.alt,
+                                                    },
+                                                  ],
+                                                  (map) => {
+                                                    const val = map.get(`cell:${cell.id}`);
+                                                    if (val) updateGridCell(cell.id, { alt: val });
+                                                  },
+                                                )
+                                              }
+                                              title="Generate AI alt text"
+                                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-neutral-200 text-[10px] font-semibold text-[#7c3aed] hover:bg-violet-50 disabled:opacity-50 cursor-pointer shrink-0"
+                                            >
+                                              {altGeneratingKey === `cell:${cell.id}` ? (
+                                                <Loader2 className="w-3 h-3 animate-spin" />
+                                              ) : (
+                                                <Sparkles className="w-3 h-3" />
+                                              )}
+                                              <span>AI</span>
+                                            </button>
+                                          </div>
                                           <div className="flex items-center gap-2">
                                             <span className="text-[10px] font-semibold text-neutral-500 shrink-0">
                                               Img Radius ({cell.imageRounded}px)
@@ -4955,6 +5340,8 @@ export function BlogModule({
                                       <ResilientImage
                                         src={item.imageUrl}
                                         alt={item.alt || 'Gallery item preview'}
+                                        width={240}
+                                        height={96}
                                         className="w-full h-full object-cover"
                                         fallbackClassName="w-full h-full"
                                       />
@@ -4980,25 +5367,69 @@ export function BlogModule({
                                     className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 text-xs font-mono"
                                   />
                                   <div className="grid grid-cols-2 gap-2">
-                                    <input
-                                      value={item.alt}
-                                      onChange={(e) =>
-                                        updateBlock(block.id, (b) =>
-                                          b.type === 'gallery'
-                                            ? {
-                                                ...b,
-                                                items: b.items.map((it) =>
-                                                  it.id === item.id
-                                                    ? { ...it, alt: e.target.value }
-                                                    : it,
-                                                ),
+                                    <div className="flex gap-1">
+                                      <input
+                                        value={item.alt}
+                                        onChange={(e) =>
+                                          updateBlock(block.id, (b) =>
+                                            b.type === 'gallery'
+                                              ? {
+                                                  ...b,
+                                                  items: b.items.map((it) =>
+                                                    it.id === item.id
+                                                      ? { ...it, alt: e.target.value }
+                                                      : it,
+                                                  ),
+                                                }
+                                              : b,
+                                          )
+                                        }
+                                        placeholder="Alt text"
+                                        className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-neutral-200 text-xs"
+                                      />
+                                      <button
+                                        type="button"
+                                        disabled={altGeneratingKey !== null}
+                                        onClick={() =>
+                                          void generateAiAltForTargets(
+                                            `gallery:${item.id}`,
+                                            [
+                                              {
+                                                key: `gallery:${item.id}`,
+                                                imageUrl: item.imageUrl,
+                                                contextHeading: block.heading || editing.title || '',
+                                                contextBody: item.caption || '',
+                                                currentAlt: item.alt,
+                                              },
+                                            ],
+                                            (map) => {
+                                              const val = map.get(`gallery:${item.id}`);
+                                              if (val) {
+                                                updateBlock(block.id, (b) =>
+                                                  b.type === 'gallery'
+                                                    ? {
+                                                        ...b,
+                                                        items: b.items.map((it) =>
+                                                          it.id === item.id ? { ...it, alt: val } : it,
+                                                        ),
+                                                      }
+                                                    : b,
+                                                );
                                               }
-                                            : b,
-                                        )
-                                      }
-                                      placeholder="Alt text"
-                                      className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 text-xs"
-                                    />
+                                            },
+                                          )
+                                        }
+                                        title="Generate AI alt text"
+                                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-neutral-200 text-[10px] font-semibold text-[#7c3aed] hover:bg-violet-50 disabled:opacity-50 cursor-pointer shrink-0"
+                                      >
+                                        {altGeneratingKey === `gallery:${item.id}` ? (
+                                          <Loader2 className="w-3 h-3 animate-spin" />
+                                        ) : (
+                                          <Sparkles className="w-3 h-3" />
+                                        )}
+                                        <span>AI</span>
+                                      </button>
+                                    </div>
                                     <input
                                       value={item.caption}
                                       onChange={(e) =>
@@ -5300,7 +5731,7 @@ export function BlogModule({
             { label: 'Cover Alt Text set', ok: Boolean(meta.coverAlt?.trim()) },
             { label: 'Depth (300+ visible words)', ok: wordCount >= 300 },
             { label: 'URL Slug defined', ok: Boolean(editing.slug?.trim()) },
-            { label: 'SEO Tags (2+)', ok: meta.seoTags.length >= 2 },
+            { label: 'SEO Tags (10–14+)', ok: meta.seoTags.length >= 10 },
             { label: 'FAQ Schema entries (1+)', ok: (meta.faqs?.length || 0) >= 1 },
           ];
           const seoScore = Math.round((checks.filter((c) => c.ok).length / checks.length) * 100);
@@ -5363,7 +5794,7 @@ export function BlogModule({
                       {hiddenCount > 0 ? ` · ${hiddenCount} hidden block${hiddenCount === 1 ? '' : 's'} excluded` : ''}
                     </p>
                   </div>
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
                     <span
                       className={`font-display text-2xl font-extrabold tabular-nums ${
                         seoScore >= 80
@@ -5377,6 +5808,19 @@ export function BlogModule({
                     </span>
                     <button
                       type="button"
+                      disabled={altGeneratingKey !== null}
+                      onClick={() => void handleAutoFillAllMissingAlts(false)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs font-semibold text-neutral-800 hover:bg-neutral-50 disabled:opacity-50 cursor-pointer"
+                    >
+                      {altGeneratingKey === 'all' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5 text-[#7c3aed]" />
+                      )}
+                      <span>{altGeneratingKey === 'all' ? 'Generating Alts...' : 'Auto AI Image Alts'}</span>
+                    </button>
+                    <button
+                      type="button"
                       disabled={seoAssisting}
                       onClick={() => void handleAiSeoAssist()}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 disabled:opacity-50 cursor-pointer"
@@ -5388,7 +5832,7 @@ export function BlogModule({
                 </div>
                 <div className="h-2 rounded-full bg-neutral-100 overflow-hidden">
                   <div
-                    className={`h-full transition-all ${
+                    className={`h-full transition-[width] duration-300 ${
                       seoScore >= 80 ? 'bg-emerald-500' : seoScore >= 55 ? 'bg-amber-500' : 'bg-red-500'
                     }`}
                     style={{ width: `${seoScore}%` }}
@@ -5415,6 +5859,23 @@ export function BlogModule({
                   </div>
                 )}
               </div>
+
+              {/* Smart Internal Link Suggestions Assistant */}
+              <InternalLinkAssistantPanel
+                postId={editing.id ?? null}
+                title={editing.title || ''}
+                slug={editing.slug || ''}
+                category={editing.category || ''}
+                focusKeyword={meta.focusKeyword || ''}
+                serializedContent={serializePostDocument(doc)}
+                onContentUpdated={(updatedSerialized) => {
+                  const parsedNext = convertContentToDocument(updatedSerialized);
+                  setDoc({
+                    ...parsedNext,
+                    meta: normalizePostMeta(parsedNext.meta),
+                  });
+                }}
+              />
 
               {/* Extended Keywords, OpenGraph & FAQ Schema */}
               <div className="rounded-2xl border border-neutral-200 bg-white p-6 space-y-4">
@@ -5727,9 +6188,41 @@ export function BlogModule({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                      Cover Image Alt Text (SEO)
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="text-xs font-semibold text-neutral-700">
+                        Cover Image Alt Text (SEO)
+                      </label>
+                      <button
+                        type="button"
+                        disabled={altGeneratingKey !== null}
+                        onClick={() =>
+                          void generateAiAltForTargets(
+                            'cover_seo',
+                            [
+                              {
+                                key: 'cover',
+                                imageUrl: editing.coverImage || '',
+                                contextHeading: editing.title || editing.seoTitle || '',
+                                contextBody: editing.excerpt || editing.seoDescription || '',
+                                currentAlt: meta.coverAlt,
+                              },
+                            ],
+                            (map) => {
+                              const val = map.get('cover');
+                              if (val) updatePostMeta({ coverAlt: val });
+                            },
+                          )
+                        }
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7c3aed] hover:underline disabled:opacity-50 cursor-pointer"
+                      >
+                        {altGeneratingKey === 'cover_seo' ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Sparkles className="w-3 h-3" />
+                        )}
+                        <span>{altGeneratingKey === 'cover_seo' ? 'Generating...' : 'Auto AI Alt'}</span>
+                      </button>
+                    </div>
                     <input
                       type="text"
                       value={meta.coverAlt}
@@ -5766,9 +6259,24 @@ export function BlogModule({
 
                 {/* SEO Keywords / Tags */}
                 <div>
-                  <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                    SEO Tags / Keywords (hidden publicly — added to meta keywords, article:tag &amp; JSON-LD for Google ranking)
-                  </label>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                    <label className="text-xs font-semibold text-neutral-700">
+                      SEO Tags / Keywords ({meta.seoTags.length}/25 · recommended 10–14+ for ranking)
+                    </label>
+                    <button
+                      type="button"
+                      disabled={seoAssisting}
+                      onClick={() => void handleAiGenerateSeoTags()}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#7c3aed] hover:underline disabled:opacity-50 cursor-pointer"
+                    >
+                      {seoAssisting ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" />
+                      )}
+                      <span>{seoAssisting ? 'Generating...' : 'Auto Generate 10–14+ Tags (AI)'}</span>
+                    </button>
+                  </div>
                   <div className="flex gap-2 max-w-lg">
                     <input
                       type="text"
@@ -6104,8 +6612,9 @@ export function BlogModule({
                 {previewModeBar}
                 <AdPlacementPreview
                   kind="post"
-                  title={editing.title || 'Untitled Custom Post'}
-                  categoryLabel={editing.category || 'Category'}
+                  title={editing.title || ''}
+                  subtitle={editing.excerpt || ''}
+                  categoryLabel={editing.category || ''}
                   coverImage={editing.coverImage || undefined}
                   coverAlt={normalizePostMeta(doc.meta).coverAlt || editing.title || 'Post cover'}
                   doc={doc}
@@ -6151,6 +6660,21 @@ export function BlogModule({
                       blocks: prev.blocks.filter((b) => b.id !== blockId),
                     }))
                   }
+                  onUpdateTitle={(title) =>
+                    setEditing((prev) => (prev ? { ...prev, title } : prev))
+                  }
+                  onUpdateSubtitle={(excerpt) =>
+                    setEditing((prev) => (prev ? { ...prev, excerpt } : prev))
+                  }
+                  onUpdateCategory={(category) =>
+                    setEditing((prev) => (prev ? { ...prev, category } : prev))
+                  }
+                  onUpdateCoverImage={(coverImage) =>
+                    setEditing((prev) => (prev ? { ...prev, coverImage } : prev))
+                  }
+                  onUpdateCoverAlt={(coverAlt) => updatePostMeta({ coverAlt })}
+                  onUpdateBlock={updateBlock}
+                  onPickImage={(target) => setPickerTarget(target)}
                 />
               </div>
             );
@@ -6165,7 +6689,22 @@ export function BlogModule({
                 Live Preview · Width: {ps.containerWidth} · Cover: {ps.coverSize || 'md'}
                 {hiddenPreviewCount > 0 ? ` · ${hiddenPreviewCount} hidden section${hiddenPreviewCount === 1 ? '' : 's'} excluded` : ''}
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReaderInlineEdit((v) => !v);
+                    setReaderEditingBlockId(null);
+                  }}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                    readerInlineEdit
+                      ? 'bg-neutral-950 border-neutral-950 text-white hover:bg-neutral-800'
+                      : 'bg-white border-neutral-200 text-neutral-700 hover:bg-neutral-50'
+                  }`}
+                >
+                  <Pencil className="w-3 h-3" />
+                  <span>Edit Text &amp; Images: {readerInlineEdit ? 'ON' : 'OFF'}</span>
+                </button>
                 <div className="inline-flex rounded-lg border border-neutral-200 bg-white p-0.5">
                   {([
                     { id: 'desktop', label: 'Desktop', Icon: Monitor },
@@ -6198,11 +6737,31 @@ export function BlogModule({
             >
               <div className={`${previewContainerClass} mx-auto`}>
                 <div className="flex flex-col text-left items-start mb-8">
-                  <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950 text-left mb-3 w-full">
-                    {editing.title || 'Untitled Custom Post'}
-                  </h1>
+                  <PreviewEditableText
+                    as="h1"
+                    value={editing.title || ''}
+                    placeholder="Untitled Custom Post"
+                    enabled={readerInlineEdit}
+                    ariaLabel="Post title"
+                    onChange={(title) =>
+                      setEditing((prev) => (prev ? { ...prev, title } : prev))
+                    }
+                    className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950 text-left mb-3 w-full"
+                  />
                   <div className="flex flex-wrap items-center justify-start gap-2.5 text-xs text-neutral-500">
-                    <span className="font-semibold text-[#7c3aed]">{editing.category || 'Category'}</span>
+                    <div className="min-w-[80px]">
+                      <PreviewEditableText
+                        as="span"
+                        value={editing.category || ''}
+                        placeholder="Category"
+                        enabled={readerInlineEdit}
+                        ariaLabel="Category"
+                        onChange={(category) =>
+                          setEditing((prev) => (prev ? { ...prev, category } : prev))
+                        }
+                        className="font-semibold text-[#7c3aed]"
+                      />
+                    </div>
                     {normalizePostMeta(doc.meta).showAuthorPublic === true && (() => {
                       const previewAvatar =
                         resolveAuthorAvatar(editing.authorName || '') ??
@@ -6215,6 +6774,9 @@ export function BlogModule({
                               <img
                                 src={previewAvatar}
                                 alt={editing.authorName || 'Author'}
+                                width={20}
+                                height={20}
+                                decoding="async"
                                 referrerPolicy="no-referrer"
                                 className="w-5 h-5 rounded-full object-cover border border-neutral-200"
                               />
@@ -6236,20 +6798,46 @@ export function BlogModule({
                   </div>
                 </div>
 
-                {ps.showCover && editing.coverImage && (
-                  <div
-                    className={`w-full ${previewCoverSize} mx-auto ${previewCoverRounded} overflow-hidden border border-neutral-200/80 mb-8 bg-neutral-100 shadow-sm`}
-                  >
-                    <ResilientImage
-                      src={editing.coverImage}
-                      alt={normalizePostMeta(doc.meta).coverAlt || editing.title || 'Post cover'}
-                      className={`block w-full ${previewCoverAspect} object-cover object-center`}
-                      fallbackClassName={`w-full ${previewCoverAspect}`}
+                {ps.showCover && (
+                  <div className="mb-8">
+                    <PreviewEditableCover
+                      coverImage={editing.coverImage || undefined}
+                      coverAlt={normalizePostMeta(doc.meta).coverAlt || editing.title || 'Post cover'}
+                      title={editing.title || 'Post cover'}
+                      sizeClass={previewCoverSize}
+                      roundedClass={previewCoverRounded}
+                      aspectClass={previewCoverAspect}
+                      enabled={readerInlineEdit}
+                      onPickCoverImage={() => setPickerTarget({ kind: 'cover' })}
+                      onUpdateCoverImage={(coverImage) =>
+                        setEditing((prev) => (prev ? { ...prev, coverImage } : prev))
+                      }
+                      onUpdateCoverAlt={(coverAlt) => updatePostMeta({ coverAlt })}
                     />
                   </div>
                 )}
 
-                <PostBlocksView doc={doc} preview />
+                {(() => {
+                  const nextHeadingId = createHeadingIdFactory();
+                  const visibleBlocks = doc.blocks.filter((b) => !b.hidden);
+                  return (
+                    <div className="flex flex-col w-full min-w-0">
+                      {visibleBlocks.map((block) => (
+                        <PreviewEditableBlock
+                          key={block.id}
+                          block={block}
+                          enabled={readerInlineEdit}
+                          isEditing={readerEditingBlockId === block.id}
+                          rendered={renderPostBlock(block, nextHeadingId, true)}
+                          onStartEdit={() => setReaderEditingBlockId(block.id)}
+                          onStopEdit={() => setReaderEditingBlockId(null)}
+                          onUpdateBlock={(updater) => updateBlock(block.id, updater)}
+                          onPickImage={(target) => setPickerTarget(target)}
+                        />
+                      ))}
+                    </div>
+                  );
+                })()}
 
                 {(() => {
                   const previewMeta = normalizePostMeta(doc.meta, { dropEmptyFaqs: true });
@@ -6295,6 +6883,9 @@ export function BlogModule({
                           <img
                             src={previewApp.iconUrl}
                             alt={`${appTitle} icon`}
+                            width={96}
+                            height={96}
+                            decoding="async"
                             className="w-20 h-20 sm:w-24 sm:h-24 rounded-[22px] object-cover shrink-0 ring-1 ring-black/[0.06] shadow-[0_14px_30px_-8px_rgba(17,24,39,0.28)]"
                           />
                         ) : (
@@ -6340,14 +6931,32 @@ export function BlogModule({
           onClose={() => setPickerTarget(null)}
           onSelect={(url, altText) => {
             if (!pickerTarget) return;
+            const cleanPickedAlt = (altText || '').trim();
             if (pickerTarget.kind === 'cover') {
               setEditing({ ...editing, coverImage: url });
-              if (altText && !normalizePostMeta(doc.meta).coverAlt) {
-                updatePostMeta({ coverAlt: altText });
+              const currentCoverAlt = normalizePostMeta(doc.meta).coverAlt.trim();
+              if (cleanPickedAlt && !currentCoverAlt) {
+                updatePostMeta({ coverAlt: cleanPickedAlt });
+              } else if (!cleanPickedAlt && !currentCoverAlt) {
+                void generateAiAltForTargets(
+                  'cover',
+                  [
+                    {
+                      key: 'cover',
+                      imageUrl: url,
+                      contextHeading: editing.title || editing.seoTitle || '',
+                      contextBody: editing.excerpt || '',
+                    },
+                  ],
+                  (map) => {
+                    const val = map.get('cover');
+                    if (val) updatePostMeta({ coverAlt: val });
+                  },
+                );
               }
             } else if (pickerTarget.kind === 'html-block') {
-              const safeAlt = (altText || 'Post image').replace(/"/g, '&quot;');
-              const imgTag = `<img src="${url}" alt="${safeAlt}" style="max-width:100%; border-radius:16px;" />\n`;
+              const safeAlt = (cleanPickedAlt || editing.title || 'Post image').replace(/"/g, '&quot;');
+              const imgTag = `<img src="${url}" alt="${safeAlt}" width="1200" height="675" loading="lazy" decoding="async" style="max-width:100%; height:auto; border-radius:16px;" />\n`;
               updateBlock(pickerTarget.blockId, (b) =>
                 b.type === 'html'
                   ? {
@@ -6357,51 +6966,161 @@ export function BlogModule({
                   : b,
               );
             } else if (pickerTarget.kind === 'grid-cell') {
-              updateBlock(pickerTarget.blockId, (b) =>
+              const targetBlockId = pickerTarget.blockId;
+              const targetCellId = pickerTarget.cellId;
+              const existingBlock = doc.blocks.find((b) => b.id === targetBlockId);
+              const existingCell =
+                existingBlock?.type === 'columns'
+                  ? existingBlock.items.find((it) => it.id === targetCellId)
+                  : undefined;
+              updateBlock(targetBlockId, (b) =>
                 b.type === 'columns'
                   ? {
                       ...b,
                       items: b.items.map((it) =>
-                        it.id === pickerTarget.cellId
+                        it.id === targetCellId
                           ? {
                               ...it,
                               imageUrl: url,
                               imagePosition: it.imagePosition === 'none' ? 'top' : it.imagePosition,
-                              alt: it.alt?.trim() ? it.alt : altText || it.alt,
+                              alt: it.alt?.trim() ? it.alt : cleanPickedAlt || it.alt,
                             }
                           : it,
                       ),
                     }
                   : b,
               );
+              if (!cleanPickedAlt && !existingCell?.alt?.trim()) {
+                void generateAiAltForTargets(
+                  `cell:${targetCellId}`,
+                  [
+                    {
+                      key: `cell:${targetCellId}`,
+                      imageUrl: url,
+                      contextHeading: existingCell?.title || editing.title || '',
+                      contextBody: existingCell?.body?.slice(0, 200) || '',
+                    },
+                  ],
+                  (map) => {
+                    const val = map.get(`cell:${targetCellId}`);
+                    if (val) {
+                      updateBlock(targetBlockId, (b) =>
+                        b.type === 'columns'
+                          ? {
+                              ...b,
+                              items: b.items.map((it) =>
+                                it.id === targetCellId && !it.alt?.trim() ? { ...it, alt: val } : it,
+                              ),
+                            }
+                          : b,
+                      );
+                    }
+                  },
+                );
+              }
             } else if (pickerTarget.kind === 'gallery-item') {
-              updateBlock(pickerTarget.blockId, (b) =>
+              const targetBlockId = pickerTarget.blockId;
+              const targetItemId = pickerTarget.itemId;
+              const existingBlock = doc.blocks.find((b) => b.id === targetBlockId);
+              const existingItem =
+                existingBlock?.type === 'gallery'
+                  ? existingBlock.items.find((it) => it.id === targetItemId)
+                  : undefined;
+              updateBlock(targetBlockId, (b) =>
                 b.type === 'gallery'
                   ? {
                       ...b,
                       items: b.items.map((it) =>
-                        it.id === pickerTarget.itemId
+                        it.id === targetItemId
                           ? {
                               ...it,
                               imageUrl: url,
-                              alt: it.alt?.trim() ? it.alt : altText || it.alt,
+                              alt: it.alt?.trim() ? it.alt : cleanPickedAlt || it.alt,
                             }
                           : it,
                       ),
                     }
                   : b,
               );
+              if (!cleanPickedAlt && !existingItem?.alt?.trim()) {
+                void generateAiAltForTargets(
+                  `gallery:${targetItemId}`,
+                  [
+                    {
+                      key: `gallery:${targetItemId}`,
+                      imageUrl: url,
+                      contextHeading:
+                        (existingBlock?.type === 'gallery' ? existingBlock.heading : '') ||
+                        editing.title ||
+                        '',
+                      contextBody: existingItem?.caption || '',
+                    },
+                  ],
+                  (map) => {
+                    const val = map.get(`gallery:${targetItemId}`);
+                    if (val) {
+                      updateBlock(targetBlockId, (b) =>
+                        b.type === 'gallery'
+                          ? {
+                              ...b,
+                              items: b.items.map((it) =>
+                                it.id === targetItemId && !it.alt?.trim() ? { ...it, alt: val } : it,
+                              ),
+                            }
+                          : b,
+                      );
+                    }
+                  },
+                );
+              }
             } else {
-              updateBlock(pickerTarget.blockId, (b) => {
+              const targetBlockId = pickerTarget.blockId;
+              const existingBlock = doc.blocks.find((b) => b.id === targetBlockId);
+              const existingAlt =
+                existingBlock && (existingBlock.type === 'image' || existingBlock.type === 'image_text')
+                  ? existingBlock.alt
+                  : '';
+              updateBlock(targetBlockId, (b) => {
                 if (b.type === 'image' || b.type === 'image_text') {
                   return {
                     ...b,
                     imageUrl: url,
-                    alt: b.alt?.trim() ? b.alt : altText || b.alt,
+                    alt: b.alt?.trim() ? b.alt : cleanPickedAlt || b.alt,
                   };
                 }
                 return b;
               });
+              if (!cleanPickedAlt && !existingAlt.trim()) {
+                void generateAiAltForTargets(
+                  `block:${targetBlockId}`,
+                  [
+                    {
+                      key: `block:${targetBlockId}`,
+                      imageUrl: url,
+                      contextHeading:
+                        (existingBlock?.type === 'image_text' ? existingBlock.heading : '') ||
+                        editing.title ||
+                        '',
+                      contextBody:
+                        existingBlock?.type === 'image_text'
+                          ? existingBlock.body.slice(0, 220)
+                          : existingBlock?.type === 'image'
+                            ? existingBlock.caption
+                            : '',
+                    },
+                  ],
+                  (map) => {
+                    const val = map.get(`block:${targetBlockId}`);
+                    if (val) {
+                      updateBlock(targetBlockId, (b) =>
+                        (b.type === 'image' || b.type === 'image_text') && !b.alt?.trim()
+                          ? { ...b, alt: val }
+                          : b,
+                      );
+                    }
+                  },
+                );
+              }
             }
           }}
         />
@@ -6556,6 +7275,23 @@ export function BlogModule({
         </div>
       )}
 
+      {bulkBanner && (
+        <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs text-emerald-900 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{bulkBanner}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBulkBanner(null)}
+            aria-label="Dismiss bulk schedule message"
+            className="text-emerald-700 hover:text-emerald-950 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {error && (
         <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-700">
           {error}
@@ -6579,8 +7315,186 @@ export function BlogModule({
           );
         });
 
+        const handleBulkSchedulePosts = async (e: React.FormEvent) => {
+          e.preventDefault();
+          if (selectedPostIds.length === 0 || bulkScheduling) return;
+          const dt = new Date(bulkStartAt);
+          if (Number.isNaN(dt.getTime())) {
+            setError('Choose a valid bulk schedule start date and time.');
+            return;
+          }
+          if (bulkTargetStatus === 'published' && !bulkPublishConfirmed) {
+            setError('Confirm live publishing before running a bulk publish.');
+            return;
+          }
+          setBulkScheduling(true);
+          setError(null);
+          setBulkBanner(null);
+          try {
+            const res = await authFetch('/api/admin/ai/blog-posts/bulk-schedule', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                postIds: selectedPostIds,
+                startAt: dt.toISOString(),
+                intervalHours: bulkIntervalHours,
+                targetStatus: bulkTargetStatus,
+                confirmed: bulkTargetStatus === 'published' ? bulkPublishConfirmed : undefined,
+                autoInternalLinks: bulkAutoLinks,
+              }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Bulk schedule failed');
+            setSelectedPostIds([]);
+            setBulkScheduleOpen(false);
+            setBulkPublishConfirmed(false);
+            setBulkBanner(
+              `Updated ${data.updatedCount} post(s) to "${bulkTargetStatus}" (${bulkIntervalHours}h stagger)${data.totalLinksAdded ? ` and inserted ${data.totalLinksAdded} internal link(s)` : ''}.`,
+            );
+            await loadData();
+          } catch (err) {
+            setError(err instanceof Error ? err.message : 'Bulk schedule error');
+          } finally {
+            setBulkScheduling(false);
+          }
+        };
+
         return (
-          <div className="rounded-2xl border border-neutral-200 bg-white divide-y divide-neutral-100">
+          <div className="space-y-3">
+            {visiblePosts.length > 0 && (
+              <div className="rounded-2xl border border-neutral-200 bg-white px-4 py-3 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const visibleIds = visiblePosts.slice(0, 30).map((p) => p.id);
+                        const allChecked =
+                          visibleIds.length > 0 &&
+                          visibleIds.every((id) => selectedPostIds.includes(id));
+                        setSelectedPostIds(allChecked ? [] : visibleIds);
+                      }}
+                      className="px-2.5 py-1 rounded-lg border border-neutral-200 bg-neutral-50 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                    >
+                      {visiblePosts.slice(0, 30).every((p) => selectedPostIds.includes(p.id))
+                        ? 'Unselect Visible'
+                        : `Select Visible (${Math.min(30, visiblePosts.length)})`}
+                    </button>
+                    {selectedPostIds.length > 0 && (
+                      <>
+                        <span className="font-semibold text-neutral-800">
+                          {selectedPostIds.length} selected
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedPostIds([]);
+                            setBulkScheduleOpen(false);
+                          }}
+                          className="text-[11px] font-semibold text-neutral-500 hover:text-neutral-900 cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={selectedPostIds.length === 0}
+                    onClick={() => setBulkScheduleOpen((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#7c3aed] text-white text-xs font-semibold hover:bg-[#6d28d9] disabled:opacity-40 cursor-pointer"
+                  >
+                    <CalendarClock className="w-3.5 h-3.5" />
+                    <span>Bulk Schedule &amp; Link ({selectedPostIds.length})</span>
+                  </button>
+                </div>
+
+                {bulkScheduleOpen && selectedPostIds.length > 0 && (
+                  <form
+                    onSubmit={handleBulkSchedulePosts}
+                    className="pt-3 border-t border-neutral-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end text-xs"
+                  >
+                    <div>
+                      <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                        Start Date &amp; Time
+                      </label>
+                      <input
+                        type="datetime-local"
+                        required
+                        value={bulkStartAt}
+                        onChange={(e) => setBulkStartAt(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                        Interval
+                      </label>
+                      <select
+                        value={bulkIntervalHours}
+                        onChange={(e) => setBulkIntervalHours(Number(e.target.value))}
+                        className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs"
+                      >
+                        <option value={12}>Every 12 hours</option>
+                        <option value={24}>Daily (24 hours)</option>
+                        <option value={48}>Every 2 days (48h)</option>
+                        <option value={72}>Every 3 days (72h)</option>
+                        <option value={168}>Weekly (168h)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                        Target Status
+                      </label>
+                      <select
+                        value={bulkTargetStatus}
+                        onChange={(e) => {
+                          setBulkTargetStatus(e.target.value as 'scheduled' | 'draft' | 'published');
+                          setBulkPublishConfirmed(false);
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-neutral-200 bg-white text-xs"
+                      >
+                        <option value="scheduled">Scheduled (staggered)</option>
+                        <option value="draft">Draft</option>
+                        <option value="published">Published (backdate/live)</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="inline-flex items-center gap-2 text-[11px] font-medium text-neutral-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={bulkAutoLinks}
+                          onChange={(e) => setBulkAutoLinks(e.target.checked)}
+                          className="accent-[#7c3aed]"
+                        />
+                        <span>Auto-insert missing internal links</span>
+                      </label>
+                      {bulkTargetStatus === 'published' && (
+                        <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-amber-800 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={bulkPublishConfirmed}
+                            onChange={(e) => setBulkPublishConfirmed(e.target.checked)}
+                            className="accent-amber-700"
+                          />
+                          <span>Confirm live publish</span>
+                        </label>
+                      )}
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={bulkScheduling}
+                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 disabled:opacity-50 cursor-pointer"
+                    >
+                      {bulkScheduling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CalendarClock className="w-3.5 h-3.5" />}
+                      <span>{bulkScheduling ? 'Applying...' : 'Apply Bulk Schedule'}</span>
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+
+            <div className="rounded-2xl border border-neutral-200 bg-white divide-y divide-neutral-100">
             {loading ? (
               <div className="p-8 text-center text-xs text-neutral-500">Loading posts...</div>
             ) : visiblePosts.length === 0 ? (
@@ -6607,10 +7521,29 @@ export function BlogModule({
               visiblePosts.map((post) => (
                 <div key={post.id} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
                   <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={selectedPostIds.includes(post.id)}
+                      aria-label={`Select post ${post.title}`}
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedPostIds((prev) =>
+                            prev.includes(post.id) || prev.length >= 30
+                              ? prev
+                              : [...prev, post.id],
+                          );
+                        } else {
+                          setSelectedPostIds((prev) => prev.filter((id) => id !== post.id));
+                        }
+                      }}
+                      className="w-4 h-4 rounded accent-[#7c3aed] shrink-0 cursor-pointer"
+                    />
                     <div className="w-16 h-12 rounded-xl overflow-hidden bg-neutral-100 shrink-0">
                       <ResilientImage
                         src={post.coverImage}
                         alt={post.title}
+                        width={64}
+                        height={48}
                         className="w-full h-full object-cover"
                         fallbackClassName="w-full h-full"
                       />
@@ -6746,6 +7679,7 @@ export function BlogModule({
                 </div>
               ))
             )}
+            </div>
           </div>
         );
       })()}

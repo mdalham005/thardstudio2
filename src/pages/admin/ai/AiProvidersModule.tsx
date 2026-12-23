@@ -17,6 +17,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { AdminModuleSkeleton } from '../../../components/LoadingSkeleton.tsx';
 import { useAuth } from '../../../lib/authContext.tsx';
 import type {
   AiCredentialMasked,
@@ -746,7 +747,7 @@ export function AiProvidersModule() {
   };
 
   if (loading || !data) {
-    return <div className="h-64 rounded-2xl bg-neutral-200/50 animate-pulse" />;
+    return <AdminModuleSkeleton variant="cards" />;
   }
 
   const selectedProviderStats = providerKeyStats.get(selectedProviderId) || {

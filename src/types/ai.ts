@@ -503,3 +503,78 @@ export interface CompletePostDraftPayload {
   note?: string;
 }
 
+// ============================================================================
+// SMART INTERNAL LINK SUGGESTIONS & BULK POST SCHEDULING
+// ============================================================================
+
+export type InternalLinkTargetType = 'blog_post' | 'app' | 'page';
+
+export interface InternalLinkSuggestion {
+  id: string;
+  targetType: InternalLinkTargetType;
+  targetId: number;
+  title: string;
+  url: string;
+  category: string;
+  score: number;
+  reason: string;
+  suggestedAnchor: string;
+  suggestedSentence: string;
+  matchedBlockId: string | null;
+  matchedBlockHeading: string | null;
+  inlineAnchorMatch: boolean;
+  alreadyLinked: boolean;
+}
+
+export interface InternalLinkAnalyzeResult {
+  existingLinksCount: number;
+  alreadyLinkedUrls: string[];
+  suggestions: InternalLinkSuggestion[];
+  analyzedWordCount: number;
+  usedAi: boolean;
+  tokensUsed: number;
+}
+
+export interface ApplyInternalLinkInput {
+  url: string;
+  anchorText: string;
+  sentence?: string;
+  blockId?: string | null;
+}
+
+export interface ApplyInternalLinksResult {
+  ok: true;
+  postId: number | null;
+  addedCount: number;
+  skippedCount: number;
+  updatedContent: string;
+  appliedLinks: Array<{
+    url: string;
+    anchorText: string;
+    mode: 'inline' | 'contextual';
+    blockId: string | null;
+  }>;
+}
+
+export interface BulkScheduleIdeasResultItem {
+  ideaId: number;
+  title: string;
+  postId: number | null;
+  slug: string;
+  status: 'scheduled' | 'draft' | 'failed';
+  publishedAt: string | null;
+  internalLinksAdded: number;
+  usedAi: boolean;
+  tokensUsed: number;
+  error?: string;
+}
+
+export interface BulkSchedulePostsResultItem {
+  postId: number;
+  title: string;
+  slug: string;
+  status: 'scheduled' | 'draft' | 'published' | 'failed';
+  publishedAt: string | null;
+  internalLinksAdded: number;
+  error?: string;
+}

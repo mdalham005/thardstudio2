@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Clock, Loader2, Play, Save, Sliders } from 'lucide-react';
+import { AdminModuleSkeleton } from '../../../components/LoadingSkeleton.tsx';
 import { useAuth } from '../../../lib/authContext.tsx';
 import type {
   AiAutomationConfig,
@@ -102,7 +103,7 @@ export function AiSettingsModule() {
   };
 
   if (loading || !settings) {
-    return <div className="h-64 rounded-2xl bg-neutral-200/50 animate-pulse" />;
+    return <AdminModuleSkeleton variant="form" />;
   }
 
   return (

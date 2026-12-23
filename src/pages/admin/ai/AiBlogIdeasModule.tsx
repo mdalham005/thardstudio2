@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  CalendarClock,
   CheckCircle2,
   FileEdit,
   Filter,
@@ -15,6 +16,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
+import { AdminModuleSkeleton } from '../../../components/LoadingSkeleton.tsx';
 import { useAuth } from '../../../lib/authContext.tsx';
 import type {
   AiBlogIdeaItem,
@@ -22,6 +24,7 @@ import type {
   CompletePostDraftPayload,
 } from '../../../types/ai.ts';
 import { BlogPostRequirementsPanel } from './BlogPostRequirementsPanel.tsx';
+import { BulkScheduleIdeasModal } from './BulkScheduleIdeasModal.tsx';
 import { CompletePostPreviewModal } from './CompletePostPreviewModal.tsx';
 import { GeneratePostConfirmModal } from './GeneratePostConfirmModal.tsx';
 
@@ -64,6 +67,8 @@ export function AiBlogIdeasModule({
   const [confirmIdea, setConfirmIdea] = useState<AiBlogIdeaItem | null>(null);
   const [lastUsedConfig, setLastUsedConfig] = useState<BlogPostRequirements | null>(null);
   const [previewPost, setPreviewPost] = useState<CompletePostDraftPayload | null>(null);
+  const [selectedIdeaIds, setSelectedIdeaIds] = useState<number[]>([]);
+  const [bulkScheduleOpen, setBulkScheduleOpen] = useState(false);
 
   const loadIdeasAndTrends = useCallback(async () => {
     setLoading(true);
@@ -622,11 +627,7 @@ export function AiBlogIdeasModule({
       )}
 
       {loading ? (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 animate-pulse">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-44 rounded-2xl bg-neutral-200/60" />
-          ))}
-        </div>
+        <AdminModuleSkeleton variant="cards" />
       ) : ideas.length === 0 ? (
         <div className="rounded-2xl border border-neutral-200 bg-white p-10 text-center space-y-2">
           <Lightbulb className="w-7 h-7 text-[#7c3aed] mx-auto" />
@@ -638,18 +639,97 @@ export function AiBlogIdeasModule({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {ideas.map((idea) => {
-            const busy = busyIdeaId === idea.id;
-            return (
-              <div
-                key={idea.id}
-                className="rounded-2xl border border-neutral-200 bg-white p-5 flex flex-col justify-between gap-4"
+        <div className="space-y-4">
+          {/* Bulk Selection & Scheduling Toolbar */}
+          <div className="rounded-2xl border border-neutral-200 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-semibold text-neutral-800">
+                {selectedIdeaIds.length > 0
+                  ? `${selectedIdeaIds.length} selected (max 15)`
+                  : 'Select ideas to bulk generate & schedule'}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedIdeaIds(
+                    ideas
+                      .filter((i) => i.status === 'idea')
+                      .slice(0, 15)
+                      .map((i) => i.id),
+                  )
+                }
+                className="px-2.5 py-1 rounded-lg border border-neutral-200 bg-neutral-50 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-100 cursor-pointer"
               >
-                <div className="space-y-2.5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                      <span className="font-semibold text-[#7c3aed]">{idea.suggestedCategory}</span>
+                Select Unscheduled
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedIdeaIds(
+                    ideas
+                      .filter((i) => i.isFavorite)
+                      .slice(0, 15)
+                      .map((i) => i.id),
+                  )
+                }
+                className="px-2.5 py-1 rounded-lg border border-neutral-200 bg-neutral-50 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+              >
+                Select Favorites
+              </button>
+              {selectedIdeaIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedIdeaIds([])}
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-neutral-500 hover:text-neutral-900 cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={selectedIdeaIds.length === 0}
+              onClick={() => setBulkScheduleOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#7c3aed] text-white text-xs font-semibold hover:bg-[#6d28d9] disabled:opacity-40 cursor-pointer"
+            >
+              <CalendarClock className="w-3.5 h-3.5" />
+              <span>Bulk Generate &amp; Schedule ({selectedIdeaIds.length})</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {ideas.map((idea) => {
+              const busy = busyIdeaId === idea.id;
+              const isSelected = selectedIdeaIds.includes(idea.id);
+              return (
+                <div
+                  key={idea.id}
+                  className={`rounded-2xl border bg-white p-5 flex flex-col justify-between gap-4 transition-colors ${
+                    isSelected ? 'border-[#7c3aed] bg-[#f5f3ff]/20' : 'border-neutral-200'
+                  }`}
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          aria-label={`Select idea ${idea.title}`}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedIdeaIds((prev) =>
+                                prev.includes(idea.id) || prev.length >= 15
+                                  ? prev
+                                  : [...prev, idea.id],
+                              );
+                            } else {
+                              setSelectedIdeaIds((prev) => prev.filter((id) => id !== idea.id));
+                            }
+                          }}
+                          className="w-3.5 h-3.5 rounded accent-[#7c3aed] cursor-pointer"
+                        />
+                        <span className="font-semibold text-[#7c3aed]">{idea.suggestedCategory}</span>
                       <span className="text-neutral-400">·</span>
                       <span className="capitalize text-neutral-600">{idea.searchIntent}</span>
                       <span className="text-neutral-400">·</span>
@@ -776,8 +856,9 @@ export function AiBlogIdeasModule({
                   </div>
                 </div>
               </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -822,6 +903,27 @@ export function AiBlogIdeasModule({
             result.status === 'published'
               ? `Published post #${result.postId} "${result.title}" live at /blog/${result.slug}${result.mediaId ? ` (cover saved to Media #${result.mediaId})` : ''}.`
               : `Saved draft post #${result.postId} "${result.title}"${result.mediaId ? ` with cover in Media #${result.mediaId}` : ''}. Review it in Posts Manager anytime.`,
+          );
+        }}
+      />
+
+      <BulkScheduleIdeasModal
+        open={bulkScheduleOpen}
+        ideas={ideas.filter((i) => selectedIdeaIds.includes(i.id))}
+        onClose={() => setBulkScheduleOpen(false)}
+        onOpenPostsManager={onOpenPostsManager}
+        onCompleted={({ createdCount, failedCount, totalLinksAdded, results }) => {
+          const resultMap = new Map(results.map((r) => [r.ideaId, r]));
+          setIdeas((prev) =>
+            prev.map((it) => {
+              const r = resultMap.get(it.id);
+              if (!r || r.status === 'failed' || !r.postId) return it;
+              return { ...it, status: 'draft_created', draftPostId: r.postId };
+            }),
+          );
+          setSelectedIdeaIds([]);
+          setBanner(
+            `Bulk generated & queued ${createdCount} post(s)${failedCount ? ` (${failedCount} failed)` : ''} with ${totalLinksAdded} smart internal link${totalLinksAdded === 1 ? '' : 's'} inserted.`,
           );
         }}
       />

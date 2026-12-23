@@ -334,6 +334,126 @@ adsPublicRouter.get('/', async (_req, res) => {
   }
 });
 
+function detectFrameMinHeight(code: string, configuredMinHeight: number): number {
+  if (configuredMinHeight >= 40) return Math.min(1200, configuredMinHeight);
+  if (/\batOptions\s*=/i.test(code || '')) {
+    const hMatch = code.match(/['"]?height['"]?\s*:\s*(\d{2,4})/i);
+    const parsedH = hMatch ? Number(hMatch[1]) : 0;
+    if (parsedH >= 40 && parsedH <= 1200) return parsedH;
+  }
+  return 90;
+}
+
+adsPublicRouter.get('/frame/:key', async (req, res) => {
+  const keyCheck = adKeySchema.safeParse(req.params.key);
+  if (!keyCheck.success) {
+    res.status(400).type('text/plain').send('Invalid ad slot key');
+    return;
+  }
+  const normalizedKey = normalizeKey(keyCheck.data);
+
+  try {
+    let unit: AdUnitItem | null = null;
+    if (!isDbConfigured) {
+      const found = mockStore.adUnits.find(
+        (u) => u.key === normalizedKey && u.enabled && u.code.trim().length > 0,
+      );
+      unit = found ? toAdUnitItem(found) : null;
+    } else {
+      await ensureSeeded();
+      const [row] = await db
+        .select()
+        .from(adUnits)
+        .where(eq(adUnits.key, normalizedKey))
+        .limit(1);
+      if (row && row.enabled && (row.code || '').trim().length > 0) {
+        unit = toAdUnitItem(row);
+      }
+    }
+
+    if (!unit) {
+      res.status(404).type('text/plain').send('Ad slot not available');
+      return;
+    }
+
+    const safeMin = detectFrameMinHeight(unit.code, unit.minHeight);
+    const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="robots" content="noindex,nofollow" />
+<meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'none';" />
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    font-family: system-ui, -apple-system, sans-serif;
+    overflow: hidden;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: ${safeMin}px;
+  }
+  img, video { max-width: 100%; height: auto; }
+  iframe { max-width: 100%; border: 0; border-radius: 0; display: block; }
+  .ad-root { width: 100%; display: flex; justify-content: center; align-items: center; overflow: visible; }
+</style>
+</head>
+<body>
+<div class="ad-root" id="ad-root">${unit.code}</div>
+<script>
+  (function () {
+    var targetOrigin = '*';
+    try {
+      if (document.referrer) {
+        targetOrigin = new URL(document.referrer).origin;
+      }
+    } catch (e) {
+      targetOrigin = '*';
+    }
+    function sendHeight() {
+      var root = document.getElementById('ad-root') || document.body;
+      var innerFrame = root.querySelector('iframe');
+      var frameH = innerFrame ? (Number(innerFrame.getAttribute('height')) || innerFrame.offsetHeight || 0) : 0;
+      var h = Math.max(frameH, root.offsetHeight, root.scrollHeight, ${safeMin});
+      if (h > 0 && h <= 1600) {
+        parent.postMessage({ type: 'thard-ad-height', height: Math.ceil(h) }, targetOrigin);
+      }
+    }
+    document.addEventListener('click', function (e) {
+      var target = e.target;
+      if (target && target.closest && target.closest('a, button, [data-ad-click]')) {
+        parent.postMessage({ type: 'thard-ad-click' }, targetOrigin);
+      }
+    }, true);
+    window.addEventListener('load', sendHeight);
+    setTimeout(sendHeight, 300);
+    setTimeout(sendHeight, 1200);
+    setTimeout(sendHeight, 2500);
+    if (window.ResizeObserver) {
+      new ResizeObserver(sendHeight).observe(document.body);
+    }
+  })();
+</script>
+</body>
+</html>`;
+
+    res
+      .status(200)
+      .setHeader('Content-Type', 'text/html; charset=utf-8')
+      .setHeader('Content-Security-Policy', "frame-ancestors 'self'; object-src 'none'; base-uri 'none'")
+      .setHeader('X-Content-Type-Options', 'nosniff')
+      .setHeader('X-Robots-Tag', 'noindex, nofollow')
+      .setHeader('Cache-Control', 'no-store')
+      .send(html);
+  } catch (err) {
+    console.error('Public ad frame error:', err);
+    res.status(500).type('text/plain').send('Ad frame error');
+  }
+});
+
 // ---------- PUBLIC EVENT TRACKING (Impression / Click) ----------
 const adEventSchema = z.object({
   adUnitKey: adKeySchema,
@@ -427,8 +547,10 @@ adsPublicRouter.post('/event', async (req, res) => {
   }
 });
 
-// ---------- ADMIN / EDITOR LIST ----------
-adsAdminRouter.get('/', requireAuth, async (req: AuthRequest, res) => {
+// ---------- ADMIN / EDITOR ROUTES (all require authentication) ----------
+adsAdminRouter.use(requireAuth);
+
+adsAdminRouter.get('/', async (req: AuthRequest, res) => {
   try {
     const isAdmin = req.authUser?.role === 'admin';
     let rows: Array<typeof adUnits.$inferSelect | AdUnitItem>;

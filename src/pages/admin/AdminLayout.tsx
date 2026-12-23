@@ -31,10 +31,12 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { AdminModuleSkeleton } from '../../components/LoadingSkeleton.tsx';
 import { ErrorBoundary } from '../../components/ErrorBoundary.tsx';
 import { ThardLogoMark } from '../../components/Icons.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 import { applySiteFavicon } from '../../lib/seoHead.ts';
+import { APP_VERSION_LABEL } from '../../lib/version.ts';
 import { AdminLogin } from './AdminLogin.tsx';
 
 const AdminOverview = lazy(() =>
@@ -118,17 +120,7 @@ const HealthSecurityWorkspace = lazy(() =>
 );
 
 function ModuleSkeleton() {
-  return (
-    <div className="space-y-4 animate-pulse" aria-busy="true" aria-label="Loading section">
-      <div className="h-8 w-48 rounded-xl bg-neutral-200/70" />
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="h-24 rounded-2xl bg-neutral-200/60" />
-        ))}
-      </div>
-      <div className="h-64 rounded-2xl bg-neutral-200/50" />
-    </div>
-  );
+  return <AdminModuleSkeleton variant="dashboard" />;
 }
 
 function getInitials(name: string): string {
@@ -144,12 +136,17 @@ export function AdminLayout() {
   const activeTab = searchParams.get('tab') || 'overview';
   const setActiveTab = useCallback(
     (tab: string) => {
-      const next = new URLSearchParams(searchParams);
-      if (tab === 'overview') next.delete('tab');
-      else next.set('tab', tab);
-      setSearchParams(next, { replace: true });
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (tab === 'overview') next.delete('tab');
+          else next.set('tab', tab);
+          return next;
+        },
+        { replace: true },
+      );
     },
-    [searchParams, setSearchParams],
+    [setSearchParams],
   );
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -390,7 +387,7 @@ export function AdminLayout() {
                 {branding.brandName}
               </div>
               <div className="text-[11px] text-neutral-500 capitalize">
-                {user.role} Portal · <span className="font-mono">v1.7.3</span>
+                {user.role} Portal · <span className="font-mono">{APP_VERSION_LABEL}</span>
               </div>
             </div>
           )}
@@ -422,8 +419,8 @@ export function AdminLayout() {
               }}
               className={`w-full flex items-center ${collapsed ? 'justify-center px-2' : 'gap-2.5 px-3'} py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                 active
-                  ? 'bg-neutral-950 text-white'
-                  : 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950'
+                  ? 'bg-neutral-950 text-white shadow-xs'
+                  : 'text-neutral-700 hover:bg-slate-100 hover:text-neutral-950'
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" />
@@ -460,6 +457,9 @@ export function AdminLayout() {
             <img
               src={user.avatarUrl.trim()}
               alt={user.name}
+              width={32}
+              height={32}
+              decoding="async"
               referrerPolicy="no-referrer"
               className="w-8 h-8 rounded-full object-cover border border-neutral-200 shrink-0"
             />
@@ -492,28 +492,28 @@ export function AdminLayout() {
   );
 
   return (
-    <div className="min-h-dvh bg-neutral-50 flex">
+    <div className="min-h-dvh bg-[#eef1f6] flex">
       {/* Desktop Sidebar */}
-      <aside className={`hidden lg:block bg-white border-r border-neutral-200 shrink-0 transition-all duration-200 ${sidebarCollapsed ? 'w-[72px]' : 'w-60'}`}>
+      <aside className={`hidden lg:block bg-white border-r border-slate-200 shadow-[1px_0_3px_rgba(15,23,42,0.04)] shrink-0 transition-all duration-200 ${sidebarCollapsed ? 'w-[72px]' : 'w-60'}`}>
         <div className="sticky top-0 h-dvh">{renderSidebarContent(sidebarCollapsed)}</div>
       </aside>
 
       {/* Mobile Drawer */}
       {mobileNavOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="w-[min(17rem,85vw)] bg-white h-full border-r border-neutral-200 shadow-xl relative z-10">
+          <div className="w-[min(17rem,85vw)] bg-white h-full border-r border-slate-200 shadow-xl relative z-10">
             <button
               type="button"
               onClick={() => setMobileNavOpen(false)}
               aria-label="Close sidebar"
-              className="absolute top-3 right-3 min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg hover:bg-neutral-100 cursor-pointer"
+              className="absolute top-3 right-3 min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg text-neutral-700 hover:bg-slate-100 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
             {renderSidebarContent(false)}
           </div>
           <div
-            className="flex-1 bg-black/40"
+            className="flex-1 bg-black/45"
             onClick={() => setMobileNavOpen(false)}
           />
         </div>
@@ -521,13 +521,13 @@ export function AdminLayout() {
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="bg-white border-b border-neutral-200 px-3.5 sm:px-8 py-3 sm:py-4 flex items-center justify-between gap-3">
+        <header className="bg-white border-b border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.04)] px-3.5 sm:px-8 py-3 sm:py-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
               aria-label="Open sidebar"
-              className="lg:hidden min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg border border-neutral-200 shrink-0 cursor-pointer"
+              className="lg:hidden min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg border border-slate-300 text-neutral-800 shrink-0 cursor-pointer"
             >
               <Menu className="w-4 h-4" />
             </button>

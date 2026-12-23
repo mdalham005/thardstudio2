@@ -14,6 +14,7 @@ import {
   Save,
   Trash2,
 } from 'lucide-react';
+import { AdminModuleSkeleton } from '../../components/LoadingSkeleton.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 import {
   DEFAULT_FOOTER_CONFIG,
@@ -158,12 +159,7 @@ export function HeaderFooterModule() {
   };
 
   if (loading) {
-    return (
-      <div className="space-y-4 animate-pulse">
-        <div className="h-12 rounded-2xl bg-neutral-100 w-72" />
-        <div className="h-80 rounded-2xl bg-neutral-100" />
-      </div>
-    );
+    return <AdminModuleSkeleton variant="form" />;
   }
 
   if (!site) {

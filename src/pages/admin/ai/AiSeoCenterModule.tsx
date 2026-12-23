@@ -8,6 +8,7 @@ import {
   Play,
   Sparkles,
 } from 'lucide-react';
+import { AdminModuleSkeleton } from '../../../components/LoadingSkeleton.tsx';
 import { useAuth } from '../../../lib/authContext.tsx';
 import type { PageSeoScoreItem, SeoAuditReportItem } from '../../../types/ai.ts';
 
@@ -36,6 +37,9 @@ export function AiSeoCenterModule() {
   const [loading, setLoading] = useState(true);
   const [auditing, setAuditing] = useState(false);
   const [suggesting, setSuggesting] = useState(false);
+  const [applyingLinkIdx, setApplyingLinkIdx] = useState<number | null>(null);
+  const [appliedLinkKeys, setAppliedLinkKeys] = useState<Set<string>>(new Set());
+  const [linkActionMsg, setLinkActionMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadSeo = useCallback(async () => {
@@ -98,12 +102,53 @@ export function AiSeoCenterModule() {
     }
   };
 
+  const applyOpportunityLink = async (
+    idx: number,
+    opp: { fromUrl: string; fromTitle: string; toUrl: string; toTitle: string },
+  ) => {
+    setApplyingLinkIdx(idx);
+    setError(null);
+    setLinkActionMsg(null);
+    try {
+      const matchedPage = pages.find(
+        (p) => p.url.toLowerCase() === opp.fromUrl.toLowerCase() && p.entityId,
+      );
+      if (!matchedPage?.entityId) {
+        throw new Error(`Could not resolve source post ID for ${opp.fromUrl}.`);
+      }
+      const anchor = opp.toTitle.split(/[:—–|]/)[0]?.trim() || opp.toTitle;
+      const res = await authFetch('/api/admin/ai/internal-links/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          postId: matchedPage.entityId,
+          saveToPost: true,
+          links: [
+            {
+              url: opp.toUrl,
+              anchorText: anchor,
+            },
+          ],
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to insert internal link');
+      setAppliedLinkKeys((prev) => new Set(prev).add(`${opp.fromUrl}->${opp.toUrl}`));
+      setLinkActionMsg(
+        data.addedCount > 0
+          ? `Inserted link to ${opp.toUrl} inside "${opp.fromTitle}".`
+          : `${opp.toUrl} is already linked inside "${opp.fromTitle}".`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to apply internal link');
+    } finally {
+      setApplyingLinkIdx(null);
+    }
+  };
+
   if (loading) {
     return (
-      <div className="space-y-4 animate-pulse">
-        <div className="h-28 rounded-2xl bg-neutral-200/60" />
-        <div className="h-72 rounded-2xl bg-neutral-200/50" />
-      </div>
+      <AdminModuleSkeleton variant="dashboard" />
     );
   }
 
@@ -452,26 +497,60 @@ export function AiSeoCenterModule() {
 
           {tab === 'links' && (
             <div className="rounded-2xl border border-neutral-200 bg-white p-5 space-y-3">
-              <h3 className="font-display text-sm font-bold text-neutral-950">
-                Internal Linking Opportunities
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-display text-sm font-bold text-neutral-950">
+                  Internal Linking Opportunities
+                </h3>
+                {linkActionMsg && (
+                  <span className="text-xs font-medium text-emerald-700">
+                    {linkActionMsg}
+                  </span>
+                )}
+              </div>
               {report.summaryJson.internalLinkOpportunities.length === 0 ? (
                 <p className="text-xs text-neutral-500">
                   No missing obvious app mention links found across analyzed posts.
                 </p>
               ) : (
-                report.summaryJson.internalLinkOpportunities.map((opp, idx) => (
-                  <div key={idx} className="rounded-xl border border-neutral-100 p-3.5 text-xs flex items-start gap-3">
-                    <Link2 className="w-4 h-4 text-[#7c3aed] mt-0.5 shrink-0" />
-                    <div>
-                      <div className="font-semibold text-neutral-950">
-                        Link <span className="font-mono">{opp.fromUrl}</span> →{' '}
-                        <span className="font-mono">{opp.toUrl}</span>
+                report.summaryJson.internalLinkOpportunities.map((opp, idx) => {
+                  const key = `${opp.fromUrl}->${opp.toUrl}`;
+                  const isApplied = appliedLinkKeys.has(key);
+                  const canAutoInsert = Boolean(
+                    pages.find((p) => p.url.toLowerCase() === opp.fromUrl.toLowerCase() && p.entityId && p.entityType === 'post'),
+                  );
+                  return (
+                    <div key={idx} className="rounded-xl border border-neutral-100 p-3.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <Link2 className="w-4 h-4 text-[#7c3aed] mt-0.5 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-neutral-950">
+                            Link <span className="font-mono">{opp.fromUrl}</span> →{' '}
+                            <span className="font-mono">{opp.toUrl}</span>
+                          </div>
+                          <p className="text-neutral-600 mt-0.5">{opp.reason}</p>
+                        </div>
                       </div>
-                      <p className="text-neutral-600 mt-0.5">{opp.reason}</p>
+                      {canAutoInsert && (
+                        <button
+                          type="button"
+                          disabled={applyingLinkIdx === idx || isApplied}
+                          onClick={() => void applyOpportunityLink(idx, opp)}
+                          className={`self-end sm:self-center shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                            isApplied
+                              ? 'bg-emerald-50 border border-emerald-200 text-emerald-700'
+                              : 'bg-neutral-950 text-white hover:bg-neutral-800 disabled:opacity-50'
+                          }`}
+                        >
+                          {applyingLinkIdx === idx
+                            ? 'Applying...'
+                            : isApplied
+                              ? 'Applied'
+                              : '1-Click Insert'}
+                        </button>
+                      )}
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           )}

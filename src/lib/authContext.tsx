@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import type { AuthUser } from '../types/cms.ts';
 
 interface AuthContextValue {
@@ -48,16 +48,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const authFetch = useCallback(
     async (input: string, init: RequestInit = {}) => {
-      if (!memoryToken) {
+      const tokenUsed = memoryToken;
+      if (!tokenUsed) {
         throw new Error('Authentication required');
       }
       const headers = new Headers(init.headers);
-      headers.set('Authorization', `Bearer ${memoryToken}`);
+      headers.set('Authorization', `Bearer ${tokenUsed}`);
       if (typeof init.body === 'string' && !headers.has('Content-Type')) {
         headers.set('Content-Type', 'application/json');
       }
       const res = await fetch(input, { ...init, headers });
-      if (res.status === 401) {
+      // Only clear session if the 401 belongs to the currently active token.
+      if (res.status === 401 && activeSessionToken === tokenUsed) {
         activeSessionToken = null;
         setMemoryToken(null);
         setUser(null);
@@ -68,12 +70,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const refreshUser = useCallback(async () => {
-    if (!memoryToken) return;
+    const tokenUsed = memoryToken;
+    if (!tokenUsed) return;
     try {
       const res = await fetch('/api/auth/me', {
-        headers: { Authorization: `Bearer ${memoryToken}` },
+        headers: { Authorization: `Bearer ${tokenUsed}` },
       });
-      if (res.ok) {
+      if (res.ok && activeSessionToken === tokenUsed) {
         const data = await res.json();
         if (data?.user) setUser(data.user);
       }
@@ -82,20 +85,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [memoryToken]);
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        loading: false,
-        loginWithPassword,
-        logout,
-        authFetch,
-        refreshUser,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const contextValue = useMemo<AuthContextValue>(
+    () => ({
+      user,
+      loading: false,
+      loginWithPassword,
+      logout,
+      authFetch,
+      refreshUser,
+    }),
+    [user, loginWithPassword, logout, authFetch, refreshUser],
   );
+
+  return <AuthContext.Provider value={contextValue}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {

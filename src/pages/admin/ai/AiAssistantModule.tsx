@@ -13,6 +13,7 @@ import {
   Sparkles,
   TrendingUp,
 } from 'lucide-react';
+import { AdminModuleSkeleton } from '../../../components/LoadingSkeleton.tsx';
 import { useAuth } from '../../../lib/authContext.tsx';
 import type {
   AiBlogIdeaItem,
@@ -142,16 +143,7 @@ export function AiAssistantModule({
   };
 
   if (loading) {
-    return (
-      <div className="space-y-4 animate-pulse">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {[0, 1, 2, 3, 4, 5].map((i) => (
-            <div key={i} className="h-24 rounded-2xl bg-neutral-200/60" />
-          ))}
-        </div>
-        <div className="h-80 rounded-2xl bg-neutral-200/50" />
-      </div>
-    );
+    return <AdminModuleSkeleton variant="cards" />;
   }
 
   const kpis = overview?.kpis;

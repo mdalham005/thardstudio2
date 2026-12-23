@@ -9,6 +9,7 @@ import { ResilientImage } from '../components/ResilientImage.tsx';
 import { Reveal } from '../components/Reveal.tsx';
 import { RichContent, RichMarkdown } from '../components/RichContent.tsx';
 import { ShareControl } from '../components/ShareControl.tsx';
+import { PublicPageSkeleton, ShimmerBar } from '../components/LoadingSkeleton.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import {
   DEFAULT_PAGE_STYLE,
@@ -21,9 +22,11 @@ import {
   getCoverSizeClass,
   parsePostDocument,
 } from '../lib/postBlocks.ts';
+import { optimizeAppIconUrl } from '../lib/imageUrl.ts';
+import { getPublicSiteData, peekPublicSiteData } from '../lib/publicSiteCache.ts';
 import { applySeoHead } from '../lib/seoHead.ts';
 import { NotFoundContent } from './NotFoundPage.tsx';
-import type { AppItem, BlogPost, CustomPage, PublicSiteData, SiteSettings } from '../types/cms.ts';
+import type { AppItem, BlogPost, CustomPage, SiteSettings } from '../types/cms.ts';
 
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', {
@@ -41,9 +44,10 @@ function estimateReadingMinutes(content: string): number {
 
 export function BlogDetailPage() {
   const { pageSlug, slug } = useParams<{ pageSlug?: string; slug: string }>();
-  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(null);
-  const [customPages, setCustomPages] = useState<CustomPage[]>([]);
-  const [apps, setApps] = useState<AppItem[]>([]);
+  const [initialData] = useState(() => peekPublicSiteData());
+  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(() => initialData?.siteSettings ?? null);
+  const [customPages, setCustomPages] = useState<CustomPage[]>(() => initialData?.customPages || []);
+  const [apps, setApps] = useState<AppItem[]>(() => initialData?.apps || []);
   const [parentPage, setParentPage] = useState<CustomPage | null>(null);
   const [linkedApp, setLinkedApp] = useState<AppItem | null>(null);
   const [post, setPost] = useState<BlogPost | null>(null);
@@ -55,6 +59,7 @@ export function BlogDetailPage() {
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [activeHeadingId, setActiveHeadingId] = useState<string>('');
   const [pastInlineToc, setPastInlineToc] = useState(false);
+  const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(null);
   const articleRef = useRef<HTMLElement | null>(null);
   const inlineTocRef = useRef<HTMLElement | null>(null);
 
@@ -127,10 +132,10 @@ export function BlogDetailPage() {
   }, [post, tocHeadings]);
 
   useEffect(() => {
+    if (initialData) return;
     let active = true;
-    fetch('/api/public/site')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: PublicSiteData | null) => {
+    getPublicSiteData()
+      .then((d) => {
         if (!active || !d) return;
         setSiteSettings(d.siteSettings);
         setCustomPages(d.customPages || []);
@@ -140,7 +145,7 @@ export function BlogDetailPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialData]);
 
   useEffect(() => {
     if (!slug) return;
@@ -148,6 +153,7 @@ export function BlogDetailPage() {
     setLoading(true);
     setNotFound(false);
     setAvatarFailed(false);
+    setOpenFaqIdx(null);
     setPost(null);
     setParentPage(null);
     setLinkedApp(null);
@@ -299,14 +305,7 @@ export function BlogDetailPage() {
   }, [post, siteSettings, pageSlug, parentPage]);
 
   if (!siteSettings) {
-    return (
-      <div className="min-h-screen bg-white w-full py-10 px-6 sm:px-10 lg:px-14">
-        <div className="max-w-[1400px] mx-auto min-h-[540px] animate-pulse space-y-6">
-          <div className="h-10 bg-neutral-100 rounded-xl w-48" />
-          <div className="h-64 bg-neutral-100 rounded-2xl max-w-3xl" />
-        </div>
-      </div>
-    );
+    return <PublicPageSkeleton variant="article" />;
   }
 
   const backHref = parentPage ? `/${parentPage.slug}` : '/blog';
@@ -356,10 +355,18 @@ export function BlogDetailPage() {
       heroBgHeader={isMissing}
     >
       {loading ? (
-        <div className="px-6 sm:px-10 py-16 max-w-3xl mx-auto space-y-6 animate-pulse">
-          <div className="h-8 bg-neutral-100 rounded-xl w-2/3" />
-          <div className="aspect-[16/9] bg-neutral-100 rounded-2xl" />
-          <div className="h-40 bg-neutral-100 rounded-xl" />
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-10" aria-busy="true">
+          <div className="skeleton-card rounded-3xl p-6 sm:p-8 space-y-5">
+            <ShimmerBar warm className="h-4 w-28 rounded-md" />
+            <ShimmerBar className="h-9 w-11/12 rounded-xl" />
+            <ShimmerBar className="h-9 w-2/3 rounded-xl" />
+            <ShimmerBar className="aspect-[16/9] w-full rounded-2xl" />
+            <div className="space-y-3">
+              <ShimmerBar className="h-4 w-full rounded-md" />
+              <ShimmerBar className="h-4 w-5/6 rounded-md" />
+              <ShimmerBar className="h-4 w-3/4 rounded-md" />
+            </div>
+          </div>
         </div>
       ) : isMissing || !post ? (
         <NotFoundContent
@@ -379,8 +386,8 @@ export function BlogDetailPage() {
             className="fixed top-0 left-0 right-0 z-50 h-[3px] bg-transparent pointer-events-none"
           >
             <div
-              className="h-full bg-gradient-to-r from-[#7c3aed] via-[#c026d3] to-[#f58a4f] transition-[width] duration-100"
-              style={{ width: `${readProgress}%` }}
+              className="h-full w-full origin-left bg-gradient-to-r from-[#7c3aed] via-[#c026d3] to-[#f58a4f] transition-transform duration-100 motion-reduce:transition-none will-change-transform"
+              style={{ transform: `scaleX(${readProgress / 100})` }}
             />
           </div>
           <article
@@ -454,6 +461,9 @@ export function BlogDetailPage() {
                     <img
                       src={post.authorAvatar.trim()}
                       alt={post.authorName}
+                      width={40}
+                      height={40}
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       onError={() => setAvatarFailed(true)}
                       className="w-10 h-10 rounded-full object-cover shrink-0 border border-neutral-200/70"
@@ -483,6 +493,10 @@ export function BlogDetailPage() {
                 <ResilientImage
                   src={post.coverImage}
                   alt={postMeta?.coverAlt || post.title}
+                  width={1200}
+                  height={675}
+                  loading="eager"
+                  fetchPriority="high"
                   className={`block w-full ${coverAspectClass} object-cover object-center`}
                   fallbackClassName={`w-full ${coverAspectClass}`}
                 />
@@ -570,22 +584,53 @@ export function BlogDetailPage() {
                     Frequently Asked Questions
                   </h2>
                   <div className="space-y-3">
-                    {visibleFaqs.map((faq, idx) => (
-                      <details
-                        key={idx}
-                        className="group rounded-xl border border-neutral-200 bg-white px-4 py-3"
-                      >
-                        <summary className="font-display text-sm font-semibold text-neutral-950 cursor-pointer list-none flex items-center justify-between gap-2">
-                          <span>{faq.question}</span>
-                          <span className="text-[#7c3aed] text-base leading-none group-open:rotate-45 transition-transform">
-                            +
-                          </span>
-                        </summary>
-                        <div className="mt-2 text-sm text-neutral-600 leading-relaxed">
-                          <RichMarkdown content={faq.answer} fontSize="sm" compact />
+                    {visibleFaqs.map((faq, idx) => {
+                      const isOpen = openFaqIdx === idx;
+                      const triggerId = `post-faq-trigger-${idx}`;
+                      const panelId = `post-faq-panel-${idx}`;
+                      return (
+                        <div
+                          key={`${faq.question}-${idx}`}
+                          className="rounded-xl border border-neutral-200 bg-white overflow-hidden"
+                        >
+                          <button
+                            id={triggerId}
+                            type="button"
+                            aria-expanded={isOpen}
+                            aria-controls={panelId}
+                            onClick={() => setOpenFaqIdx(isOpen ? null : idx)}
+                            className="w-full px-4 py-3 text-left flex items-center justify-between gap-2 cursor-pointer"
+                          >
+                            <span className="font-display text-sm font-semibold text-neutral-950">
+                              {faq.question}
+                            </span>
+                            <span
+                              aria-hidden="true"
+                              className={`text-[#7c3aed] text-base leading-none shrink-0 transition-transform duration-200 motion-reduce:transition-none ${
+                                isOpen ? 'rotate-45' : ''
+                              }`}
+                            >
+                              +
+                            </span>
+                          </button>
+                          <div
+                            id={panelId}
+                            role="region"
+                            aria-labelledby={triggerId}
+                            aria-hidden={!isOpen}
+                            className={`grid transition-[grid-template-rows,opacity] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
+                              isOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+                            }`}
+                          >
+                            <div className="overflow-hidden">
+                              <div className="px-4 pb-3 -mt-1 text-sm text-neutral-600 leading-relaxed">
+                                <RichMarkdown content={faq.answer} fontSize="sm" compact />
+                              </div>
+                            </div>
+                          </div>
                         </div>
-                      </details>
-                    ))}
+                      );
+                    })}
                   </div>
                 </section>
               );
@@ -602,8 +647,10 @@ export function BlogDetailPage() {
                   <Link to={appHref} className="group flex items-start gap-4 sm:gap-5 min-w-0">
                     {resolvedLinkedApp.iconUrl ? (
                       <img
-                        src={resolvedLinkedApp.iconUrl}
+                        src={optimizeAppIconUrl(resolvedLinkedApp.iconUrl, 96)}
                         alt={`${appTitle} icon`}
+                        width={96}
+                        height={96}
                         referrerPolicy="no-referrer"
                         loading="lazy"
                         decoding="async"
@@ -743,12 +790,14 @@ export function BlogDetailPage() {
                     <Link
                       key={rel.id}
                       to={relHref}
-                      className="group flex flex-col h-full rounded-[20px] border border-neutral-200/90 bg-white overflow-hidden hover:-translate-y-1 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.16)] transition-all duration-200"
+                      className="group flex flex-col h-full rounded-[20px] border border-neutral-200/90 bg-white overflow-hidden hover:-translate-y-1 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.16)] transition-[transform,border-color] duration-200"
                     >
                       <div className="aspect-[16/10] w-full overflow-hidden bg-neutral-950/[0.04] shrink-0">
                         <ResilientImage
                           src={rel.coverImage}
                           alt={relMeta.coverAlt || rel.title}
+                          width={640}
+                          height={400}
                           className="w-full h-full object-cover object-center group-hover:scale-[1.03] transition-transform duration-300"
                           fallbackClassName="w-full h-full"
                         />
@@ -787,7 +836,7 @@ export function BlogDetailPage() {
                 ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }}
             aria-label="Jump to table of contents"
-            className={`xl:hidden fixed left-4 sm:left-6 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-40 inline-flex items-center gap-2 max-w-[65vw] px-3.5 py-2.5 rounded-full bg-white/95 border border-neutral-200 text-neutral-900 shadow-[0_10px_26px_-8px_rgba(0,0,0,0.22)] backdrop-blur-xs text-xs font-semibold transition-all duration-200 ${
+            className={`xl:hidden fixed left-4 sm:left-6 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-40 inline-flex items-center gap-2 max-w-[65vw] px-3.5 py-2.5 rounded-full bg-white/95 border border-neutral-200 text-neutral-900 shadow-[0_10px_26px_-8px_rgba(0,0,0,0.22)] backdrop-blur-xs text-xs font-semibold transition-[transform,opacity] duration-200 ${
               pastInlineToc
                 ? 'opacity-100 translate-y-0 pointer-events-auto'
                 : 'opacity-0 translate-y-3 pointer-events-none'
@@ -813,7 +862,7 @@ export function BlogDetailPage() {
           aria-label="Scroll to top"
           title="Back to top"
           tabIndex={showBackToTop ? 0 : -1}
-          className={`fixed right-4 sm:right-6 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-40 inline-flex items-center justify-center w-11 h-11 rounded-full bg-neutral-950 text-white shadow-[0_10px_26px_-8px_rgba(0,0,0,0.45)] hover:bg-[#7c3aed] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7c3aed] focus-visible:ring-offset-2 transition-all duration-200 cursor-pointer ${
+          className={`fixed right-4 sm:right-6 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-40 inline-flex items-center justify-center w-11 h-11 rounded-full bg-neutral-950 text-white shadow-[0_10px_26px_-8px_rgba(0,0,0,0.45)] hover:bg-[#7c3aed] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7c3aed] focus-visible:ring-offset-2 transition-[transform,opacity,background-color] duration-200 cursor-pointer ${
             showBackToTop
               ? 'opacity-100 translate-y-0 pointer-events-auto'
               : 'opacity-0 translate-y-3 pointer-events-none'

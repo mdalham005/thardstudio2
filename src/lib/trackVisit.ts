@@ -41,19 +41,49 @@ export function trackPublicVisit(rawPath: string): void {
     }
   }
 
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  const token = getActiveSessionToken();
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
+  const bodyPayload = JSON.stringify({
+    path,
+    referrer: document.referrer || null,
+  });
 
-  fetch('/api/public/visit', {
-    method: 'POST',
-    headers,
-    keepalive: true,
-    body: JSON.stringify({
-      path,
-      referrer: document.referrer || null,
-    }),
-  }).catch(() => {});
+  const dispatchVisit = () => {
+    const token = getActiveSessionToken();
+    if (!token && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+      try {
+        const blob = new Blob([bodyPayload], { type: 'application/json' });
+        if (navigator.sendBeacon('/api/public/visit', blob)) return;
+      } catch {
+        // Fallback to fetch below
+      }
+    }
+
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+
+    fetch('/api/public/visit', {
+      method: 'POST',
+      headers,
+      keepalive: true,
+      body: bodyPayload,
+    }).catch(() => {});
+  };
+
+  const scheduleIdle = () => {
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      win.requestIdleCallback(dispatchVisit, { timeout: 2500 });
+    } else {
+      window.setTimeout(dispatchVisit, 1200);
+    }
+  };
+
+  if (document.readyState === 'complete') {
+    scheduleIdle();
+  } else {
+    window.addEventListener('load', scheduleIdle, { once: true });
+  }
 }

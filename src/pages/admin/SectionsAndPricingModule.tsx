@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ShimmerBar } from '../../components/LoadingSkeleton.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 import type { PricingPlan, SectionItem } from '../../types/cms.ts';
 
@@ -498,7 +499,15 @@ export function SectionsAndPricingModule({ mode }: { mode: 'sections' | 'pricing
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {loading ? (
-          <div className="h-44 rounded-2xl bg-neutral-100 animate-pulse md:col-span-3" />
+          [0, 1, 2].map((i) => (
+            <div key={i} className="skeleton-card rounded-2xl p-5 space-y-3">
+              <ShimmerBar className="h-3.5 w-20 rounded-md" />
+              <ShimmerBar className="h-6 w-32 rounded-lg" />
+              <ShimmerBar className="h-8 w-24 rounded-lg" />
+              <ShimmerBar className="h-3 w-full rounded-md" />
+              <ShimmerBar className="h-3 w-4/5 rounded-md" />
+            </div>
+          ))
         ) : (
           plans.map((p) => (
             <div

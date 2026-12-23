@@ -24,8 +24,10 @@ import { DynamicIcon } from '../components/Icons.tsx';
 import { ResilientImage } from '../components/ResilientImage.tsx';
 import { RichContent, RichMarkdown } from '../components/RichContent.tsx';
 import { ShareControl } from '../components/ShareControl.tsx';
+import { PublicPageSkeleton, ShimmerBar } from '../components/LoadingSkeleton.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
-import { sizedImageUrl } from '../lib/imageUrl.ts';
+import { optimizeAppIconUrl, sizedImageUrl } from '../lib/imageUrl.ts';
+import { getPublicSiteData, peekPublicSiteData } from '../lib/publicSiteCache.ts';
 import { applySeoHead } from '../lib/seoHead.ts';
 import { buildAppDetailJsonLdGraph } from '../lib/structuredData.ts';
 import { parseVideoEmbed, type ParsedVideoEmbed } from '../lib/videoEmbed.ts';
@@ -33,7 +35,6 @@ import type {
   AppItem,
   BlogPost,
   CustomPage,
-  PublicSiteData,
   SiteSettings,
 } from '../types/cms.ts';
 import { NotFoundContent } from './NotFoundPage.tsx';
@@ -47,9 +48,10 @@ interface AppDetailResponse {
 
 export function AppDetailPage() {
   const { slug } = useParams<{ slug: string }>();
-  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(null);
-  const [customPages, setCustomPages] = useState<CustomPage[]>([]);
-  const [apps, setApps] = useState<AppItem[]>([]);
+  const [initialData] = useState(() => peekPublicSiteData());
+  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(() => initialData?.siteSettings ?? null);
+  const [customPages, setCustomPages] = useState<CustomPage[]>(() => initialData?.customPages || []);
+  const [apps, setApps] = useState<AppItem[]>(() => initialData?.apps || []);
   const [detail, setDetail] = useState<AppDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -57,10 +59,10 @@ export function AppDetailPage() {
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
+    if (initialData) return;
     let active = true;
-    fetch('/api/public/site')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: PublicSiteData | null) => {
+    getPublicSiteData()
+      .then((d) => {
         if (!active || !d) return;
         setSiteSettings(d.siteSettings);
         setCustomPages(d.customPages || []);
@@ -70,7 +72,7 @@ export function AppDetailPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialData]);
 
   useEffect(() => {
     if (!slug) return;
@@ -223,14 +225,7 @@ export function AppDetailPage() {
   }, [lightboxIdx, mediaItems]);
 
   if (!siteSettings) {
-    return (
-      <div className="min-h-screen bg-white w-full py-10 px-6 sm:px-10 lg:px-14">
-        <div className="max-w-[1400px] mx-auto min-h-[540px] animate-pulse space-y-6">
-          <div className="h-10 bg-neutral-100 rounded-xl w-48" />
-          <div className="h-44 bg-[#fff0ea] rounded-2xl" />
-        </div>
-      </div>
-    );
+    return <PublicPageSkeleton variant="detail" />;
   }
 
   const isMissing = !loading && (notFound || !detail?.app);
@@ -249,12 +244,27 @@ export function AppDetailPage() {
       heroBgHeader={isMissing}
     >
       {loading ? (
-        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-6 animate-pulse">
-          <div className="h-8 bg-neutral-100 rounded-xl w-48" />
-          <div className="h-48 bg-[#fff0ea] rounded-3xl" />
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="h-64 bg-neutral-100 rounded-2xl md:col-span-2" />
-            <div className="h-64 bg-neutral-100 rounded-2xl" />
+        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-6" aria-busy="true">
+          <div className="skeleton-card rounded-3xl p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center gap-5">
+            <ShimmerBar className="w-20 h-20 sm:w-24 sm:h-24 rounded-[22px] shrink-0" />
+            <div className="flex-1 space-y-3">
+              <ShimmerBar warm className="h-4 w-24 rounded-md" />
+              <ShimmerBar className="h-8 w-64 rounded-xl" />
+              <ShimmerBar className="h-4 w-full max-w-xl rounded-md" />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-8 skeleton-card rounded-2xl p-6 space-y-3">
+              <ShimmerBar className="h-6 w-44 rounded-lg" />
+              <ShimmerBar className="h-4 w-full rounded-md" />
+              <ShimmerBar className="h-4 w-5/6 rounded-md" />
+              <ShimmerBar className="h-48 w-full rounded-xl mt-2" />
+            </div>
+            <div className="lg:col-span-4 skeleton-card rounded-2xl p-6 space-y-3">
+              <ShimmerBar className="h-5 w-36 rounded-lg" />
+              <ShimmerBar className="h-12 w-full rounded-xl" />
+              <ShimmerBar className="h-12 w-full rounded-xl" />
+            </div>
           </div>
         </div>
       ) : isMissing || !app ? (
@@ -294,8 +304,13 @@ export function AppDetailPage() {
                 <div className="flex items-start gap-4 sm:gap-5 min-w-0">
                   {app.iconUrl ? (
                     <img
-                      src={app.iconUrl}
+                      src={optimizeAppIconUrl(app.iconUrl, 96)}
                       alt={`${appTitle} icon`}
+                      width={96}
+                      height={96}
+                      loading="eager"
+                      fetchPriority="high"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-20 h-20 sm:w-24 sm:h-24 rounded-[22px] object-cover shrink-0 ring-1 ring-black/[0.06] shadow-[0_14px_30px_-8px_rgba(17,24,39,0.28)]"
                     />
@@ -368,14 +383,18 @@ export function AppDetailPage() {
                             type="button"
                             onClick={() => setLightboxIdx(idx)}
                             aria-label={`Play ${appTitle} promo video`}
-                            className="group relative shrink-0 snap-start h-56 sm:h-64 aspect-video rounded-[20px] overflow-hidden border border-neutral-200/90 bg-neutral-950 hover:border-[#7c3aed]/60 hover:shadow-lg transition-all cursor-pointer p-0 text-left"
+                            className="group relative shrink-0 snap-start h-56 sm:h-64 aspect-video rounded-[20px] overflow-hidden border border-neutral-200/90 bg-neutral-950 hover:border-[#7c3aed]/60 hover:shadow-lg transition-[border-color] cursor-pointer p-0 text-left"
                           >
                             {item.poster ? (
                               <img
                                 src={item.poster}
                                 alt={`${appTitle} video preview`}
+                                width={455}
+                                height={256}
+                                loading="eager"
+                                decoding="async"
                                 referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover object-center opacity-85 group-hover:scale-[1.03] group-hover:opacity-95 transition-all duration-300"
+                                className="w-full h-full object-cover object-center opacity-85 group-hover:scale-[1.03] group-hover:opacity-95 transition-[transform,opacity] duration-300"
                               />
                             ) : (
                               <div
@@ -405,11 +424,15 @@ export function AppDetailPage() {
                             type="button"
                             onClick={() => setLightboxIdx(idx)}
                             aria-label={`View ${appTitle} feature graphic`}
-                            className="group relative shrink-0 snap-start h-56 sm:h-64 rounded-[20px] overflow-hidden border border-neutral-200/90 bg-neutral-100 hover:border-[#7c3aed]/60 hover:shadow-lg transition-all cursor-zoom-in p-0 leading-none"
+                            className="group relative shrink-0 snap-start h-56 sm:h-64 rounded-[20px] overflow-hidden border border-neutral-200/90 bg-neutral-100 hover:border-[#7c3aed]/60 hover:shadow-lg transition-[border-color] cursor-zoom-in p-0 leading-none"
                           >
                             <ResilientImage
                               src={item.thumb}
                               alt={`${appTitle} feature graphic`}
+                              width={1024}
+                              height={500}
+                              loading="eager"
+                              fetchPriority="high"
                               className="h-full w-auto max-w-[85vw] object-contain block group-hover:scale-[1.02] transition-transform duration-300"
                               fallbackClassName="w-72 h-full"
                             />
@@ -426,11 +449,13 @@ export function AppDetailPage() {
                           type="button"
                           onClick={() => setLightboxIdx(idx)}
                           aria-label={`View screenshot ${item.screenshotNumber}`}
-                          className="group relative shrink-0 snap-start h-56 sm:h-64 rounded-[20px] overflow-hidden border border-neutral-200/90 bg-white hover:border-[#7c3aed]/50 hover:shadow-lg transition-all cursor-zoom-in p-0 leading-none"
+                          className="group relative shrink-0 snap-start h-56 sm:h-64 rounded-[20px] overflow-hidden border border-neutral-200/90 bg-white hover:border-[#7c3aed]/50 hover:shadow-lg transition-[border-color] cursor-zoom-in p-0 leading-none"
                         >
                           <ResilientImage
                             src={item.thumb}
                             alt={`${appTitle} screenshot ${item.screenshotNumber}`}
+                            width={400}
+                            height={700}
                             className="h-full w-auto max-w-[min(85vw,520px)] object-contain block group-hover:scale-[1.02] transition-transform duration-300"
                             fallbackClassName="w-40 h-full"
                           />
@@ -579,8 +604,10 @@ export function AppDetailPage() {
                             >
                               {rel.iconUrl ? (
                                 <img
-                                  src={rel.iconUrl}
+                                  src={optimizeAppIconUrl(rel.iconUrl, 40)}
                                   alt={`${relName} icon`}
+                                  width={40}
+                                  height={40}
                                   referrerPolicy="no-referrer"
                                   loading="lazy"
                                   decoding="async"
@@ -735,6 +762,10 @@ export function AppDetailPage() {
                     <img
                       src={activeItem.src}
                       alt={`${appTitle} ${activeItem.label}`}
+                      width={1200}
+                      height={900}
+                      loading="eager"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="block max-h-[calc(100dvh-6rem)] max-w-full w-auto h-auto rounded-xl sm:rounded-2xl object-contain shadow-2xl select-none"
                     />

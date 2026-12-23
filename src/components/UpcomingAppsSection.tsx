@@ -1,27 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertCircle, ArrowRight, CheckCircle2, ExternalLink, Loader2, Sparkles, Users, X } from 'lucide-react';
+import { optimizeAppIconUrl } from '../lib/imageUrl.ts';
+import { isSafeHref } from '../lib/safeUrl.ts';
 import type { UpcomingAppItem } from '../types/cms.ts';
 import { DynamicIcon, PlayStoreIcon } from './Icons.tsx';
 import { Reveal } from './Reveal.tsx';
 
-function isSafeLinkHref(raw: string): boolean {
-  const val = raw.trim();
-  if (!val) return false;
-  if (
-    (val.startsWith('/') && !val.startsWith('//')) ||
-    val.startsWith('#') ||
-    val.startsWith('mailto:')
-  ) {
-    return true;
-  }
-  try {
-    const parsed = new URL(val);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-  } catch {
-    return false;
-  }
-}
+const isSafeLinkHref = isSafeHref;
 
 export function UpcomingAppsSection({
   upcomingApps,
@@ -85,13 +71,60 @@ export function UpcomingAppsSection({
     }
   };
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const lastFocusedRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
     if (!selectedApp) return;
+    lastFocusedRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const getFocusable = () =>
+      Array.from(
+        dialogRef.current?.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ) || [],
+      ).filter((el) => el.offsetParent !== null);
+
+    const focusTimer = window.setTimeout(() => {
+      const first = getFocusable()[0];
+      if (first) first.focus();
+      else dialogRef.current?.focus();
+    }, 10);
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSelectedApp(null);
+      if (e.key === 'Escape') {
+        setSelectedApp(null);
+        return;
+      }
+      if (e.key === 'Tab') {
+        const items = getFocusable();
+        if (items.length === 0) {
+          e.preventDefault();
+          return;
+        }
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+      if (lastFocusedRef.current && document.body.contains(lastFocusedRef.current)) {
+        lastFocusedRef.current.focus();
+      }
+    };
   }, [selectedApp]);
 
   const handleFallbackAction = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
@@ -139,7 +172,7 @@ export function UpcomingAppsSection({
   return (
     <section
       id="upcoming"
-      className="w-full py-9 sm:py-11 bg-neutral-50/70 border-t border-neutral-100"
+      className="w-full py-9 sm:py-11 bg-[#f2f4f8] border-t border-slate-200"
     >
       <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
         {showUpcoming && upcomingApps.length > 0 && (
@@ -167,15 +200,20 @@ export function UpcomingAppsSection({
           return (
             <Reveal key={app.id} delay={idx * 70} className="flex">
             <article
-              className="w-full rounded-[20px] border border-neutral-200/90 bg-white p-4 sm:p-5 hover:-translate-y-1 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.14)] transition-all duration-200 flex flex-col justify-between gap-4"
+              className="w-full rounded-[20px] border border-neutral-200/90 bg-white p-4 sm:p-5 hover:-translate-y-1 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.14)] transition-[transform,border-color] duration-200 flex flex-col justify-between gap-4"
             >
               <div className="space-y-4">
                 <div className="flex items-start justify-between gap-4">
                   <div className="flex items-center gap-3.5 min-w-0">
                     {app.iconUrl ? (
                       <img
-                        src={app.iconUrl}
-                        alt={`${app.name} icon`}
+                        src={optimizeAppIconUrl(app.iconUrl, 96)}
+                        alt=""
+                        aria-hidden="true"
+                        width={48}
+                        height={48}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         className="w-12 h-12 rounded-2xl object-cover shrink-0 ring-1 ring-black/[0.05] shadow-[0_6px_16px_-4px_rgba(17,24,39,0.22)]"
                       />
@@ -362,15 +400,21 @@ export function UpcomingAppsSection({
           onClick={() => setSelectedApp(null)}
         >
           <div
-            className="animate-modal-pop w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-[24px] bg-white border border-neutral-200 shadow-2xl p-5 space-y-4"
+            ref={dialogRef}
+            tabIndex={-1}
+            className="animate-modal-pop w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-[24px] bg-white border border-neutral-200 shadow-2xl p-5 space-y-4 focus:outline-none"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-3.5 min-w-0">
                 {selectedApp.iconUrl ? (
                   <img
-                    src={selectedApp.iconUrl}
-                    alt={`${selectedApp.name} icon`}
+                    src={optimizeAppIconUrl(selectedApp.iconUrl, 96)}
+                    alt=""
+                    aria-hidden="true"
+                    width={48}
+                    height={48}
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="w-12 h-12 rounded-2xl object-cover shrink-0 ring-1 ring-black/[0.05] shadow-[0_6px_16px_-4px_rgba(17,24,39,0.22)]"
                   />

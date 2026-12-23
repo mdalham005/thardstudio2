@@ -17,6 +17,10 @@ import {
   weaveMissingBacklinksIntoSections,
 } from './blogBacklinks.ts';
 import { sanitizeAiGeneratedHtml, sha256Hex } from './crypto.ts';
+import {
+  ensureSeoTagsRange,
+  generateAiImageAltBatch,
+} from './imageAltAndTagsService.ts';
 import { logAiActivity, runAiTask } from './providers.ts';
 import { discoverLiveTrends, type TrendTopic } from './trendService.ts';
 
@@ -899,13 +903,44 @@ export async function convertIdeaToBlogDraft(params: {
     });
   }
 
+  const draftBodySample = sections.map((sec) => `${sec.heading} ${sec.body}`).join('\n');
+  const seoTags = ensureSeoTagsRange({
+    title: idea.title,
+    category: idea.suggestedCategory,
+    focusKeyword: idea.focusKeyword,
+    secondaryKeywords: idea.secondaryKeywordsJson,
+    bodySample: draftBodySample,
+    minTags: 10,
+    maxTarget: 14,
+    hardCap: 25,
+  });
+  const coverAltRes = await generateAiImageAltBatch({
+    postTitle: idea.title,
+    focusKeyword: idea.focusKeyword,
+    category: idea.suggestedCategory,
+    images: [
+      {
+        key: 'cover',
+        imageUrl: '/src/assets/images/blog_habit_design_1797594592921.jpg',
+        contextHeading: idea.title,
+        contextBody: idea.metaDescription || idea.whyPublish,
+      },
+    ],
+    useAi: Boolean(params.generateFullArticle),
+    actorEmail: params.actorEmail,
+  });
+  const generatedCoverAlt = coverAltRes.results[0]?.altText || '';
+
   const serializedContent = serializePostDocument({
     version: 2,
     pageStyle: { ...DEFAULT_PAGE_STYLE },
     meta: {
       ...DEFAULT_POST_META,
-      seoTags: [idea.focusKeyword, ...idea.secondaryKeywordsJson].slice(0, 6),
-      labels: [idea.suggestedCategory],
+      coverAlt: generatedCoverAlt,
+      seoTags,
+      focusKeyword: idea.focusKeyword || '',
+      secondaryKeywords: idea.secondaryKeywordsJson || [],
+      labels: [idea.suggestedCategory].filter(Boolean),
     },
     blocks,
   });

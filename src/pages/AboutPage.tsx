@@ -6,7 +6,10 @@ import { DynamicIcon } from '../components/Icons.tsx';
 import { ResilientImage } from '../components/ResilientImage.tsx';
 import { RichContent } from '../components/RichContent.tsx';
 import { ShareControl } from '../components/ShareControl.tsx';
+import { PublicPageSkeleton } from '../components/LoadingSkeleton.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
+import { optimizeAppIconUrl } from '../lib/imageUrl.ts';
+import { getPublicSiteData, peekPublicSiteData } from '../lib/publicSiteCache.ts';
 import { applySeoHead } from '../lib/seoHead.ts';
 import { normalizeAboutUs } from '../lib/siteDefaults.ts';
 import { buildAboutPageJsonLdGraph } from '../lib/structuredData.ts';
@@ -15,7 +18,6 @@ import type {
   AppItem,
   BlogPost,
   CustomPage,
-  PublicSiteData,
   SectionItem,
   SiteSettings,
   UpcomingAppItem,
@@ -37,76 +39,83 @@ function SocialBadgeIcon({ platform }: { platform: string }) {
 }
 
 export function AboutPage() {
-  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(null);
-  const [apps, setApps] = useState<AppItem[]>([]);
-  const [upcomingApps, setUpcomingApps] = useState<UpcomingAppItem[]>([]);
-  const [howWeWork, setHowWeWork] = useState<SectionItem[]>([]);
-  const [services, setServices] = useState<SectionItem[]>([]);
-  const [customPages, setCustomPages] = useState<CustomPage[]>([]);
-  const [latestPosts, setLatestPosts] = useState<BlogPost[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [initialData] = useState(() => peekPublicSiteData());
+  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(() => initialData?.siteSettings ?? null);
+  const [apps, setApps] = useState<AppItem[]>(() => initialData?.apps || []);
+  const [upcomingApps, setUpcomingApps] = useState<UpcomingAppItem[]>(() => initialData?.upcomingApps || []);
+  const [howWeWork, setHowWeWork] = useState<SectionItem[]>(() => initialData?.howWeWork || []);
+  const [services, setServices] = useState<SectionItem[]>(() => initialData?.services || []);
+  const [customPages, setCustomPages] = useState<CustomPage[]>(() => initialData?.customPages || []);
+  const [latestPosts, setLatestPosts] = useState<BlogPost[]>(() => initialData?.latestPosts || []);
+  const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
 
-  const loadAboutData = useCallback(async () => {
+  const applyPayload = useCallback((d: NonNullable<typeof initialData>) => {
+    setSiteSettings(d.siteSettings);
+    setApps(d.apps || []);
+    setUpcomingApps(d.upcomingApps || []);
+    setHowWeWork(d.howWeWork || []);
+    setServices(d.services || []);
+    setCustomPages(d.customPages || []);
+    setLatestPosts(d.latestPosts || []);
+
+    const about = normalizeAboutUs(d.siteSettings.aboutUsJson);
+    const title = about.seoTitle?.trim() || `About Us — ${d.siteSettings.brandName}`;
+    const description =
+      about.seoDescription?.trim() ||
+      about.subtitle?.trim() ||
+      d.siteSettings.seoDescription ||
+      d.siteSettings.description;
+    const origin = window.location.origin;
+
+    applySeoHead({
+      title,
+      description,
+      image: about.heroImageUrl || d.siteSettings.logoUrl || undefined,
+      imageAlt: about.heroImageAlt || title,
+      url: '/about',
+      type: 'website',
+      siteName: d.siteSettings.brandName,
+      noIndex: about.enabled === false,
+      jsonLd:
+        about.enabled === false
+          ? null
+          : buildAboutPageJsonLdGraph({
+              origin,
+              siteName: d.siteSettings.brandName,
+              title,
+              description,
+              pageUrl: `${origin}/about`,
+              logoUrl: d.siteSettings.logoUrl,
+              imageUrl: about.heroImageUrl,
+              socialLinks: d.siteSettings.socialLinksJson,
+              teamMembers: about.teamMembers,
+              appsCount: (d.apps || []).length,
+            }),
+    });
+  }, []);
+
+  const loadAboutData = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/public/site');
-      if (!res.ok) throw new Error('Unable to load studio information');
-      const d = (await res.json()) as PublicSiteData;
-      setSiteSettings(d.siteSettings);
-      setApps(d.apps || []);
-      setUpcomingApps(d.upcomingApps || []);
-      setHowWeWork(d.howWeWork || []);
-      setServices(d.services || []);
-      setCustomPages(d.customPages || []);
-      setLatestPosts(d.latestPosts || []);
-
-      const about = normalizeAboutUs(d.siteSettings.aboutUsJson);
-      const title = about.seoTitle?.trim() || `About Us — ${d.siteSettings.brandName}`;
-      const description =
-        about.seoDescription?.trim() ||
-        about.subtitle?.trim() ||
-        d.siteSettings.seoDescription ||
-        d.siteSettings.description;
-      const origin = window.location.origin;
-
-      applySeoHead({
-        title,
-        description,
-        image: about.heroImageUrl || d.siteSettings.logoUrl || undefined,
-        imageAlt: about.heroImageAlt || title,
-        url: '/about',
-        type: 'website',
-        siteName: d.siteSettings.brandName,
-        noIndex: about.enabled === false,
-        jsonLd:
-          about.enabled === false
-            ? null
-            : buildAboutPageJsonLdGraph({
-                origin,
-                siteName: d.siteSettings.brandName,
-                title,
-                description,
-                pageUrl: `${origin}/about`,
-                logoUrl: d.siteSettings.logoUrl,
-                imageUrl: about.heroImageUrl,
-                socialLinks: d.siteSettings.socialLinksJson,
-                teamMembers: about.teamMembers,
-                appsCount: (d.apps || []).length,
-              }),
-      });
+      const d = await getPublicSiteData(forceRefresh);
+      applyPayload(d);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applyPayload]);
 
   useEffect(() => {
-    loadAboutData();
+    if (initialData) {
+      applyPayload(initialData);
+    } else {
+      void loadAboutData();
+    }
     trackPublicVisit('/about');
-  }, [loadAboutData]);
+  }, [initialData, applyPayload, loadAboutData]);
 
   const distinctCategories = useMemo(() => {
     const set = new Set<string>();
@@ -128,18 +137,7 @@ export function AboutPage() {
   }, [apps]);
 
   if (loading && !siteSettings) {
-    return (
-      <div className="min-h-screen bg-white w-full py-10 px-6 sm:px-10 lg:px-14">
-        <div className="max-w-[1400px] mx-auto space-y-6 animate-pulse">
-          <div className="h-10 bg-neutral-100 rounded-xl w-48" />
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-            <div className="lg:col-span-6 h-72 bg-[#fff0ea] rounded-2xl" />
-            <div className="lg:col-span-6 h-72 bg-neutral-100 rounded-2xl" />
-          </div>
-          <div className="h-32 bg-neutral-100 rounded-2xl" />
-        </div>
-      </div>
-    );
+    return <PublicPageSkeleton variant="about" />;
   }
 
   if (error || !siteSettings) {
@@ -258,7 +256,10 @@ export function AboutPage() {
                     <ResilientImage
                       src={about.heroImageUrl}
                       alt={about.heroImageAlt || `${siteSettings.brandName} studio workspace`}
+                      width={1200}
+                      height={750}
                       loading="eager"
+                      fetchPriority="high"
                       className="w-full h-full object-cover aspect-[16/10] lg:aspect-auto"
                       fallbackClassName="w-full h-full min-h-[260px]"
                     />
@@ -378,6 +379,8 @@ export function AboutPage() {
                         <ResilientImage
                           src={member.avatarUrl || null}
                           alt={`${member.name} — ${member.role}`}
+                          width={640}
+                          height={400}
                           className="w-full h-full object-cover object-top"
                           fallbackClassName="w-full h-full"
                         />
@@ -527,8 +530,10 @@ export function AboutPage() {
                         >
                           {app.iconUrl ? (
                             <img
-                              src={app.iconUrl}
+                              src={optimizeAppIconUrl(app.iconUrl, 44)}
                               alt={`${app.name || app.slug} icon`}
+                              width={44}
+                              height={44}
                               referrerPolicy="no-referrer"
                               loading="lazy"
                               decoding="async"

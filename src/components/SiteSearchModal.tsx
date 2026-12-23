@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, FileText, Globe, Loader2, Search, Smartphone, X } from 'lucide-react';
+import { ArrowRight, FileText, Globe, Loader2, Search, Smartphone, Users, X } from 'lucide-react';
+import { optimizeAppIconUrl } from '../lib/imageUrl.ts';
 import { DynamicIcon } from './Icons.tsx';
 
 interface SearchAppResult {
@@ -49,12 +50,14 @@ export function SiteSearchModal({
   brandName,
   appsVisible = true,
   blogVisible = true,
+  aboutVisible = true,
 }: {
   open: boolean;
   onClose: () => void;
   brandName: string;
   appsVisible?: boolean;
   blogVisible?: boolean;
+  aboutVisible?: boolean;
 }) {
   const navigate = useNavigate();
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -66,6 +69,7 @@ export function SiteSearchModal({
 
   useEffect(() => {
     if (!open) return;
+    const prevFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setActiveIndex(0);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -73,6 +77,9 @@ export function SiteSearchModal({
     return () => {
       document.body.style.overflow = prevOverflow;
       window.clearTimeout(focusTimer);
+      if (prevFocused && document.body.contains(prevFocused)) {
+        prevFocused.focus();
+      }
     };
   }, [open]);
 
@@ -248,12 +255,12 @@ export function SiteSearchModal({
               <div className="text-xs text-neutral-500">
                 Type a keyword, app name, or article title to search across {brandName}.
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {appsVisible && (
                   <button
                     type="button"
                     onClick={() => goTo('/apps')}
-                    className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-neutral-200 bg-neutral-50/70 hover:bg-[#fff0ea]/70 hover:border-[#f58a4f]/40 text-left transition-colors cursor-pointer"
+                    className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-neutral-200 bg-neutral-50/70 hover:bg-[#fff0ea]/70 hover:border-[#f58a4f]/40 text-left transition-colors motion-reduce:transition-none cursor-pointer"
                   >
                     <span className="inline-flex items-center gap-2 text-xs font-semibold text-neutral-900">
                       <Smartphone className="w-3.5 h-3.5 text-[#7c3aed]" />
@@ -266,7 +273,7 @@ export function SiteSearchModal({
                   <button
                     type="button"
                     onClick={() => goTo('/blog')}
-                    className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-neutral-200 bg-neutral-50/70 hover:bg-[#fff0ea]/70 hover:border-[#f58a4f]/40 text-left transition-colors cursor-pointer"
+                    className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-neutral-200 bg-neutral-50/70 hover:bg-[#fff0ea]/70 hover:border-[#f58a4f]/40 text-left transition-colors motion-reduce:transition-none cursor-pointer"
                   >
                     <span className="inline-flex items-center gap-2 text-xs font-semibold text-neutral-900">
                       <FileText className="w-3.5 h-3.5 text-[#f58a4f]" />
@@ -275,10 +282,23 @@ export function SiteSearchModal({
                     <ArrowRight className="w-3.5 h-3.5 text-neutral-400" />
                   </button>
                 )}
+                {aboutVisible && (
+                  <button
+                    type="button"
+                    onClick={() => goTo('/about')}
+                    className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-neutral-200 bg-neutral-50/70 hover:bg-[#fff0ea]/70 hover:border-[#f58a4f]/40 text-left transition-colors motion-reduce:transition-none cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2 text-xs font-semibold text-neutral-900">
+                      <Users className="w-3.5 h-3.5 text-[#7c3aed]" />
+                      About Us
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5 text-neutral-400" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => goTo('/changelog')}
-                  className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-neutral-200 bg-neutral-50/70 hover:bg-[#fff0ea]/70 hover:border-[#f58a4f]/40 text-left transition-colors cursor-pointer"
+                  className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-neutral-200 bg-neutral-50/70 hover:bg-[#fff0ea]/70 hover:border-[#f58a4f]/40 text-left transition-colors motion-reduce:transition-none cursor-pointer"
                 >
                   <span className="inline-flex items-center gap-2 text-xs font-semibold text-neutral-900">
                     <Globe className="w-3.5 h-3.5 text-emerald-600" />
@@ -313,7 +333,7 @@ export function SiteSearchModal({
             <>
               {results.apps.length > 0 && (
                 <section aria-label="Matching apps" className="space-y-1.5">
-                  <div className="px-2 text-[11px] font-bold uppercase tracking-wider text-neutral-400">
+                  <div className="px-2 text-[11px] font-semibold text-neutral-500">
                     Apps
                   </div>
                   {results.apps.map((appItem) => {
@@ -333,8 +353,13 @@ export function SiteSearchModal({
                       >
                         {appItem.iconUrl ? (
                           <img
-                            src={appItem.iconUrl}
+                            src={optimizeAppIconUrl(appItem.iconUrl, 72)}
                             alt={appItem.name}
+                            width={36}
+                            height={36}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
                             className="w-9 h-9 rounded-xl object-cover ring-1 ring-black/[0.06] shrink-0"
                           />
                         ) : (
@@ -375,7 +400,7 @@ export function SiteSearchModal({
 
               {results.posts.length > 0 && (
                 <section aria-label="Matching blog posts" className="space-y-1.5">
-                  <div className="px-2 text-[11px] font-bold uppercase tracking-wider text-neutral-400">
+                  <div className="px-2 text-[11px] font-semibold text-neutral-500">
                     Blog Posts
                   </div>
                   {results.posts.map((post) => {
@@ -404,7 +429,7 @@ export function SiteSearchModal({
                           <div className="text-[11px] text-neutral-500 truncate">
                             <span className="font-medium text-neutral-700">{post.category}</span>
                             {post.excerpt && (
-                              <span className="text-neutral-400"> · {post.excerpt}</span>
+                              <span className="text-neutral-500"> · {post.excerpt}</span>
                             )}
                           </div>
                         </div>
@@ -421,7 +446,7 @@ export function SiteSearchModal({
 
               {results.pages.length > 0 && (
                 <section aria-label="Matching pages" className="space-y-1.5">
-                  <div className="px-2 text-[11px] font-bold uppercase tracking-wider text-neutral-400">
+                  <div className="px-2 text-[11px] font-semibold text-neutral-500">
                     Pages
                   </div>
                   {results.pages.map((pg) => {

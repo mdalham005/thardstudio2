@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Loader2, Sparkles } from 'lucide-react';
+import { ShimmerBar } from '../../../components/LoadingSkeleton.tsx';
 import { useAuth } from '../../../lib/authContext.tsx';
 import type { BlogPost } from '../../../types/cms.ts';
 
@@ -141,7 +142,7 @@ export function AiPostOptimizerPanel() {
             Select Blog Post
           </label>
           {loading ? (
-            <div className="h-10 rounded-xl bg-neutral-100 animate-pulse" />
+            <ShimmerBar className="h-10 rounded-xl" />
           ) : (
             <select
               value={selectedPostId}

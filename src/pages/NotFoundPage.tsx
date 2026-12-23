@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Compass, Newspaper, Smartphone } from 'lucide-react';
 import { SiteShell } from '../components/SiteShell.tsx';
+import { getPublicSiteData, peekPublicSiteData } from '../lib/publicSiteCache.ts';
 import { applySeoHead } from '../lib/seoHead.ts';
 import {
   DEFAULT_FOOTER_CONFIG,
   DEFAULT_HEADER_CONFIG,
   DEFAULT_PRIVACY_POLICY,
 } from '../lib/siteDefaults.ts';
-import type { AppItem, CustomPage, PublicSiteData, SiteSettings } from '../types/cms.ts';
+import type { AppItem, CustomPage, SiteSettings } from '../types/cms.ts';
 
 const FALLBACK_SITE_SETTINGS: SiteSettings = {
   id: 1,
@@ -134,7 +135,7 @@ export function NotFoundContent({
               >
                 <Link
                   to={backTo}
-                  className="group inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl font-display text-sm font-semibold text-white bg-gradient-to-r from-[#7c3aed] via-[#c026d3] to-[#f58a4f] shadow-[0_12px_28px_-8px_rgba(124,58,237,0.45)] hover:opacity-95 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.99] transition-all duration-200 whitespace-nowrap shrink-0"
+                  className="group inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl font-display text-sm font-semibold text-white bg-gradient-to-r from-[#7c3aed] via-[#c026d3] to-[#f58a4f] shadow-[0_12px_28px_-8px_rgba(124,58,237,0.45)] hover:opacity-95 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.99] transition-[transform,opacity] duration-200 whitespace-nowrap shrink-0"
                 >
                   <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform duration-200" />
                   <span>{backLabel}</span>
@@ -143,7 +144,7 @@ export function NotFoundContent({
                 {appsVisible && (
                   <Link
                     to="/apps"
-                    className="group inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl font-display text-sm font-semibold text-neutral-900 bg-white/85 border border-neutral-300 hover:bg-white hover:border-neutral-400 hover:-translate-y-0.5 active:translate-y-0 transition-all duration-200 whitespace-nowrap shrink-0"
+                    className="group inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl font-display text-sm font-semibold text-neutral-900 bg-white/85 border border-neutral-300 hover:bg-white hover:border-neutral-400 hover:-translate-y-0.5 active:translate-y-0 transition-[transform,background-color,border-color] duration-200 whitespace-nowrap shrink-0"
                   >
                     <span>Explore our apps</span>
                     <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform duration-200" />
@@ -232,7 +233,7 @@ export function NotFoundContent({
                 <Link
                   key={route.to}
                   to={route.to}
-                  className="group rounded-[20px] border border-neutral-200/90 bg-white p-5 hover:-translate-y-1 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.14)] transition-all duration-200 flex items-start gap-4"
+                  className="group rounded-[20px] border border-neutral-200/90 bg-white p-5 hover:-translate-y-1 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.14)] transition-[transform,border-color] duration-200 flex items-start gap-4"
                 >
                   <span className="w-10 h-10 rounded-xl bg-[#fff0ea] text-[#7c3aed] inline-flex items-center justify-center shrink-0">
                     <Icon className="w-5 h-5" />
@@ -245,7 +246,7 @@ export function NotFoundContent({
                       {route.subtitle}
                     </p>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-neutral-400 group-hover:text-[#7c3aed] group-hover:translate-x-0.5 transition-all duration-200 shrink-0 mt-1" />
+                  <ArrowRight className="w-4 h-4 text-neutral-400 group-hover:text-[#7c3aed] group-hover:translate-x-0.5 transition-[transform,color] duration-200 shrink-0 mt-1" />
                 </Link>
               );
             })}
@@ -257,42 +258,50 @@ export function NotFoundContent({
 }
 
 export function NotFoundPage() {
-  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(null);
-  const [customPages, setCustomPages] = useState<CustomPage[]>([]);
-  const [apps, setApps] = useState<AppItem[]>([]);
+  const [initialData] = useState(() => peekPublicSiteData());
+  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(() => initialData?.siteSettings ?? null);
+  const [customPages, setCustomPages] = useState<CustomPage[]>(() => initialData?.customPages || []);
+  const [apps, setApps] = useState<AppItem[]>(() => initialData?.apps || []);
 
   useEffect(() => {
     let active = true;
-    fetch('/api/public/site')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: PublicSiteData | null) => {
-        if (!active || !d?.siteSettings) return;
-        setSiteSettings(d.siteSettings);
-        setCustomPages(d.customPages || []);
-        setApps(d.apps || []);
-        applySeoHead({
-          title: `404 — Page Not Found | ${d.siteSettings.brandName}`,
-          description: 'The requested page could not be found.',
-          noIndex: true,
-          siteName: d.siteSettings.brandName,
-        });
-      })
-      .catch(() => {
-        if (active) {
-          setSiteSettings(FALLBACK_SITE_SETTINGS);
-          applySeoHead({
-            title: '404 — Page Not Found | Thard Studio',
-            description: 'The requested page could not be found.',
-            noIndex: true,
-            siteName: 'Thard Studio',
-          });
-        }
+    const applyBrand = (d: NonNullable<typeof initialData>) => {
+      setSiteSettings(d.siteSettings);
+      setCustomPages(d.customPages || []);
+      setApps(d.apps || []);
+      applySeoHead({
+        title: `404 — Page Not Found | ${d.siteSettings.brandName}`,
+        description: 'The requested page could not be found.',
+        noIndex: true,
+        siteName: d.siteSettings.brandName,
       });
+    };
+
+    if (initialData) {
+      applyBrand(initialData);
+    } else {
+      getPublicSiteData()
+        .then((d) => {
+          if (!active || !d?.siteSettings) return;
+          applyBrand(d);
+        })
+        .catch(() => {
+          if (active) {
+            setSiteSettings(FALLBACK_SITE_SETTINGS);
+            applySeoHead({
+              title: '404 — Page Not Found | Thard Studio',
+              description: 'The requested page could not be found.',
+              noIndex: true,
+              siteName: 'Thard Studio',
+            });
+          }
+        });
+    }
 
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialData]);
 
   const activeSettings = siteSettings || FALLBACK_SITE_SETTINGS;
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, ChevronDown, Mail, Menu, Search, X, Globe, Github, Linkedin, Instagram } from 'lucide-react';
 import type { AppItem, CustomPage, NavLinkItem, SiteSettings } from '../types/cms.ts';
@@ -9,9 +9,14 @@ import {
   normalizePrivacyPolicy,
 } from '../lib/siteDefaults.ts';
 import { applySiteFavicon } from '../lib/seoHead.ts';
+import { prefetchRoute } from '../lib/routePrefetch.ts';
+import { isInternalSafePath, isSafeHref, toSafeHref } from '../lib/safeUrl.ts';
 import { resolveAppDetailHref } from './AppsShowcaseSection.tsx';
 import { ThardLogoMark } from './Icons.tsx';
-import { SiteSearchModal } from './SiteSearchModal.tsx';
+
+const LazySiteSearchModal = lazy(() =>
+  import('./SiteSearchModal.tsx').then((m) => ({ default: m.SiteSearchModal })),
+);
 
 function SocialIcon({ platform }: { platform: string }) {
   const key = platform.toLowerCase();
@@ -132,6 +137,7 @@ export function SiteShell({
     href === '/about' || href === '/about-us';
 
   const isNavItemVisible = (href: string) => {
+    if (!isSafeHref(href)) return false;
     if (hiddenHashes.has(href)) return false;
     if (href === '/admin') return false;
     if (privacyCfg.enabled === false && isPrivacyHref(href)) return false;
@@ -253,14 +259,17 @@ export function SiteShell({
     <>
       {visibleNavLinks.map((item, idx) => {
         const openNewTab = Boolean(item.openInNewTab);
-        const isInternal = item.href.startsWith('/') && !item.href.startsWith('//');
-        const resolvedHref = openNewTab && item.href.startsWith('#') ? `/${item.href}` : item.href;
+        const safeItemHref = toSafeHref(item.href, '#');
+        const isInternal = isInternalSafePath(safeItemHref);
+        const resolvedHref = openNewTab && safeItemHref.startsWith('#') ? `/${safeItemHref}` : safeItemHref;
         return isInternal ? (
           <Link
             key={`${item.label}-${item.href}-${idx}`}
             to={item.href}
             target={openNewTab ? '_blank' : undefined}
             rel={openNewTab ? 'noopener noreferrer' : undefined}
+            onMouseEnter={() => prefetchRoute(item.href)}
+            onFocus={() => prefetchRoute(item.href)}
             aria-current={!openNewTab && isHrefActive(item.href) ? 'page' : undefined}
             className={`${navLinkClass} ${isHrefActive(item.href) ? activeNavLinkClass : ''}`}
           >
@@ -317,24 +326,27 @@ export function SiteShell({
                 }`;
 
                 const openNewTab = Boolean(item.openInNewTab);
-                if (item.href.startsWith('/') && !item.href.startsWith('//')) {
+                const safeItemHref = toSafeHref(item.href, '#');
+                if (isInternalSafePath(safeItemHref)) {
                   return (
                     <Link
                       key={`${item.label}-${item.href}-${idx}`}
                       role="menuitem"
-                      to={item.href}
+                      to={safeItemHref}
                       target={openNewTab ? '_blank' : undefined}
                       rel={openNewTab ? 'noopener noreferrer' : undefined}
+                      onMouseEnter={() => prefetchRoute(safeItemHref)}
+                      onFocus={() => prefetchRoute(safeItemHref)}
                       onClick={() => setMoreOpen(false)}
                       className={itemClass}
                     >
                       <span>{item.label}</span>
-                      <ArrowRight className="w-3.5 h-3.5 opacity-45 group-hover:opacity-90 group-hover:translate-x-0.5 transition-all duration-150 shrink-0" />
+                      <ArrowRight className="w-3.5 h-3.5 opacity-45 group-hover:opacity-90 group-hover:translate-x-0.5 transition-[transform,opacity] duration-150 shrink-0" />
                     </Link>
                   );
                 }
 
-                const resolvedHref = openNewTab && item.href.startsWith('#') ? `/${item.href}` : item.href;
+                const resolvedHref = openNewTab && safeItemHref.startsWith('#') ? `/${safeItemHref}` : safeItemHref;
                 return (
                   <a
                     key={`${item.label}-${item.href}-${idx}`}
@@ -346,7 +358,7 @@ export function SiteShell({
                     className={itemClass}
                   >
                     <span>{item.label}</span>
-                    <ArrowRight className="w-3.5 h-3.5 opacity-45 group-hover:opacity-90 group-hover:translate-x-0.5 transition-all duration-150 shrink-0" />
+                    <ArrowRight className="w-3.5 h-3.5 opacity-45 group-hover:opacity-90 group-hover:translate-x-0.5 transition-[transform,opacity] duration-150 shrink-0" />
                   </a>
                 );
               })}
@@ -388,8 +400,8 @@ export function SiteShell({
   const renderHeaderActions = () => (
     <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
       {headerCfg.showCtaButton && headerCfg.ctaLabel?.trim() && (() => {
-        const ctaHref = headerCfg.ctaHref?.trim() || '#contact';
-        const isInternalCta = ctaHref.startsWith('/') && !ctaHref.startsWith('//');
+        const ctaHref = toSafeHref(headerCfg.ctaHref, '#contact');
+        const isInternalCta = isInternalSafePath(ctaHref);
         const isExternalCta = /^https?:\/\//i.test(ctaHref);
         const ctaClass = `hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-display font-semibold transition-opacity whitespace-nowrap shrink-0 ${
           isHeaderDark
@@ -478,7 +490,7 @@ export function SiteShell({
         ? 'bg-[#fff9f6] text-neutral-950 border-t border-[#f58a4f]/15'
         : footerCfg.theme === 'custom'
           ? 'border-t border-neutral-200/40'
-          : 'bg-neutral-50/80 text-neutral-950 border-t border-neutral-200/80';
+          : 'bg-[#f2f4f8] text-neutral-950 border-t border-slate-200';
 
   const footerPaddingClass =
     footerCfg.paddingY === 'compact'
@@ -559,12 +571,13 @@ export function SiteShell({
             >
               {visibleNavLinks.map((item, idx) => {
                 const openNewTab = Boolean(item.openInNewTab);
-                const isInternal = item.href.startsWith('/') && !item.href.startsWith('//');
-                const resolvedHref = openNewTab && item.href.startsWith('#') ? `/${item.href}` : item.href;
+                const safeItemHref = toSafeHref(item.href, '#');
+                const isInternal = isInternalSafePath(safeItemHref);
+                const resolvedHref = openNewTab && safeItemHref.startsWith('#') ? `/${safeItemHref}` : safeItemHref;
                 return isInternal ? (
                   <Link
                     key={`${item.label}-${item.href}-${idx}`}
-                    to={item.href}
+                    to={safeItemHref}
                     target={openNewTab ? '_blank' : undefined}
                     rel={openNewTab ? 'noopener noreferrer' : undefined}
                     aria-current={!openNewTab && isHrefActive(item.href) ? 'page' : undefined}
@@ -627,11 +640,12 @@ export function SiteShell({
                           isHeaderDark ? 'text-white/85' : 'text-neutral-700'
                         }`;
                         const openNewTab = Boolean(item.openInNewTab);
-                        if (item.href.startsWith('/') && !item.href.startsWith('//')) {
+                        const safeItemHref = toSafeHref(item.href, '#');
+                        if (isInternalSafePath(safeItemHref)) {
                           return (
                             <Link
                               key={`${item.label}-${item.href}-${idx}`}
-                              to={item.href}
+                              to={safeItemHref}
                               target={openNewTab ? '_blank' : undefined}
                               rel={openNewTab ? 'noopener noreferrer' : undefined}
                               onClick={() => setMobileOpen(false)}
@@ -641,7 +655,7 @@ export function SiteShell({
                             </Link>
                           );
                         }
-                        const resolvedHref = openNewTab && item.href.startsWith('#') ? `/${item.href}` : item.href;
+                        const resolvedHref = openNewTab && safeItemHref.startsWith('#') ? `/${safeItemHref}` : safeItemHref;
                         return (
                           <a
                             key={`${item.label}-${item.href}-${idx}`}
@@ -661,8 +675,8 @@ export function SiteShell({
               )}
 
               {headerCfg.showCtaButton && headerCfg.ctaLabel?.trim() && (() => {
-                const ctaHref = headerCfg.ctaHref?.trim() || '#contact';
-                const isInternalCta = ctaHref.startsWith('/') && !ctaHref.startsWith('//');
+                const ctaHref = toSafeHref(headerCfg.ctaHref, '#contact');
+                const isInternalCta = isInternalSafePath(ctaHref);
                 const isExternalCta = /^https?:\/\//i.test(ctaHref);
                 const mobileCtaClass =
                   'mt-1 inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#7c3aed] text-white text-xs font-semibold';
@@ -697,7 +711,7 @@ export function SiteShell({
         </div>
       </header>
 
-      <main id="main-content" className="flex-1 w-full">
+      <main id="main-content" tabIndex={-1} className="flex-1 w-full focus:outline-none">
         {children}
       </main>
 
@@ -738,14 +752,16 @@ export function SiteShell({
 
                 {footerCfg.showSocialLinks && siteSettings.socialLinksJson.length > 0 && (
                   <div className="flex items-center gap-2.5 pt-1">
-                    {siteSettings.socialLinksJson.map((s, sIdx) => (
+                    {siteSettings.socialLinksJson
+                      .filter((s) => isSafeHref(s.url))
+                      .map((s, sIdx) => (
                       <a
                         key={`${s.platform}-${sIdx}`}
-                        href={s.url}
+                        href={toSafeHref(s.url)}
                         target="_blank"
                         rel="noopener noreferrer"
                         aria-label={s.platform}
-                        className={`w-9 h-9 rounded-full inline-flex items-center justify-center hover:-translate-y-0.5 transition-all duration-200 ${
+                        className={`w-9 h-9 rounded-full inline-flex items-center justify-center hover:-translate-y-0.5 transition-[transform,color,border-color] duration-200 ${
                           isFooterDark
                             ? 'bg-white/10 border border-white/15 text-neutral-200 hover:text-white hover:border-white/40'
                             : 'bg-white border border-neutral-200 text-neutral-700 hover:text-[#7c3aed] hover:border-[#7c3aed]/40'
@@ -769,6 +785,7 @@ export function SiteShell({
                 const isAppsGroup = normalizedTitle === 'products' || normalizedTitle === 'apps';
                 const headingTitle = isAppsGroup ? 'Apps' : group.title;
                 const filteredStaticLinks = group.links.filter((link) => {
+                  if (!isSafeHref(link.href)) return false;
                   if (link.href === '/admin') return false;
                   if (hiddenHashes.has(link.href)) return false;
                   if (privacyCfg.enabled === false && isPrivacyHref(link.href)) return false;
@@ -792,24 +809,27 @@ export function SiteShell({
                     </h3>
                     <ul className={`space-y-2.5 text-sm ${footerMutedClass}`}>
                       {displayedLinks.map((link, linkIdx) => {
-                        const isInternal = link.href.startsWith('/') && !link.href.startsWith('//');
-                        const isExternal = /^https?:\/\//i.test(link.href);
+                        const safeFooterHref = toSafeHref(link.href, '#');
+                        const isInternal = isInternalSafePath(safeFooterHref);
+                        const isExternal = /^https?:\/\//i.test(safeFooterHref);
                         return (
                           <li key={`${link.label}-${link.href}-${linkIdx}`}>
                             {isInternal ? (
                               <Link
-                                to={link.href}
+                                to={safeFooterHref}
+                                onMouseEnter={() => prefetchRoute(safeFooterHref)}
+                                onFocus={() => prefetchRoute(safeFooterHref)}
                                 className={`${footerLinkHoverClass} transition-colors`}
                               >
                                 {link.label}
                               </Link>
                             ) : (
                               <a
-                                href={link.href}
+                                href={safeFooterHref}
                                 target={isExternal ? '_blank' : undefined}
                                 rel={isExternal ? 'noopener noreferrer' : undefined}
                                 onClick={(e) => {
-                                  if (!isExternal) handleNavClick(e, link.href);
+                                  if (!isExternal) handleNavClick(e, safeFooterHref);
                                 }}
                                 className={`${footerLinkHoverClass} transition-colors`}
                               >
@@ -869,13 +889,18 @@ export function SiteShell({
         </div>
       </footer>
 
-      <SiteSearchModal
-        open={searchOpen}
-        onClose={() => setSearchOpen(false)}
-        brandName={siteSettings.brandName}
-        appsVisible={siteSettings.appsVisible !== false}
-        blogVisible={siteSettings.blogVisible !== false}
-      />
+      {searchOpen && (
+        <Suspense fallback={null}>
+          <LazySiteSearchModal
+            open={searchOpen}
+            onClose={() => setSearchOpen(false)}
+            brandName={siteSettings.brandName}
+            appsVisible={siteSettings.appsVisible !== false}
+            blogVisible={siteSettings.blogVisible !== false}
+            aboutVisible={aboutCfg.enabled !== false}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

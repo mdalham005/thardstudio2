@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Send,
   Smartphone,
+  Sparkles,
   Tablet,
   Trash2,
   Upload,
@@ -115,7 +116,7 @@ function buildHtmlSnapshot(post: CompletePostDraftPayload): string {
   if (post.coverImage.imageUrl && !post.coverImage.imageUrl.startsWith('data:')) {
     parts.push('<figure>');
     parts.push(
-      `<img src="${escapeHtmlClient(post.coverImage.imageUrl)}" alt="${escapeHtmlClient(post.coverImage.altText || post.title)}" />`,
+      `<img src="${escapeHtmlClient(post.coverImage.imageUrl)}" alt="${escapeHtmlClient(post.coverImage.altText || post.title)}" width="1200" height="675" loading="eager" decoding="async" />`,
     );
     if (post.coverImage.caption) {
       parts.push(`<figcaption>${escapeHtmlClient(post.coverImage.caption)}</figcaption>`);
@@ -174,6 +175,8 @@ export function CompletePostPreviewModal({
   const [viewport, setViewport] = useState<ViewportSize>('desktop');
   const [regenSectionKey, setRegenSectionKey] = useState<string | null>(null);
   const [regenCoverBusy, setRegenCoverBusy] = useState(false);
+  const [autoAltBusy, setAutoAltBusy] = useState(false);
+  const [autoTagsBusy, setAutoTagsBusy] = useState(false);
   const [savingMode, setSavingMode] = useState<'draft' | 'publish' | null>(null);
   const [confirmPublish, setConfirmPublish] = useState(false);
   const [mediaOpen, setMediaOpen] = useState(false);
@@ -219,14 +222,14 @@ export function CompletePostPreviewModal({
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
-      .slice(0, 12);
+      .slice(0, 25);
 
   const parseSecondary = () =>
     secondaryInput
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
-      .slice(0, 12);
+      .slice(0, 20);
 
   const handleRegenerateSection = async (
     target: 'intro' | 'conclusion' | string,
@@ -354,6 +357,94 @@ export function CompletePostPreviewModal({
     }
   };
 
+  const generateAutoCoverAlt = async (overrideImageUrl?: string, overrideFilename?: string) => {
+    setAutoAltBusy(true);
+    setError(null);
+    try {
+      const res = await authFetch('/api/admin/ai/image-alt/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          postTitle: post.title,
+          focusKeyword: post.focusKeyword,
+          category: post.category,
+          useAi: true,
+          images: [
+            {
+              key: 'cover',
+              imageUrl: overrideImageUrl ?? post.coverImage.imageUrl,
+              filename: overrideFilename ?? post.coverImage.filename,
+              contextHeading: post.title,
+              contextBody: post.excerpt || post.metaDescription,
+              currentAlt: post.coverImage.altText,
+            },
+          ],
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not generate AI alt text');
+      const generated = data.results?.[0]?.altText;
+      if (generated) {
+        setPost((prev) =>
+          prev
+            ? { ...prev, coverImage: { ...prev.coverImage, altText: generated } }
+            : prev,
+        );
+        setNotice(
+          data.usedAi
+            ? 'AI generated SEO alt text for the cover image.'
+            : 'Generated descriptive SEO alt text for the cover image.',
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'AI alt text error');
+    } finally {
+      setAutoAltBusy(false);
+    }
+  };
+
+  const handleAutoGenerateTags = async () => {
+    setAutoTagsBusy(true);
+    setError(null);
+    try {
+      const contentSample = [post.intro, ...post.sections.map((s) => `${s.heading} ${s.body}`)]
+        .join('\n')
+        .slice(0, 5000);
+      const res = await authFetch('/api/admin/ai/writer/seo-assist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: post.title,
+          excerpt: post.excerpt || post.metaDescription,
+          contentText: contentSample,
+          focusKeyword: post.focusKeyword,
+          secondaryKeywords: parseSecondary(),
+          useAi: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not generate SEO tags');
+      const suggested: string[] = Array.isArray(data?.seo?.tags) ? data.seo.tags : [];
+      const current = parseTags();
+      const seen = new Set(current.map((t) => t.toLowerCase()));
+      const merged = [...current];
+      for (const t of suggested) {
+        const clean = String(t).trim();
+        if (!clean || seen.has(clean.toLowerCase())) continue;
+        seen.add(clean.toLowerCase());
+        merged.push(clean);
+        if (merged.length >= 25) break;
+      }
+      setTagsInput(merged.join(', '));
+      setPost((prev) => (prev ? { ...prev, tags: merged } : prev));
+      setNotice(`Expanded SEO tags to ${merged.length} tags.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Tag generation error');
+    } finally {
+      setAutoTagsBusy(false);
+    }
+  };
+
   const handleUploadCustomCover = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -373,18 +464,22 @@ export function CompletePostPreviewModal({
         setError('Could not read uploaded image.');
         return;
       }
+      const cleanName = file.name.toLowerCase().replace(/[^a-z0-9._-]+/g, '-');
       setPost({
         ...post,
         coverImage: {
           ...post.coverImage,
           imageUrl: dataUrl,
-          filename: file.name.toLowerCase().replace(/[^a-z0-9._-]+/g, '-'),
+          filename: cleanName,
           generatedByAi: false,
           note: 'Custom image uploaded — will be stored in Media Library when saved or published.',
         },
       });
       setNotice(`Loaded custom cover image "${file.name}".`);
       setError(null);
+      if (!post.coverImage.altText?.trim() || /editorial/i.test(post.coverImage.altText)) {
+        void generateAutoCoverAlt('', cleanName);
+      }
     };
     reader.onerror = () => setError('Failed to read selected file.');
     reader.readAsDataURL(file);
@@ -645,6 +740,9 @@ export function CompletePostPreviewModal({
                       <img
                         src={post.coverImage.imageUrl}
                         alt={post.coverImage.altText || post.title}
+                        width={1200}
+                        height={675}
+                        decoding="async"
                         className="w-full rounded-2xl object-cover max-h-[420px] bg-neutral-100"
                       />
                       {post.coverImage.caption && (
@@ -810,9 +908,24 @@ export function CompletePostPreviewModal({
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
-                        Tags (comma-separated)
-                      </label>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label className="text-[11px] font-semibold text-neutral-600">
+                          Tags ({parseTags().length}/25 · recommended 10–14+)
+                        </label>
+                        <button
+                          type="button"
+                          disabled={busy || autoTagsBusy}
+                          onClick={() => void handleAutoGenerateTags()}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7c3aed] hover:underline disabled:opacity-50 cursor-pointer"
+                        >
+                          {autoTagsBusy ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Sparkles className="w-3 h-3" />
+                          )}
+                          <span>{autoTagsBusy ? 'Generating...' : 'Auto Tags (10–14+)'}</span>
+                        </button>
+                      </div>
                       <input
                         type="text"
                         value={tagsInput}
@@ -1027,6 +1140,9 @@ export function CompletePostPreviewModal({
                     <img
                       src={post.coverImage.imageUrl}
                       alt={post.coverImage.altText || post.title}
+                      width={1200}
+                      height={675}
+                      decoding="async"
                       className="w-full aspect-video object-cover"
                     />
                   </div>
@@ -1163,9 +1279,24 @@ export function CompletePostPreviewModal({
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                        ALT Text
-                      </label>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label className="text-[11px] font-semibold text-neutral-700">
+                          ALT Text (SEO)
+                        </label>
+                        <button
+                          type="button"
+                          disabled={busy || autoAltBusy}
+                          onClick={() => void generateAutoCoverAlt()}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7c3aed] hover:underline disabled:opacity-50 cursor-pointer"
+                        >
+                          {autoAltBusy ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Sparkles className="w-3 h-3" />
+                          )}
+                          <span>{autoAltBusy ? 'Generating Alt...' : 'Auto AI Alt'}</span>
+                        </button>
+                      </div>
                       <input
                         type="text"
                         value={post.coverImage.altText}
@@ -1326,6 +1457,7 @@ export function CompletePostPreviewModal({
         open={mediaOpen}
         onClose={() => setMediaOpen(false)}
         onSelect={(url, altText) => {
+          const cleanAlt = (altText || '').trim();
           setPost((prev) =>
             prev
               ? {
@@ -1333,7 +1465,7 @@ export function CompletePostPreviewModal({
                   coverImage: {
                     ...prev.coverImage,
                     imageUrl: url,
-                    altText: altText || prev.coverImage.altText,
+                    altText: cleanAlt || prev.coverImage.altText,
                     generatedByAi: false,
                     note: 'Selected from Media Library.',
                   },
@@ -1341,6 +1473,9 @@ export function CompletePostPreviewModal({
               : prev,
           );
           setNotice('Updated cover image from Media Library.');
+          if (!cleanAlt) {
+            void generateAutoCoverAlt(url);
+          }
         }}
       />
     </>

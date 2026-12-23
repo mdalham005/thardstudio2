@@ -1341,6 +1341,37 @@ export const mockStore = {
     automationConfigJson: { ...DEFAULT_AI_AUTOMATION_CONFIG },
     updatedAt: new Date(now),
   } as AiSettingsConfig,
-  adUnits: [] as AdUnitItem[],
+  adUnits: [
+    {
+      id: 1,
+      key: 'mobile-banner-320x50',
+      name: 'Mobile Banner 320×50',
+      adType: 'script',
+      placement: 'post_bottom',
+      code: `<script>
+  atOptions = {
+    'key' : '6c9c1b5611044435966780b86eb2be97',
+    'format' : 'iframe',
+    'height' : 50,
+    'width' : 320,
+    'params' : {}
+  };
+</script>
+<script data-cfasync="false" src="https://bauval.org/22/6c9c1b5611044435966780b86eb2be97"></script>`,
+      renderMode: 'iframe',
+      deviceTarget: 'all',
+      enabled: true,
+      label: 'Advertisement',
+      showLabel: true,
+      align: 'center',
+      maxWidth: 320,
+      minHeight: 50,
+      notes: '320×50 iframe banner tag (auto-isolated in sandboxed iframe)',
+      usedInPosts: 0,
+      usedPosts: [],
+      createdAt: new Date(now),
+      updatedAt: new Date(now),
+    },
+  ] as AdUnitItem[],
   adEvents: [] as AdEventRecord[],
 };

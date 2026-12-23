@@ -378,6 +378,10 @@ export function RichMarkdown({
           <img
             src={imgSrc}
             alt={imgMatch[1] || 'Article illustration'}
+            width={1200}
+            height={675}
+            loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             className="w-full h-auto object-cover"
           />
@@ -659,6 +663,8 @@ export function renderPostBlock(
             <ResilientImage
               src={block.imageUrl}
               alt={block.alt || block.caption || 'Post image'}
+              width={1200}
+              height={675}
               className="w-full h-auto object-contain block"
               fallbackClassName="w-full aspect-[16/9]"
             />
@@ -697,6 +703,8 @@ export function renderPostBlock(
           <ResilientImage
             src={block.imageUrl}
             alt={block.alt || block.heading || 'Post visual'}
+            width={800}
+            height={600}
             className="w-full h-auto object-contain block"
             fallbackClassName="w-full aspect-[4/3]"
           />
@@ -799,6 +807,8 @@ export function renderPostBlock(
               <ResilientImage
                 src={block.imageUrl}
                 alt={block.alt || block.heading || 'Post visual'}
+                width={800}
+                height={600}
                 className="w-full h-auto object-cover block"
                 fallbackClassName="w-full aspect-[4/3]"
               />
@@ -1029,6 +1039,8 @@ export function renderPostBlock(
                   <ResilientImage
                     src={item.imageUrl}
                     alt={item.alt || item.title || 'Grid item image'}
+                    width={600}
+                    height={400}
                     className="w-full h-44 sm:h-48 object-contain block"
                     fallbackClassName="w-full h-44"
                   />
@@ -1362,10 +1374,12 @@ function FaqAccordionBlockView({
       <div className="space-y-3 text-left">
         {block.items.map((item) => {
           const isOpen = openIds.includes(item.id);
+          const triggerId = `faq-trigger-${block.id}-${item.id}`;
+          const panelId = `faq-panel-${block.id}-${item.id}`;
           return (
             <div
               key={item.id}
-              className={`rounded-xl border transition-colors ${
+              className={`rounded-xl border overflow-hidden transition-colors motion-reduce:transition-none ${
                 darkBg
                   ? isOpen
                     ? 'border-[#a78bfa]/50 bg-white/[0.08]'
@@ -1374,8 +1388,10 @@ function FaqAccordionBlockView({
               }`}
             >
               <button
+                id={triggerId}
                 type="button"
                 aria-expanded={isOpen}
+                aria-controls={panelId}
                 onClick={() => toggleItem(item.id)}
                 className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left cursor-pointer"
               >
@@ -1388,18 +1404,30 @@ function FaqAccordionBlockView({
                 </span>
                 <span
                   aria-hidden="true"
-                  className={`text-[#7c3aed] text-base leading-none shrink-0 transition-transform duration-200 ${
+                  className={`text-[#7c3aed] text-base leading-none shrink-0 transition-transform duration-200 motion-reduce:transition-none ${
                     isOpen ? 'rotate-45' : ''
                   }`}
                 >
                   +
                 </span>
               </button>
-              {isOpen && item.answer.trim() && (
-                <div className={`px-4 pb-3 -mt-1 text-sm leading-relaxed ${darkBg ? 'text-neutral-200' : 'text-neutral-600'}`}>
-                  <RichMarkdown content={item.answer} fontSize="sm" onDark={darkBg} compact />
+              <div
+                id={panelId}
+                role="region"
+                aria-labelledby={triggerId}
+                aria-hidden={!isOpen}
+                className={`grid transition-[grid-template-rows,opacity] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
+                  isOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+                }`}
+              >
+                <div className="overflow-hidden">
+                  {item.answer.trim() && (
+                    <div className={`px-4 pb-3 -mt-1 text-sm leading-relaxed ${darkBg ? 'text-neutral-200' : 'text-neutral-600'}`}>
+                      <RichMarkdown content={item.answer} fontSize="sm" onDark={darkBg} compact />
+                    </div>
+                  )}
                 </div>
-              )}
+              </div>
             </div>
           );
         })}
@@ -1496,6 +1524,8 @@ function GalleryBlockView({
                   <ResilientImage
                     src={item.imageUrl}
                     alt={item.alt || item.caption || 'Gallery image'}
+                    width={800}
+                    height={600}
                     className={`w-full ${aspectClass} ${
                       aspectClass ? 'object-cover' : 'h-auto object-contain'
                     } block transition-transform duration-300 ${
@@ -1574,6 +1604,9 @@ function GalleryBlockView({
             <ResilientImage
               src={activeItem.imageUrl}
               alt={activeItem.alt || activeItem.caption || 'Expanded gallery image'}
+              width={1200}
+              height={800}
+              loading="eager"
               className="max-h-[78vh] w-auto max-w-full rounded-2xl object-contain shadow-2xl"
               fallbackClassName="w-96 h-64 rounded-2xl"
             />

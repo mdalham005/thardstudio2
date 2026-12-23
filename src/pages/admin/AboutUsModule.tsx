@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { RichContent } from '../../components/RichContent.tsx';
+import { AdminModuleSkeleton } from '../../components/LoadingSkeleton.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 import { DEFAULT_ABOUT_US, normalizeAboutUs } from '../../lib/siteDefaults.ts';
 import type { AboutUsConfig, SiteSettings } from '../../types/cms.ts';
@@ -72,7 +73,7 @@ export function AboutUsModule() {
   };
 
   if (loading) {
-    return <div className="h-72 rounded-2xl bg-neutral-100 animate-pulse" />;
+    return <AdminModuleSkeleton variant="form" />;
   }
 
   if (loadFailed) {

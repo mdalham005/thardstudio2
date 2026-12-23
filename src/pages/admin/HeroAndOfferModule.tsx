@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2, Plus, Save, Trash2 } from 'lucide-react';
 import { getAppDownloadLinks } from '../../components/AppsShowcaseSection.tsx';
+import { AdminModuleSkeleton } from '../../components/LoadingSkeleton.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 import { buildAppOfferHeadline } from '../../lib/offerHelpers.ts';
 import type { AppItem, HeroSettings, OfferSettings } from '../../types/cms.ts';
@@ -123,7 +124,7 @@ export function HeroAndOfferModule() {
   };
 
   if (loading) {
-    return <div className="h-64 rounded-2xl bg-neutral-100 animate-pulse" />;
+    return <AdminModuleSkeleton variant="form" />;
   }
 
   if (!hero || !offer) {

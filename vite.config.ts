@@ -9,6 +9,36 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
+      // Inline compiled app stylesheet into production index.html so zero
+      // first-party CSS requests block initial render (FCP / LCP).
+      {
+        name: 'inline-built-css',
+        apply: 'build',
+        enforce: 'post',
+        generateBundle(_options, bundle) {
+          const htmlEntry = bundle['index.html'];
+          if (!htmlEntry || htmlEntry.type !== 'asset' || typeof htmlEntry.source !== 'string') {
+            return;
+          }
+          let html = htmlEntry.source;
+          html = html.replace(
+            /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["']\/?(assets\/[^"']+\.css)["'][^>]*>/gi,
+            (fullMatch, assetPath: string) => {
+              const cssAsset = bundle[assetPath];
+              if (!cssAsset || cssAsset.type !== 'asset') {
+                return fullMatch;
+              }
+              const cssText =
+                typeof cssAsset.source === 'string'
+                  ? cssAsset.source
+                  : Buffer.from(cssAsset.source).toString('utf-8');
+              delete bundle[assetPath];
+              return `<style>${cssText}</style>`;
+            },
+          );
+          htmlEntry.source = html;
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -37,6 +67,29 @@ export default defineConfig(() => {
       dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),
+      },
+    },
+    build: {
+      sourcemap: 'hidden',
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules')) {
+              if (
+                id.includes('/react/') ||
+                id.includes('/react-dom/') ||
+                id.includes('/react-router-dom/') ||
+                id.includes('/react-router/')
+              ) {
+                return 'vendor-react';
+              }
+              if (id.includes('/lucide-react/')) {
+                return 'vendor-icons';
+              }
+            }
+            return undefined;
+          },
+        },
       },
     },
     server: {

@@ -81,6 +81,11 @@ export function ThardLogoMark({
       <img
         src={logoUrl}
         alt={`${brandName} logo`}
+        width={size === 'sm' ? 128 : 160}
+        height={size === 'sm' ? 32 : 40}
+        loading="eager"
+        fetchPriority="high"
+        decoding="async"
         referrerPolicy="no-referrer"
         className={`${
           size === 'sm' ? 'h-8 max-w-[140px]' : 'h-9 sm:h-10 max-w-[180px]'
@@ -134,6 +139,8 @@ export function SoftonicIcon({ className = 'w-4 h-4' }: { className?: string }) 
       src="/assets/aistudio/softonic-com-logo_96b38a26.png"
       alt=""
       aria-hidden="true"
+      width={16}
+      height={16}
       loading="lazy"
       decoding="async"
       className={`${className} object-contain shrink-0`}

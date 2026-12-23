@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
+import { optimizeAppIconUrl } from '../lib/imageUrl.ts';
 import { resolveOfferDisplay } from '../lib/offerHelpers.ts';
+import { isInternalSafePath, toSafeHref } from '../lib/safeUrl.ts';
 import type { AppItem, CustomPage, OfferSettings } from '../types/cms.ts';
 import { DynamicIcon } from './Icons.tsx';
 
@@ -46,12 +48,14 @@ export function OfferBar({
   const resolved = resolveOfferDisplay(offer, apps, customPages);
   if (!resolved.text) return null;
 
+  const safeLinkHref = toSafeHref(resolved.linkHref, '#');
+
   const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
-    if (resolved.linkHref.startsWith('#')) {
+    if (safeLinkHref.startsWith('#')) {
       e.preventDefault();
-      if (resolved.linkHref.length > 1) {
+      if (safeLinkHref.length > 1) {
         try {
-          document.querySelector(resolved.linkHref)?.scrollIntoView({ behavior: 'smooth' });
+          document.querySelector(safeLinkHref)?.scrollIntoView({ behavior: 'smooth' });
         } catch {
           // Ignore invalid selector
         }
@@ -59,9 +63,8 @@ export function OfferBar({
     }
   };
 
-  const isInternalRoute =
-    resolved.linkHref.startsWith('/') && !resolved.linkHref.startsWith('//');
-  const isExternalHttp = /^https?:\/\//i.test(resolved.linkHref);
+  const isInternalRoute = isInternalSafePath(safeLinkHref);
+  const isExternalHttp = /^https?:\/\//i.test(safeLinkHref);
 
   const ctaClasses =
     'group inline-flex items-center gap-1 font-display text-xs sm:text-sm font-semibold text-[#7c3aed] hover:text-[#f58a4f] transition-colors whitespace-nowrap shrink-0';
@@ -73,9 +76,12 @@ export function OfferBar({
           {resolved.selectedApp && (
             resolved.selectedApp.iconUrl ? (
               <img
-                src={resolved.selectedApp.iconUrl}
+                src={optimizeAppIconUrl(resolved.selectedApp.iconUrl, 48)}
                 alt=""
                 aria-hidden="true"
+                width={20}
+                height={20}
+                decoding="async"
                 referrerPolicy="no-referrer"
                 className="w-5 h-5 rounded-md object-cover shrink-0 ring-1 ring-black/[0.06]"
               />
@@ -107,13 +113,13 @@ export function OfferBar({
             )}
 
             {isInternalRoute ? (
-              <Link to={resolved.linkHref} className={ctaClasses}>
+              <Link to={safeLinkHref} className={ctaClasses}>
                 <span>{resolved.linkLabel}</span>
                 <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform duration-200" />
               </Link>
             ) : (
               <a
-                href={resolved.linkHref}
+                href={safeLinkHref}
                 onClick={handleClick}
                 target={isExternalHttp ? '_blank' : undefined}
                 rel={isExternalHttp ? 'noopener noreferrer' : undefined}

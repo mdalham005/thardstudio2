@@ -727,8 +727,8 @@ function parseTxtOrMdPosts(
 
 function stripDangerousHtmlContainers(html: string): string {
   return html
-    .replace(/<(script|style|iframe|object|embed|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/<(iframe|object|embed)\b[^>]*\/?>/gi, '');
+    .replace(/<(script|style|iframe|object|embed|noscript|svg|math|form|base)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(iframe|object|embed|base|meta|link)\b[^>]*\/?>/gi, '');
 }
 
 // ---------- HTML PARSER ----------
@@ -770,13 +770,35 @@ function parseHtmlPosts(
     doc.querySelector('meta[name="keywords"]')?.getAttribute('content')?.trim() || '';
   const metaAuthor =
     doc.querySelector('meta[name="author"]')?.getAttribute('content')?.trim() || '';
-  const firstImgSrc = doc.querySelector('body img')?.getAttribute('src')?.trim() || '';
+  const rawImgSrc = doc.querySelector('body img')?.getAttribute('src')?.trim() || '';
+  const firstImgSrc =
+    /^(\/(?![/\\])|https?:\/\/)/i.test(rawImgSrc) ||
+    /^data:image\/(png|jpeg|jpg|gif|webp);base64,/i.test(rawImgSrc)
+      ? rawImgSrc
+      : '';
 
-  // Remove dangerous/non-content tags and duplicate leading H1 from body
+  // Remove dangerous/non-content tags, inline event handlers, unsafe URLs, and duplicate leading H1 from body
   const bodyClone = doc.body.cloneNode(true) as HTMLElement;
   bodyClone
-    .querySelectorAll('script, style, iframe, object, embed, noscript')
+    .querySelectorAll('script, style, iframe, object, embed, noscript, svg, math, form, base, meta, link')
     .forEach((node) => node.remove());
+  bodyClone.querySelectorAll('*').forEach((node) => {
+    for (const attr of Array.from(node.attributes)) {
+      const name = attr.name.toLowerCase();
+      const val = attr.value.trim();
+      if (name.startsWith('on') || name === 'srcdoc') {
+        node.removeAttribute(attr.name);
+        continue;
+      }
+      if (
+        (name === 'href' || name === 'src' || name === 'action' || name === 'formaction' || name === 'xlink:href') &&
+        val &&
+        !/^(\/(?![/\\])|#|mailto:|https?:\/\/|data:image\/(png|jpeg|jpg|gif|webp);base64,)/i.test(val)
+      ) {
+        node.removeAttribute(attr.name);
+      }
+    }
+  });
   const firstH1 = bodyClone.querySelector('h1');
   if (firstH1 && h1Text && firstH1.textContent?.trim() === h1Text) {
     firstH1.remove();

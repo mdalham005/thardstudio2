@@ -573,6 +573,9 @@ export function UpcomingAppsModule() {
                   <img
                     src={editing.iconUrl}
                     alt="Upcoming app icon"
+                    width={44}
+                    height={44}
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="w-11 h-11 rounded-xl object-cover ring-1 ring-black/[0.06] shadow-[0_6px_14px_-3px_rgba(17,24,39,0.2)] shrink-0"
                   />
@@ -802,6 +805,9 @@ export function UpcomingAppsModule() {
                     <img
                       src={item.iconUrl}
                       alt={item.name}
+                      width={40}
+                      height={40}
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className={`w-10 h-10 rounded-xl object-cover ring-1 ring-black/[0.06] shadow-[0_6px_14px_-3px_rgba(17,24,39,0.2)] shrink-0 ${
                         !item.visible ? 'opacity-45 grayscale' : ''

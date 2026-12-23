@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Eye, EyeOff, Loader2 } from 'lucide-react';
+import { AdminModuleSkeleton } from '../../components/LoadingSkeleton.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 import { normalizeFooterConfig, normalizeHeaderConfig } from '../../lib/siteDefaults.ts';
 import type { SiteSettings } from '../../types/cms.ts';
@@ -208,13 +209,7 @@ export function VisibilityModule() {
   };
 
   if (loading) {
-    return (
-      <div className="space-y-3 animate-pulse">
-        {[0, 1, 2, 3, 4].map((i) => (
-          <div key={i} className="h-20 rounded-2xl bg-neutral-100" />
-        ))}
-      </div>
-    );
+    return <AdminModuleSkeleton variant="list" />;
   }
 
   if (!settings) {

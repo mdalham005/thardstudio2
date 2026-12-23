@@ -8,12 +8,19 @@ import {
   Layers,
   Megaphone,
   Monitor,
+  Pencil,
   Plus,
   Smartphone,
   Tablet,
   Trash2,
 } from 'lucide-react';
 import { AdBlockView, AdUnitRenderer, usePublicAds } from './AdSlotView.tsx';
+import {
+  PreviewEditableBlock,
+  PreviewEditableCover,
+  PreviewEditableText,
+  type PreviewImageTarget,
+} from './PreviewInlineEditor.tsx';
 import { renderPostBlock } from './RichContent.tsx';
 import {
   createHeadingIdFactory,
@@ -21,6 +28,7 @@ import {
   getCoverSizeClass,
   normalizePageStyle,
   type AdPostBlock,
+  type PostBlock,
   type PostDocumentV2,
 } from '../lib/postBlocks.ts';
 import type { AdUnitSummaryItem } from '../types/ads.ts';
@@ -52,6 +60,13 @@ export interface AdPlacementPreviewProps {
   onPreviewDeviceChange?: (device: 'desktop' | 'tablet' | 'mobile') => void;
   previewDevice?: 'desktop' | 'tablet' | 'mobile';
   extraFooter?: React.ReactNode;
+  onUpdateTitle?: (next: string) => void;
+  onUpdateSubtitle?: (next: string) => void;
+  onUpdateCategory?: (next: string) => void;
+  onUpdateCoverImage?: (next: string) => void;
+  onUpdateCoverAlt?: (next: string) => void;
+  onUpdateBlock?: (blockId: string, updater: (b: PostBlock) => PostBlock) => void;
+  onPickImage?: (target: PreviewImageTarget) => void;
 }
 
 /**
@@ -79,6 +94,13 @@ export function AdPlacementPreview({
   onPreviewDeviceChange,
   previewDevice: controlledDevice,
   extraFooter,
+  onUpdateTitle,
+  onUpdateSubtitle,
+  onUpdateCategory,
+  onUpdateCoverImage,
+  onUpdateCoverAlt,
+  onUpdateBlock,
+  onPickImage,
 }: AdPlacementPreviewProps) {
   const [internalDevice, setInternalDevice] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
   const device = controlledDevice ?? internalDevice;
@@ -86,6 +108,13 @@ export function AdPlacementPreview({
     setInternalDevice(next);
     onPreviewDeviceChange?.(next);
   };
+
+  const canInlineEdit = Boolean(
+    onUpdateTitle || onUpdateSubtitle || onUpdateCategory || onUpdateCoverImage || onUpdateBlock,
+  );
+  const [inlineEditEnabled, setInlineEditEnabled] = useState(true);
+  const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
+  const effectiveInlineEdit = canInlineEdit && inlineEditEnabled;
 
   const [showGuides, setShowGuides] = useState(true);
   const [showHiddenAds, setShowHiddenAds] = useState(true);
@@ -251,7 +280,7 @@ export function AdPlacementPreview({
 
     if (units.length === 0) {
       return (
-        <div className="rounded-xl border border-dashed border-neutral-200 bg-neutral-50/70 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-neutral-400">
+        <div className="rounded-xl border border-dashed border-neutral-200 bg-neutral-50/70 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-neutral-600">
           <span className="inline-flex items-center gap-1.5 font-medium">
             <Megaphone className="w-3 h-3" />
             <span>{zoneLabel}</span>
@@ -450,7 +479,7 @@ export function AdPlacementPreview({
                   type="button"
                   onClick={() => onRemoveBlock(block.id)}
                   title="Remove ad block"
-                  className="p-1 rounded-md bg-white border border-neutral-200 text-neutral-400 hover:text-red-600 hover:border-red-200 cursor-pointer"
+                  className="p-1 rounded-md bg-white border border-neutral-200 text-neutral-500 hover:text-red-600 hover:border-red-200 cursor-pointer"
                 >
                   <Trash2 className="w-3 h-3" />
                 </button>
@@ -562,6 +591,23 @@ export function AdPlacementPreview({
             >
               <span>Placement Guides: {showGuides ? 'ON' : 'OFF'}</span>
             </button>
+            {canInlineEdit && (
+              <button
+                type="button"
+                onClick={() => {
+                  setInlineEditEnabled((v) => !v);
+                  setEditingBlockId(null);
+                }}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-semibold cursor-pointer ${
+                  inlineEditEnabled
+                    ? 'bg-neutral-950 border-neutral-950 text-white hover:bg-neutral-800'
+                    : 'bg-white border-neutral-200 text-neutral-600 hover:bg-neutral-50'
+                }`}
+              >
+                <Pencil className="w-3 h-3" />
+                <span>Edit Text &amp; Images: {inlineEditEnabled ? 'ON' : 'OFF'}</span>
+              </button>
+            )}
             {inlineAdStats.hidden > 0 && (
               <button
                 type="button"
@@ -574,7 +620,9 @@ export function AdPlacementPreview({
             )}
           </div>
           <span className="text-neutral-500">
-            Drag any amber ad block to move it · Preview clicks &amp; views are never tracked
+            {effectiveInlineEdit
+              ? 'Click any text or image to edit in place · Drag amber ad blocks to move them'
+              : 'Drag any amber ad block to move it · Preview clicks & views are never tracked'}
           </span>
         </div>
       </div>
@@ -591,29 +639,53 @@ export function AdPlacementPreview({
           <div className={`${previewContainerClass} mx-auto space-y-6`}>
             {/* Title / Header */}
             <header className="space-y-2 text-left">
-              {categoryLabel && (
-                <div className="text-xs font-bold uppercase tracking-wider text-[#7c3aed]">
-                  {categoryLabel}
-                </div>
+              {(categoryLabel || (effectiveInlineEdit && onUpdateCategory)) && (
+                <PreviewEditableText
+                  as="div"
+                  value={categoryLabel || ''}
+                  placeholder="Add category..."
+                  enabled={effectiveInlineEdit && Boolean(onUpdateCategory)}
+                  ariaLabel="Category"
+                  onChange={(next) => onUpdateCategory?.(next)}
+                  className="text-xs font-bold uppercase tracking-wider text-[#7c3aed]"
+                />
               )}
-              <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950">
-                {title || (kind === 'post' ? 'Untitled Post' : 'Untitled Page')}
-              </h1>
-              {subtitle && (
-                <p className="text-sm sm:text-base text-neutral-600 leading-relaxed">{subtitle}</p>
+              <PreviewEditableText
+                as="h1"
+                value={title}
+                placeholder={kind === 'post' ? 'Untitled Post' : 'Untitled Page'}
+                enabled={effectiveInlineEdit && Boolean(onUpdateTitle)}
+                ariaLabel={kind === 'post' ? 'Post title' : 'Page title'}
+                onChange={(next) => onUpdateTitle?.(next)}
+                className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950"
+              />
+              {(subtitle || (effectiveInlineEdit && onUpdateSubtitle)) && (
+                <PreviewEditableText
+                  as="p"
+                  multiline
+                  value={subtitle || ''}
+                  placeholder={kind === 'post' ? 'Add short excerpt...' : 'Add page subtitle...'}
+                  enabled={effectiveInlineEdit && Boolean(onUpdateSubtitle)}
+                  ariaLabel={kind === 'post' ? 'Post excerpt' : 'Page subtitle'}
+                  onChange={(next) => onUpdateSubtitle?.(next)}
+                  className="text-sm sm:text-base text-neutral-600 leading-relaxed"
+                />
               )}
             </header>
 
-            {coverImage && ps.showCover && (
-              <div
-                className={`w-full ${getCoverSizeClass(effectiveCoverSize)} mx-auto ${coverRoundedClass} overflow-hidden border border-neutral-200/80 bg-neutral-100 shadow-sm`}
-              >
-                <img
-                  src={coverImage}
-                  alt={coverAlt || title || 'Cover'}
-                  className={`block w-full ${getCoverAspectClass(ps.coverAspect)} object-cover object-center`}
-                />
-              </div>
+            {ps.showCover && (
+              <PreviewEditableCover
+                coverImage={coverImage}
+                coverAlt={coverAlt}
+                title={title}
+                sizeClass={getCoverSizeClass(effectiveCoverSize)}
+                roundedClass={coverRoundedClass}
+                aspectClass={getCoverAspectClass(ps.coverAspect)}
+                enabled={effectiveInlineEdit}
+                onPickCoverImage={onPickImage ? () => onPickImage({ kind: 'cover' }) : undefined}
+                onUpdateCoverImage={onUpdateCoverImage}
+                onUpdateCoverAlt={onUpdateCoverAlt}
+              />
             )}
 
             {/* Auto Top Ad Placement */}
@@ -634,9 +706,16 @@ export function AdPlacementPreview({
                       {block.type === 'ad' ? (
                         renderDraggableAdBlock(block, originalIndex)
                       ) : (
-                        <div className="pointer-events-auto">
-                          {renderPostBlock(block, nextHeadingId, true)}
-                        </div>
+                        <PreviewEditableBlock
+                          block={block}
+                          enabled={effectiveInlineEdit && Boolean(onUpdateBlock)}
+                          isEditing={editingBlockId === block.id}
+                          rendered={renderPostBlock(block, nextHeadingId, true)}
+                          onStartEdit={() => setEditingBlockId(block.id)}
+                          onStopEdit={() => setEditingBlockId(null)}
+                          onUpdateBlock={(updater) => onUpdateBlock?.(block.id, updater)}
+                          onPickImage={onPickImage}
+                        />
                       )}
                     </div>
                     {renderDropRail(originalIndex + 1, 'Drop ad block here')}

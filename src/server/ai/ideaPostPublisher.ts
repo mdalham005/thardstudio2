@@ -23,6 +23,8 @@ import type {
   AiBlogIdeaItem,
   BlogPostCoverAspectRatio,
   BlogPostRequirements,
+  BulkScheduleIdeasResultItem,
+  BulkSchedulePostsResultItem,
   CompletePostCoverImage,
   CompletePostDraftPayload,
   CompletePostSection,
@@ -33,6 +35,14 @@ import {
   weaveMissingBacklinksIntoSections,
 } from './blogBacklinks.ts';
 import { generateImagePrompt } from './imageStudio.ts';
+import {
+  ensureSeoTagsRange,
+  generateAiImageAltBatch,
+} from './imageAltAndTagsService.ts';
+import {
+  applyInternalLinksToPostContent,
+  suggestInternalLinksForPost,
+} from './internalLinksService.ts';
 import { logAiActivity, runAiTask } from './providers.ts';
 
 const REQUIREMENTS_CACHE_KEY = 'config:blog_post_requirements';
@@ -539,7 +549,7 @@ export function buildPublicationHtml(params: {
   if (params.coverImage?.imageUrl && !params.coverImage.imageUrl.startsWith('data:')) {
     parts.push(`<figure>`);
     parts.push(
-      `<img src="${escapeHtml(params.coverImage.imageUrl)}" alt="${escapeHtml(params.coverImage.altText || params.title)}" />`,
+      `<img src="${escapeHtml(params.coverImage.imageUrl)}" alt="${escapeHtml(params.coverImage.altText || params.title)}" width="1200" height="675" loading="eager" decoding="async" />`,
     );
     if (params.coverImage.caption) {
       parts.push(`<figcaption>${escapeHtml(params.coverImage.caption)}</figcaption>`);
@@ -627,6 +637,7 @@ function buildCoverFilename(slug: string): string {
 export async function generateCompletePostFromIdea(params: {
   ideaId: number;
   requirementsOverride?: Partial<BlogPostRequirements>;
+  useAi?: boolean;
   actorEmail?: string;
 }): Promise<CompletePostDraftPayload> {
   const actorEmail = params.actorEmail || 'admin';
@@ -745,13 +756,22 @@ export async function generateCompletePostFromIdea(params: {
   let metaDescription = idea.metaDescription.slice(0, 158);
   let slug = slugify(idea.slug || idea.title);
   let category = idea.suggestedCategory || 'Guides';
-  let tags = Array.from(new Set([focusKeyword, category, ...secondaryKeywords.slice(0, 4)])).slice(0, 8);
+  let tags = ensureSeoTagsRange({
+    title,
+    category,
+    focusKeyword,
+    secondaryKeywords,
+    bodySample: `${idea.whyPublish}\n${fallbackSections.map((s) => `${s.heading} ${s.body}`).join('\n')}`,
+    minTags: 10,
+    maxTarget: 14,
+    hardCap: 25,
+  });
   let intro = `Understanding ${focusKeyword} can transform how you approach everyday workflows. In this practical ${req.contentFormat.replace('_', ' ')}, we walk through clear, realistic steps tailored for ${req.targetAudience.toLowerCase()}—no hype, no cluttered checklists.`;
   let sections = fallbackSections;
   let conclusion = `Mastering ${focusKeyword} is less about chasing perfection and more about consistent, low-friction habits. Start with one step from this guide today and revisit your workflow next week to measure what actually helped.`;
   let faqs = fallbackFaqs;
   let excerpt = intro.slice(0, 180);
-  let coverAlt = `${title} — editorial featured cover image`;
+  let coverAlt = '';
   let coverCaption = `${title}: a practical ${req.contentFormat.replace('_', ' ')} for ${req.targetAudience.toLowerCase()}.`;
   let suggestedCoverPrompt = '';
 
@@ -763,7 +783,7 @@ export async function generateCompletePostFromIdea(params: {
     `You are a senior SEO editorial writer crafting a complete publication-ready blog article in ${req.language}.`,
     `Return STRICT JSON only (no markdown fences) with schema:`,
     `{"title":string,"metaTitle":string,"metaDescription":string,"slug":string,"category":string,"tags":string[],"excerpt":string,"intro":string,"sections":[{"heading":string,"body":string}],"conclusion":string,"faqs":[{"question":string,"answer":string}],"coverPrompt":string,"coverAlt":string,"coverCaption":string}.`,
-    `Rules: Never invent statistics, never invent fake external URLs, never guarantee Google rankings. Use clean Markdown (paragraphs and "- " bullets, no H1 inside body).`,
+    `Rules: Never invent statistics, never invent fake external URLs, never guarantee Google rankings. Use clean Markdown (paragraphs and "- " bullets, no H1 inside body). Provide 10 to 14 unique, high-relevance SEO tags in "tags" (minimum 10). Write a descriptive 8-16 word accessible & SEO image alt text in "coverAlt" without starting with "image of" or "picture of".`,
   ].join(' ');
 
   const seoStrength = req.seoStrength || 'normal';
@@ -824,15 +844,18 @@ export async function generateCompletePostFromIdea(params: {
     },
   });
 
-  const aiRes = await runAiTask({
-    taskType: 'blog_draft',
-    complexity: 'advanced',
-    systemInstruction,
-    prompt: aiPrompt,
-    expectJson: true,
-    maxOutputTokens: 2800,
-    contentHash: sha256Hex(`completepost|${idea.id}|${aiPrompt}`),
-  });
+  const aiRes =
+    params.useAi === false
+      ? { ok: false, text: '', totalTokens: 0 }
+      : await runAiTask({
+          taskType: 'blog_draft',
+          complexity: 'advanced',
+          systemInstruction,
+          prompt: aiPrompt,
+          expectJson: true,
+          maxOutputTokens: 2800,
+          contentHash: sha256Hex(`completepost|${idea.id}|${aiPrompt}`),
+        });
 
   if (aiRes.ok) {
     const parsed = safeParseJson<{
@@ -861,7 +884,17 @@ export async function generateCompletePostFromIdea(params: {
       if (parsed.slug?.trim()) slug = slugify(parsed.slug);
       if (parsed.category?.trim()) category = parsed.category.trim().slice(0, 80);
       if (Array.isArray(parsed.tags) && parsed.tags.length > 0) {
-        tags = parsed.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 10);
+        tags = ensureSeoTagsRange({
+          title,
+          category,
+          focusKeyword,
+          secondaryKeywords,
+          existingTags: parsed.tags.map((t) => String(t).trim()).filter(Boolean),
+          bodySample: `${intro}\n${(parsed.sections || []).map((s) => `${s?.heading || ''} ${s?.body || ''}`).join('\n')}`,
+          minTags: 10,
+          maxTarget: 14,
+          hardCap: 25,
+        });
       }
       if (parsed.intro?.trim()) intro = parsed.intro.trim();
       if (Array.isArray(parsed.sections) && parsed.sections.length > 0) {
@@ -894,13 +927,53 @@ export async function generateCompletePostFromIdea(params: {
         excerpt = intro.replace(/[#*_`[\]()]/g, '').replace(/\s+/g, ' ').trim().slice(0, 180);
       }
       if (parsed.coverPrompt?.trim()) suggestedCoverPrompt = parsed.coverPrompt.trim().slice(0, 1200);
-      if (parsed.coverAlt?.trim()) coverAlt = parsed.coverAlt.trim().slice(0, 180);
+      if (parsed.coverAlt?.trim()) {
+        coverAlt = parsed.coverAlt
+          .trim()
+          .replace(/^(image|picture|photo|graphic)\s+of\s+/i, '')
+          .slice(0, 180);
+      }
       if (parsed.coverCaption?.trim()) coverCaption = parsed.coverCaption.trim().slice(0, 220);
     } else {
       note = 'AI returned unstructured output — used clean structured template so you can edit immediately.';
     }
   } else {
-    note = 'No live AI provider key available — built a complete structured draft locally (0 tokens). Add a key in AI System & API to generate with live AI.';
+    note =
+      params.useAi === false
+        ? 'Built fast structured article locally (0 tokens) based on saved Post Requirements.'
+        : 'No live AI provider key available — built a complete structured draft locally (0 tokens). Add a key in AI System & API to generate with live AI.';
+  }
+
+  // Ensure at least 10-14+ SEO tags and a crisp descriptive coverAlt are always present
+  tags = ensureSeoTagsRange({
+    title,
+    category,
+    focusKeyword,
+    secondaryKeywords,
+    existingTags: tags,
+    bodySample: `${intro}\n${sections.map((s) => `${s.heading} ${s.body}`).join('\n')}`,
+    minTags: 10,
+    maxTarget: 14,
+    hardCap: 25,
+  });
+
+  if (!coverAlt || coverAlt.length < 10 || /editorial featured cover image/i.test(coverAlt)) {
+    const altRes = await generateAiImageAltBatch({
+      postTitle: title,
+      focusKeyword,
+      category,
+      images: [
+        {
+          key: 'cover',
+          imageUrl: FALLBACK_COVER_URL,
+          contextHeading: title,
+          contextBody: excerpt,
+        },
+      ],
+      useAi: usedAi,
+      actorEmail,
+    });
+    coverAlt = altRes.results[0]?.altText || `Clean editorial cover illustration for ${title}`.slice(0, 160);
   }
 
   // Ensure keyword requirement in metaTitle if requested
@@ -1209,18 +1282,18 @@ export async function publishOrSaveCompletePost(params: {
     blocks.push(...splitMarkdownIntoPostBlocks('Conclusion', p.conclusion.trim(), 'md'));
   }
 
-  const tags = Array.from(new Set(p.tags.map((t) => t.trim()).filter(Boolean))).slice(0, 12);
+  const tags = Array.from(new Set(p.tags.map((t) => t.trim()).filter(Boolean))).slice(0, 25);
   const doc: PostDocumentV2 = {
     version: 2,
     pageStyle: { ...DEFAULT_PAGE_STYLE },
     meta: {
       ...DEFAULT_POST_META,
       coverAlt: (p.coverImage?.altText || p.title).trim().slice(0, 200),
-      labels: tags.slice(0, 6),
+      labels: tags.slice(0, 12),
       seoTags: tags,
       metaTitle: (p.metaTitle || p.title).trim().slice(0, 120),
       focusKeyword: (p.focusKeyword || '').trim().slice(0, 100),
-      secondaryKeywords: (p.secondaryKeywords || []).slice(0, 12),
+      secondaryKeywords: (p.secondaryKeywords || []).slice(0, 20),
       ogTitle: (p.metaTitle || p.title).trim().slice(0, 120),
       ogDescription: (p.metaDescription || p.excerpt).trim().slice(0, 220),
       faqs: (p.faqs || []).slice(0, 10),
@@ -1393,3 +1466,569 @@ export async function publishOrSaveCompletePost(params: {
     htmlContent,
   };
 }
+
+function buildSerializedDocFromPayload(p: CompletePostDraftPayload): string {
+  const blocks: PostBlock[] = [];
+  if (p.intro.trim()) {
+    blocks.push(...splitMarkdownIntoPostBlocks('', p.intro.trim(), 'sm'));
+  }
+  for (const sec of p.sections) {
+    if (!sec.heading.trim() && !sec.body.trim()) continue;
+    blocks.push(...splitMarkdownIntoPostBlocks(sec.heading, sec.body, 'md'));
+  }
+  if (p.conclusion.trim()) {
+    blocks.push(...splitMarkdownIntoPostBlocks('Conclusion', p.conclusion.trim(), 'md'));
+  }
+
+  const tags = ensureSeoTagsRange({
+    title: p.title,
+    category: p.category,
+    focusKeyword: p.focusKeyword,
+    secondaryKeywords: p.secondaryKeywords,
+    existingTags: p.tags,
+    bodySample: `${p.intro}\n${p.sections.map((s) => `${s.heading} ${s.body}`).join('\n')}`,
+    minTags: 10,
+    maxTarget: 14,
+    hardCap: 25,
+  });
+  const doc: PostDocumentV2 = {
+    version: 2,
+    pageStyle: { ...DEFAULT_PAGE_STYLE },
+    meta: {
+      ...DEFAULT_POST_META,
+      coverAlt: (p.coverImage?.altText || p.title).trim().slice(0, 200),
+      labels: tags.slice(0, 12),
+      seoTags: tags,
+      metaTitle: (p.metaTitle || p.title).trim().slice(0, 120),
+      focusKeyword: (p.focusKeyword || '').trim().slice(0, 100),
+      secondaryKeywords: (p.secondaryKeywords || []).slice(0, 20),
+      ogTitle: (p.metaTitle || p.title).trim().slice(0, 120),
+      ogDescription: (p.metaDescription || p.excerpt).trim().slice(0, 220),
+      faqs: (p.faqs || []).slice(0, 10),
+      showFaqsPublic: (p.faqs || []).length > 0,
+      optimizedPrompt: (p.coverImage?.prompt || '').slice(0, 1200),
+    },
+    blocks,
+  };
+  return serializePostDocument(doc);
+}
+
+export async function bulkGenerateAndScheduleFromIdeas(params: {
+  ideaIds: number[];
+  startAt: string;
+  intervalHours: number;
+  targetStatus: 'scheduled' | 'draft';
+  pageId?: number | null;
+  linkedAppId?: number | null;
+  useAi?: boolean;
+  autoInternalLinks?: boolean;
+  requirementsOverride?: Partial<BlogPostRequirements>;
+  actorUserId?: number | null;
+  actorName?: string;
+  actorEmail?: string;
+}): Promise<{
+  ok: true;
+  createdCount: number;
+  failedCount: number;
+  totalTokensUsed: number;
+  totalLinksAdded: number;
+  results: BulkScheduleIdeasResultItem[];
+}> {
+  const uniqueIds = Array.from(
+    new Set(params.ideaIds.filter((id) => Number.isInteger(id) && id > 0)),
+  ).slice(0, 15);
+  if (uniqueIds.length === 0) {
+    throw new Error('Select at least one blog idea to bulk schedule.');
+  }
+
+  const parsedStart = new Date(params.startAt);
+  if (Number.isNaN(parsedStart.getTime())) {
+    throw new Error('Provide a valid start date & time.');
+  }
+  const intervalHours = Math.max(1, Math.min(720, Math.round(params.intervalHours || 24)));
+  const startMs = parsedStart.getTime();
+  const actorEmail = params.actorEmail || 'admin';
+  const targetPageId = params.pageId ?? null;
+  const targetAppId = params.linkedAppId ?? null;
+  const targetStatus: 'scheduled' | 'draft' =
+    params.targetStatus === 'draft' ? 'draft' : 'scheduled';
+
+  const results: BulkScheduleIdeasResultItem[] = [];
+  let createdCount = 0;
+  let failedCount = 0;
+  let totalTokensUsed = 0;
+  let totalLinksAdded = 0;
+
+  for (let idx = 0; idx < uniqueIds.length; idx++) {
+    const ideaId = uniqueIds[idx];
+    const scheduledAt = new Date(startMs + idx * intervalHours * 3_600_000);
+
+    try {
+      const idea = await getIdeaById(ideaId);
+      if (!idea) {
+        failedCount += 1;
+        results.push({
+          ideaId,
+          title: `Idea #${ideaId}`,
+          postId: null,
+          slug: '',
+          status: 'failed',
+          publishedAt: null,
+          internalLinksAdded: 0,
+          usedAi: false,
+          tokensUsed: 0,
+          error: 'Blog idea not found.',
+        });
+        continue;
+      }
+
+      const generated = await generateCompletePostFromIdea({
+        ideaId,
+        useAi: params.useAi !== false,
+        requirementsOverride: params.requirementsOverride,
+        actorEmail,
+      });
+
+      let serializedContent = buildSerializedDocFromPayload(generated);
+      let internalLinksAdded = 0;
+
+      if (params.autoInternalLinks !== false) {
+        const analysis = await suggestInternalLinksForPost({
+          postId: idea.draftPostId ?? null,
+          title: generated.title,
+          slug: generated.slug,
+          category: generated.category,
+          focusKeyword: generated.focusKeyword,
+          rawContent: serializedContent,
+          limit: 4,
+          useAi: false,
+        });
+        const topLinks = analysis.suggestions
+          .filter((s) => !s.alreadyLinked && s.score >= 28)
+          .slice(0, 3);
+        if (topLinks.length > 0) {
+          const applied = await applyInternalLinksToPostContent({
+            rawContent: serializedContent,
+            saveToPost: false,
+            links: topLinks.map((s) => ({
+              url: s.url,
+              anchorText: s.suggestedAnchor,
+              sentence: s.suggestedSentence,
+              blockId: s.matchedBlockId,
+            })),
+          });
+          serializedContent = applied.updatedContent;
+          internalLinksAdded = applied.addedCount;
+        }
+      }
+
+      const baseSlug = slugify(generated.slug || generated.title);
+      const excerpt = (generated.excerpt || generated.intro || generated.title)
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 240);
+      const targetPostId = generated.existingPostId || idea.draftPostId || null;
+      const coverUrl = generated.coverImage?.imageUrl || FALLBACK_COVER_URL;
+
+      let savedPostId = 0;
+      let finalSlug = baseSlug;
+      const now = new Date();
+
+      if (!isDbConfigured) {
+        const existing = targetPostId
+          ? mockStore.blogPosts.find((bp) => bp.id === targetPostId)
+          : undefined;
+        if (existing) {
+          const conflict = mockStore.blogPosts.some(
+            (bp) => bp.id !== existing.id && bp.slug === baseSlug,
+          );
+          finalSlug = conflict ? `${baseSlug}-${existing.id}` : baseSlug;
+          existing.pageId = targetPageId;
+          existing.linkedAppId = targetAppId;
+          existing.title = generated.title.trim();
+          existing.slug = finalSlug;
+          existing.category = generated.category.trim() || 'Guides';
+          existing.excerpt = excerpt;
+          existing.content = serializedContent;
+          existing.coverImage = coverUrl;
+          existing.seoTitle = (generated.metaTitle || generated.title).trim().slice(0, 120);
+          existing.seoDescription = (generated.metaDescription || excerpt).trim().slice(0, 220);
+          existing.status = targetStatus;
+          existing.publishedAt = scheduledAt;
+          existing.updatedAt = now;
+          savedPostId = existing.id;
+        } else {
+          const conflict = mockStore.blogPosts.some((bp) => bp.slug === baseSlug);
+          finalSlug = conflict ? `${baseSlug}-${Date.now().toString(36).slice(-4)}-${idx}` : baseSlug;
+          const newPost = {
+            id: nextMockId(),
+            pageId: targetPageId,
+            linkedAppId: targetAppId,
+            title: generated.title.trim(),
+            slug: finalSlug,
+            category: generated.category.trim() || 'Guides',
+            excerpt,
+            content: serializedContent,
+            coverImage: coverUrl,
+            authorName: params.actorName || 'Thard Studio Team',
+            authorAvatar: null,
+            seoTitle: (generated.metaTitle || generated.title).trim().slice(0, 120),
+            seoDescription: (generated.metaDescription || excerpt).trim().slice(0, 220),
+            status: targetStatus,
+            publishedAt: scheduledAt,
+            createdAt: now,
+            updatedAt: now,
+          };
+          mockStore.blogPosts.unshift(newPost);
+          savedPostId = newPost.id;
+        }
+
+        const mockIdea = mockStore.aiBlogIdeas.find((i) => i.id === idea.id);
+        if (mockIdea) {
+          mockIdea.draftPostId = savedPostId;
+          mockIdea.status = 'draft_created';
+        }
+      } else {
+        await ensureSeeded();
+        const existingRow = targetPostId
+          ? (
+              await db
+                .select({ id: blogPosts.id })
+                .from(blogPosts)
+                .where(eq(blogPosts.id, targetPostId))
+                .limit(1)
+            )[0]
+          : undefined;
+
+        if (existingRow) {
+          const conflicts = await db
+            .select({ id: blogPosts.id })
+            .from(blogPosts)
+            .where(eq(blogPosts.slug, baseSlug))
+            .limit(2);
+          const hasOther = conflicts.some((c) => c.id !== existingRow.id);
+          finalSlug = hasOther ? `${baseSlug}-${existingRow.id}` : baseSlug;
+          await db
+            .update(blogPosts)
+            .set({
+              pageId: targetPageId,
+              linkedAppId: targetAppId,
+              title: generated.title.trim(),
+              slug: finalSlug,
+              category: generated.category.trim() || 'Guides',
+              excerpt,
+              content: serializedContent,
+              coverImage: coverUrl,
+              seoTitle: (generated.metaTitle || generated.title).trim().slice(0, 120),
+              seoDescription: (generated.metaDescription || excerpt).trim().slice(0, 220),
+              status: targetStatus,
+              publishedAt: scheduledAt,
+              updatedAt: now,
+            })
+            .where(eq(blogPosts.id, existingRow.id));
+          savedPostId = existingRow.id;
+        } else {
+          const conflicts = await db
+            .select({ id: blogPosts.id })
+            .from(blogPosts)
+            .where(eq(blogPosts.slug, baseSlug))
+            .limit(1);
+          finalSlug =
+            conflicts.length > 0
+              ? `${baseSlug}-${Date.now().toString(36).slice(-4)}-${idx}`
+              : baseSlug;
+          const [inserted] = await db
+            .insert(blogPosts)
+            .values({
+              pageId: targetPageId,
+              linkedAppId: targetAppId,
+              title: generated.title.trim(),
+              slug: finalSlug,
+              category: generated.category.trim() || 'Guides',
+              excerpt,
+              content: serializedContent,
+              coverImage: coverUrl,
+              authorName: params.actorName || 'Thard Studio Team',
+              authorAvatar: null,
+              seoTitle: (generated.metaTitle || generated.title).trim().slice(0, 120),
+              seoDescription: (generated.metaDescription || excerpt).trim().slice(0, 220),
+              status: targetStatus,
+              publishedAt: scheduledAt,
+            })
+            .returning({ id: blogPosts.id });
+          savedPostId = inserted.id;
+        }
+
+        await db
+          .update(aiBlogIdeas)
+          .set({
+            draftPostId: savedPostId,
+            status: 'draft_created',
+          })
+          .where(eq(aiBlogIdeas.id, idea.id));
+      }
+
+      createdCount += 1;
+      totalTokensUsed += generated.tokensUsed;
+      totalLinksAdded += internalLinksAdded;
+      results.push({
+        ideaId,
+        title: generated.title.trim(),
+        postId: savedPostId,
+        slug: finalSlug,
+        status: targetStatus,
+        publishedAt: scheduledAt.toISOString(),
+        internalLinksAdded,
+        usedAi: generated.usedAi,
+        tokensUsed: generated.tokensUsed,
+      });
+    } catch (err) {
+      failedCount += 1;
+      results.push({
+        ideaId,
+        title: `Idea #${ideaId}`,
+        postId: null,
+        slug: '',
+        status: 'failed',
+        publishedAt: null,
+        internalLinksAdded: 0,
+        usedAi: false,
+        tokensUsed: 0,
+        error: redactSecrets(err instanceof Error ? err.message : 'Generation failed'),
+      });
+    }
+  }
+
+  await logAiActivity({
+    actorUserId: params.actorUserId ?? null,
+    actorEmail,
+    action: 'BLOG_IDEAS_BULK_SCHEDULED',
+    taskType: 'blog_draft',
+    summary: `Bulk ${targetStatus === 'scheduled' ? `scheduled (${intervalHours}h cadence)` : 'drafted'} ${createdCount}/${uniqueIds.length} AI blog posts (${totalLinksAdded} internal links inserted).`,
+    tokensUsed: totalTokensUsed,
+  });
+
+  return {
+    ok: true,
+    createdCount,
+    failedCount,
+    totalTokensUsed,
+    totalLinksAdded,
+    results,
+  };
+}
+
+export async function bulkScheduleExistingPosts(params: {
+  postIds: number[];
+  startAt: string;
+  intervalHours: number;
+  targetStatus: 'scheduled' | 'draft' | 'published';
+  confirmed?: boolean;
+  autoInternalLinks?: boolean;
+  actorEmail?: string;
+}): Promise<{
+  ok: true;
+  updatedCount: number;
+  failedCount: number;
+  totalLinksAdded: number;
+  results: BulkSchedulePostsResultItem[];
+}> {
+  if (params.targetStatus === 'published' && !params.confirmed) {
+    throw new Error('Explicit confirmation is required before bulk publishing posts live.');
+  }
+
+  const uniqueIds = Array.from(
+    new Set(params.postIds.filter((id) => Number.isInteger(id) && id > 0)),
+  ).slice(0, 30);
+  if (uniqueIds.length === 0) {
+    throw new Error('Select at least one post to schedule.');
+  }
+
+  const parsedStart = new Date(params.startAt);
+  if (Number.isNaN(parsedStart.getTime())) {
+    throw new Error('Provide a valid start date & time.');
+  }
+  const intervalHours = Math.max(1, Math.min(720, Math.round(params.intervalHours || 24)));
+  const startMs = parsedStart.getTime();
+  const actorEmail = params.actorEmail || 'admin';
+
+  const results: BulkSchedulePostsResultItem[] = [];
+  let updatedCount = 0;
+  let failedCount = 0;
+  let totalLinksAdded = 0;
+
+  for (let idx = 0; idx < uniqueIds.length; idx++) {
+    const postId = uniqueIds[idx];
+    const scheduledAt = new Date(startMs + idx * intervalHours * 3_600_000);
+    const now = new Date();
+
+    try {
+      if (!isDbConfigured) {
+        const post = mockStore.blogPosts.find((p) => p.id === postId);
+        if (!post) {
+          failedCount += 1;
+          results.push({
+            postId,
+            title: `Post #${postId}`,
+            slug: '',
+            status: 'failed',
+            publishedAt: null,
+            internalLinksAdded: 0,
+            error: 'Post not found.',
+          });
+          continue;
+        }
+
+        let linksAdded = 0;
+        if (params.autoInternalLinks) {
+          const analysis = await suggestInternalLinksForPost({
+            postId: post.id,
+            title: post.title,
+            slug: post.slug,
+            category: post.category,
+            rawContent: post.content,
+            limit: 4,
+            useAi: false,
+          });
+          const topLinks = analysis.suggestions
+            .filter((s) => !s.alreadyLinked && s.score >= 28)
+            .slice(0, 3);
+          if (topLinks.length > 0) {
+            const applied = await applyInternalLinksToPostContent({
+              postId: post.id,
+              rawContent: post.content,
+              saveToPost: false,
+              links: topLinks.map((s) => ({
+                url: s.url,
+                anchorText: s.suggestedAnchor,
+                sentence: s.suggestedSentence,
+                blockId: s.matchedBlockId,
+              })),
+            });
+            if (applied.addedCount > 0) {
+              post.content = applied.updatedContent;
+              linksAdded = applied.addedCount;
+            }
+          }
+        }
+
+        post.status = params.targetStatus;
+        post.publishedAt = scheduledAt;
+        post.updatedAt = now;
+
+        updatedCount += 1;
+        totalLinksAdded += linksAdded;
+        results.push({
+          postId: post.id,
+          title: post.title,
+          slug: post.slug,
+          status: params.targetStatus,
+          publishedAt: scheduledAt.toISOString(),
+          internalLinksAdded: linksAdded,
+        });
+      } else {
+        await ensureSeeded();
+        const [post] = await db
+          .select()
+          .from(blogPosts)
+          .where(eq(blogPosts.id, postId))
+          .limit(1);
+        if (!post) {
+          failedCount += 1;
+          results.push({
+            postId,
+            title: `Post #${postId}`,
+            slug: '',
+            status: 'failed',
+            publishedAt: null,
+            internalLinksAdded: 0,
+            error: 'Post not found.',
+          });
+          continue;
+        }
+
+        let nextContent = post.content;
+        let linksAdded = 0;
+        if (params.autoInternalLinks) {
+          const analysis = await suggestInternalLinksForPost({
+            postId: post.id,
+            title: post.title,
+            slug: post.slug,
+            category: post.category,
+            rawContent: post.content,
+            limit: 4,
+            useAi: false,
+          });
+          const topLinks = analysis.suggestions
+            .filter((s) => !s.alreadyLinked && s.score >= 28)
+            .slice(0, 3);
+          if (topLinks.length > 0) {
+            const applied = await applyInternalLinksToPostContent({
+              postId: post.id,
+              rawContent: post.content,
+              saveToPost: false,
+              links: topLinks.map((s) => ({
+                url: s.url,
+                anchorText: s.suggestedAnchor,
+                sentence: s.suggestedSentence,
+                blockId: s.matchedBlockId,
+              })),
+            });
+            if (applied.addedCount > 0) {
+              nextContent = applied.updatedContent;
+              linksAdded = applied.addedCount;
+            }
+          }
+        }
+
+        await db
+          .update(blogPosts)
+          .set({
+            status: params.targetStatus,
+            publishedAt: scheduledAt,
+            content: nextContent,
+            updatedAt: now,
+          })
+          .where(eq(blogPosts.id, post.id));
+
+        updatedCount += 1;
+        totalLinksAdded += linksAdded;
+        results.push({
+          postId: post.id,
+          title: post.title,
+          slug: post.slug,
+          status: params.targetStatus,
+          publishedAt: scheduledAt.toISOString(),
+          internalLinksAdded: linksAdded,
+        });
+      }
+    } catch (err) {
+      failedCount += 1;
+      results.push({
+        postId,
+        title: `Post #${postId}`,
+        slug: '',
+        status: 'failed',
+        publishedAt: null,
+        internalLinksAdded: 0,
+        error: redactSecrets(err instanceof Error ? err.message : 'Schedule failed'),
+      });
+    }
+  }
+
+  await logAiActivity({
+    actorEmail,
+    action: 'BLOG_POSTS_BULK_SCHEDULED',
+    taskType: 'blog_draft',
+    summary: `Bulk updated ${updatedCount}/${uniqueIds.length} posts to "${params.targetStatus}" (${intervalHours}h cadence, ${totalLinksAdded} internal links added).`,
+  });
+
+  return {
+    ok: true,
+    updatedCount,
+    failedCount,
+    totalLinksAdded,
+    results,
+  };
+}
+

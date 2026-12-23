@@ -285,11 +285,12 @@ function convertDomNodeToReact(node: ChildNode, key: string | number, parentTag 
     props.src = src.trim();
     props.alt = el.getAttribute('alt') || 'Post image';
     props.loading = 'lazy';
+    props.decoding = 'async';
     props.referrerPolicy = 'no-referrer';
     const width = el.getAttribute('width');
     const height = el.getAttribute('height');
-    if (width && /^\d{1,4}$/.test(width)) props.width = Number(width);
-    if (height && /^\d{1,4}$/.test(height)) props.height = Number(height);
+    props.width = width && /^\d{1,4}$/.test(width) ? Number(width) : 1200;
+    props.height = height && /^\d{1,4}$/.test(height) ? Number(height) : 675;
   } else if (tag === 'source') {
     const srcset = el.getAttribute('srcset') || '';
     const media = el.getAttribute('media');

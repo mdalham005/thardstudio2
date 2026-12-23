@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { AdPlacementPreview } from '../../components/AdPlacementPreview.tsx';
 import { AdBlockView } from '../../components/AdSlotView.tsx';
+import type { PreviewImageTarget } from '../../components/PreviewInlineEditor.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 import {
   DEFAULT_PAGE_STYLE,
@@ -102,7 +103,7 @@ export function PagesModule({
   const [pageEditorTab, setPageEditorTab] = useState<'edit' | 'ad_preview'>('edit');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerTarget, setPickerTarget] = useState<PreviewImageTarget | null>(null);
 
   const loadAdUnits = useCallback(async () => {
     try {
@@ -340,8 +341,8 @@ export function PagesModule({
         {pageEditorTab === 'ad_preview' ? (
           <AdPlacementPreview
             kind="page"
-            title={editing.title || 'Untitled Custom Page'}
-            subtitle={editing.subtitle || undefined}
+            title={editing.title || ''}
+            subtitle={editing.subtitle || ''}
             coverImage={editing.coverImage || undefined}
             coverAlt={editing.title || 'Page cover'}
             coverSize={editing.coverSize || 'md'}
@@ -381,6 +382,39 @@ export function PagesModule({
               updatePageBlock(blockId, (b) => (b.type === 'ad' ? { ...b, adUnitKey } : b))
             }
             onRemoveBlock={removePageBlock}
+            onUpdateTitle={(title) =>
+              setEditing((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      title,
+                      slug: prev.id
+                        ? prev.slug
+                        : title
+                            .toLowerCase()
+                            .replace(/[^a-z0-9]+/g, '-')
+                            .replace(/^-|-$/g, ''),
+                    }
+                  : prev,
+              )
+            }
+            onUpdateSubtitle={(subtitle) =>
+              setEditing((prev) => (prev ? { ...prev, subtitle } : prev))
+            }
+            onUpdateCoverImage={(coverImage) =>
+              setEditing((prev) => (prev ? { ...prev, coverImage } : prev))
+            }
+            onUpdateCoverAlt={(coverAlt) =>
+              setPageDoc((prev) => ({
+                ...prev,
+                meta: {
+                  ...(prev.meta || DEFAULT_POST_META),
+                  coverAlt,
+                },
+              }))
+            }
+            onUpdateBlock={updatePageBlock}
+            onPickImage={(target) => setPickerTarget(target)}
           />
         ) : (
         <>
@@ -506,7 +540,7 @@ export function PagesModule({
                 />
                 <button
                   type="button"
-                  onClick={() => setPickerOpen(true)}
+                  onClick={() => setPickerTarget({ kind: 'cover' })}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-200 text-xs font-semibold hover:bg-neutral-50 cursor-pointer whitespace-nowrap"
                 >
                   <ImageIcon className="w-3.5 h-3.5" />
@@ -1132,9 +1166,80 @@ export function PagesModule({
         </button>
 
         <MediaPickerModal
-          open={pickerOpen}
-          onClose={() => setPickerOpen(false)}
-          onSelect={(url) => setEditing({ ...editing, coverImage: url })}
+          open={pickerTarget !== null}
+          onClose={() => setPickerTarget(null)}
+          onSelect={(url, altText) => {
+            if (!pickerTarget) return;
+            if (pickerTarget.kind === 'cover') {
+              setEditing((prev) => (prev ? { ...prev, coverImage: url } : prev));
+              if (altText) {
+                setPageDoc((prev) => ({
+                  ...prev,
+                  meta: {
+                    ...(prev.meta || DEFAULT_POST_META),
+                    coverAlt: prev.meta?.coverAlt?.trim() ? prev.meta.coverAlt : altText,
+                  },
+                }));
+              }
+            } else if (pickerTarget.kind === 'html-block') {
+              const safeAlt = (altText || 'Page image').replace(/"/g, '&quot;');
+              const imgTag = `<img src="${url}" alt="${safeAlt}" width="1200" height="675" loading="lazy" decoding="async" style="max-width:100%; height:auto; border-radius:16px;" />\n`;
+              updatePageBlock(pickerTarget.blockId, (b) =>
+                b.type === 'html'
+                  ? {
+                      ...b,
+                      html: `${b.html}${b.html && !b.html.endsWith('\n') ? '\n' : ''}${imgTag}`,
+                    }
+                  : b,
+              );
+            } else if (pickerTarget.kind === 'grid-cell') {
+              updatePageBlock(pickerTarget.blockId, (b) =>
+                b.type === 'columns'
+                  ? {
+                      ...b,
+                      items: b.items.map((it) =>
+                        it.id === pickerTarget.cellId
+                          ? {
+                              ...it,
+                              imageUrl: url,
+                              imagePosition: it.imagePosition === 'none' ? 'top' : it.imagePosition,
+                              alt: it.alt?.trim() ? it.alt : altText || it.alt,
+                            }
+                          : it,
+                      ),
+                    }
+                  : b,
+              );
+            } else if (pickerTarget.kind === 'gallery-item') {
+              updatePageBlock(pickerTarget.blockId, (b) =>
+                b.type === 'gallery'
+                  ? {
+                      ...b,
+                      items: b.items.map((it) =>
+                        it.id === pickerTarget.itemId
+                          ? {
+                              ...it,
+                              imageUrl: url,
+                              alt: it.alt?.trim() ? it.alt : altText || it.alt,
+                            }
+                          : it,
+                      ),
+                    }
+                  : b,
+              );
+            } else {
+              updatePageBlock(pickerTarget.blockId, (b) => {
+                if (b.type === 'image' || b.type === 'image_text') {
+                  return {
+                    ...b,
+                    imageUrl: url,
+                    alt: b.alt?.trim() ? b.alt : altText || b.alt,
+                  };
+                }
+                return b;
+              });
+            }
+          }}
         />
       </form>
     );

@@ -5,11 +5,14 @@ import { resolveAppDetailHref } from '../components/AppsShowcaseSection.tsx';
 import { BlogPostCard } from '../components/BlogPostCard.tsx';
 import { HorizontalScrollStrip } from '../components/HorizontalScrollStrip.tsx';
 import { DynamicIcon } from '../components/Icons.tsx';
+import { BlogCardGridSkeleton, PublicPageSkeleton } from '../components/LoadingSkeleton.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
+import { optimizeAppIconUrl } from '../lib/imageUrl.ts';
+import { getPublicSiteData, peekPublicSiteData } from '../lib/publicSiteCache.ts';
 import { applySeoHead } from '../lib/seoHead.ts';
 import { buildBlogCollectionJsonLdGraph } from '../lib/structuredData.ts';
 import { trackPublicVisit } from '../lib/trackVisit.ts';
-import type { AppItem, BlogPost, CustomPage, PublicSiteData, SiteSettings } from '../types/cms.ts';
+import type { AppItem, BlogPost, CustomPage, SiteSettings } from '../types/cms.ts';
 
 export function BlogListPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -17,9 +20,10 @@ export function BlogListPage() {
   const urlTag = searchParams.get('tag') || '';
   const urlCategory = searchParams.get('category') || 'All';
 
-  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(null);
-  const [customPages, setCustomPages] = useState<CustomPage[]>([]);
-  const [apps, setApps] = useState<AppItem[]>([]);
+  const [initialData] = useState(() => peekPublicSiteData());
+  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(() => initialData?.siteSettings ?? null);
+  const [customPages, setCustomPages] = useState<CustomPage[]>(() => initialData?.customPages || []);
+  const [apps, setApps] = useState<AppItem[]>(() => initialData?.apps || []);
   const [posts, setPosts] = useState<BlogPost[]>([]);
   const [matchedApps, setMatchedApps] = useState<AppItem[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
@@ -68,22 +72,23 @@ export function BlogListPage() {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/public/site')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: PublicSiteData | null) => {
-        if (!active || !d) return;
-        setSiteSettings(d.siteSettings);
-        setCustomPages(d.customPages || []);
-        setApps(d.apps || []);
-      })
-      .catch(() => {});
+    if (!initialData) {
+      getPublicSiteData()
+        .then((d) => {
+          if (!active || !d) return;
+          setSiteSettings(d.siteSettings);
+          setCustomPages(d.customPages || []);
+          setApps(d.apps || []);
+        })
+        .catch(() => {});
+    }
 
     trackPublicVisit('/blog');
 
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialData]);
 
   useEffect(() => {
     if (!siteSettings) return;
@@ -152,14 +157,7 @@ export function BlogListPage() {
   }, [activeCategory, activeTag, debouncedSearch, page, reloadKey]);
 
   if (!siteSettings) {
-    return (
-      <div className="min-h-screen bg-white w-full py-10 px-6 sm:px-10 lg:px-14">
-        <div className="max-w-[1400px] mx-auto min-h-[540px] animate-pulse space-y-6">
-          <div className="h-10 bg-neutral-100 rounded-xl w-48" />
-          <div className="h-44 bg-[#fff0ea] rounded-2xl" />
-        </div>
-      </div>
-    );
+    return <PublicPageSkeleton variant="listing" />;
   }
 
   const isFiltered = Boolean(debouncedSearch) || Boolean(activeTag) || activeCategory !== 'All';
@@ -185,7 +183,7 @@ export function BlogListPage() {
           {/* Search + Interactive Category Filter Tabs */}
           <div className="mt-7 flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="relative w-full md:max-w-sm shrink-0">
-              <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 role="searchbox"
@@ -194,14 +192,14 @@ export function BlogListPage() {
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="Search articles, topics, or apps..."
                 aria-label="Search blog articles"
-                className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-white border border-neutral-200/90 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-[#7c3aed] outline-none"
+                className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-white border border-neutral-300 text-sm text-neutral-950 placeholder:text-neutral-500 focus:border-[#7c3aed] outline-none shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
               />
               {searchInput && (
                 <button
                   type="button"
                   onClick={() => setSearchInput('')}
                   aria-label="Clear search"
-                  className="p-1 rounded-lg text-neutral-400 hover:text-neutral-800 absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+                  className="p-1 rounded-lg text-neutral-500 hover:text-neutral-900 absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -288,7 +286,7 @@ export function BlogListPage() {
           {/* Matching Apps (when searching) */}
           {!loading && debouncedSearch && matchedApps.length > 0 && (
             <div className="space-y-3">
-              <h2 className="font-display text-xs font-bold uppercase tracking-wider text-neutral-400">
+              <h2 className="font-display text-xs font-bold uppercase tracking-wider text-neutral-500">
                 Matching Apps
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -300,8 +298,13 @@ export function BlogListPage() {
                   >
                     {app.iconUrl ? (
                       <img
-                        src={app.iconUrl}
+                        src={optimizeAppIconUrl(app.iconUrl, 40)}
                         alt={app.name}
+                        width={40}
+                        height={40}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
                         className="w-10 h-10 rounded-xl object-cover shrink-0 border border-neutral-100"
                       />
                     ) : (
@@ -325,14 +328,7 @@ export function BlogListPage() {
           )}
 
           {loading ? (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {[0, 1, 2].map((i) => (
-                <div
-                  key={i}
-                  className="rounded-[20px] border border-neutral-100 h-80 bg-neutral-50 animate-pulse"
-                />
-              ))}
-            </div>
+            <BlogCardGridSkeleton count={4} />
           ) : loadError ? (
             <div className="rounded-2xl border border-red-200 bg-red-50/80 p-8 text-center space-y-3">
               <AlertCircle className="w-7 h-7 text-red-500 mx-auto" />

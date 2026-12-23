@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { getActiveSessionToken } from '../lib/authContext.tsx';
+import { optimizeAppIconUrl } from '../lib/imageUrl.ts';
+import { prefetchRoute } from '../lib/routePrefetch.ts';
+import { isSafeHref } from '../lib/safeUrl.ts';
 import type { AppDownloadLink, AppItem, CustomPage } from '../types/cms.ts';
 import { DownloadButtonIcon, DynamicIcon } from './Icons.tsx';
 import { Reveal } from './Reveal.tsx';
@@ -42,23 +45,7 @@ export function getAppDownloadLinks(app: AppItem): AppDownloadLink[] {
   return fallback;
 }
 
-export function isSafeLinkHref(raw: string): boolean {
-  const val = raw.trim();
-  if (!val) return false;
-  if (
-    (val.startsWith('/') && !val.startsWith('//')) ||
-    val.startsWith('#') ||
-    val.startsWith('mailto:')
-  ) {
-    return true;
-  }
-  try {
-    const parsed = new URL(val);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-  } catch {
-    return false;
-  }
-}
+export const isSafeLinkHref = isSafeHref;
 
 export function AppDownloadButtons({
   app,
@@ -108,6 +95,11 @@ export function AppDownloadButtons({
           }
         };
 
+        const storeLabel = btn.label?.trim() || '';
+        const accessibleLinkLabel = storeLabel
+          ? `${storeLabel} — ${accessibleName}`
+          : `Download ${accessibleName}`;
+
         return (
           <a
             key={`${btn.iconKey}-${btn.label}-${btnIdx}`}
@@ -115,8 +107,8 @@ export function AppDownloadButtons({
             target="_blank"
             rel="noopener noreferrer"
             onClick={handleDownloadClick}
-            aria-label={btn.label?.trim() || `Download ${accessibleName}`}
-            title={btn.label?.trim() || undefined}
+            aria-label={accessibleLinkLabel}
+            title={storeLabel || undefined}
             className={
               iconOnlyBtn
                 ? `w-10 h-10 rounded-xl inline-flex items-center justify-center transition-colors shrink-0 ${baseColor}`
@@ -152,29 +144,27 @@ export function AppCard({
     navigate(detailHref);
   };
 
-  const handleCardKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
-    if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-      e.preventDefault();
-      navigate(detailHref);
-    }
-  };
-
   return (
     <article
       id={id}
-      role="link"
-      tabIndex={0}
-      aria-label={`View ${accessibleName} details`}
       onClick={handleCardClick}
-      onKeyDown={handleCardKeyDown}
-      className={`group rounded-[20px] border border-neutral-200/90 bg-white p-4 sm:p-5 hover:-translate-y-1 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.16)] transition-all duration-200 flex flex-col justify-between gap-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7c3aed]/50 ${className}`}
+      onMouseEnter={() => prefetchRoute(detailHref)}
+      className={`group rounded-[20px] border border-neutral-200/90 bg-white p-4 sm:p-5 hover:-translate-y-1 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.16)] transition-transform duration-200 flex flex-col justify-between gap-4 cursor-pointer ${className}`}
     >
       {app.iconOnly ? (
-        <div className="flex-1 flex items-center justify-center py-3">
+        <Link
+          to={detailHref}
+          onFocus={() => prefetchRoute(detailHref)}
+          aria-label={`View ${accessibleName} details`}
+          className="flex-1 flex items-center justify-center py-3 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7c3aed]/50"
+        >
           {app.iconUrl ? (
             <img
-              src={app.iconUrl}
-              alt={`${accessibleName} icon`}
+              src={optimizeAppIconUrl(app.iconUrl, 160)}
+              alt=""
+              aria-hidden="true"
+              width={80}
+              height={80}
               referrerPolicy="no-referrer"
               loading="lazy"
               decoding="async"
@@ -184,19 +174,25 @@ export function AppCard({
             <span
               className="w-20 h-20 rounded-2xl text-white inline-flex items-center justify-center ring-1 ring-black/[0.05] shadow-[0_10px_22px_-6px_rgba(17,24,39,0.24)]"
               style={{ backgroundColor: app.accentColor }}
-              aria-label={`${accessibleName} icon`}
+              aria-hidden="true"
             >
               <DynamicIcon name={app.iconKey} className="w-9 h-9" />
             </span>
           )}
-        </div>
+        </Link>
       ) : (
         <div className="space-y-4">
-          <div className="flex items-center gap-3.5">
+          <Link
+            to={detailHref}
+            className="flex items-center gap-3.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7c3aed]/50"
+          >
             {app.iconUrl ? (
               <img
-                src={app.iconUrl}
-                alt={`${accessibleName} icon`}
+                src={optimizeAppIconUrl(app.iconUrl, 96)}
+                alt=""
+                aria-hidden="true"
+                width={48}
+                height={48}
                 referrerPolicy="no-referrer"
                 loading="lazy"
                 decoding="async"
@@ -206,6 +202,7 @@ export function AppCard({
               <span
                 className="w-12 h-12 rounded-2xl text-white inline-flex items-center justify-center shrink-0 ring-1 ring-black/[0.05] shadow-[0_6px_16px_-4px_rgba(17,24,39,0.22)]"
                 style={{ backgroundColor: app.accentColor }}
+                aria-hidden="true"
               >
                 <DynamicIcon name={app.iconKey} className="w-6 h-6" />
               </span>
@@ -218,13 +215,13 @@ export function AppCard({
                   </h3>
                 )}
                 {app.category?.trim() && (
-                  <span className="text-xs font-medium text-neutral-500 block truncate mt-0.5">
+                  <span className="text-xs font-medium text-neutral-600 block truncate mt-0.5">
                     {app.category}
                   </span>
                 )}
               </div>
             )}
-          </div>
+          </Link>
 
           {app.shortDescription?.trim() && (
             <p className="text-sm sm:text-[15px] text-neutral-600 leading-relaxed">
@@ -351,6 +348,8 @@ export function AppsShowcaseSection({
         <div className="flex flex-wrap items-center gap-4 shrink-0">
           <Link
             to="/apps"
+            onMouseEnter={() => prefetchRoute('/apps')}
+            onFocus={() => prefetchRoute('/apps')}
             className="group inline-flex items-center gap-1.5 font-display text-sm font-semibold text-[#7c3aed] hover:text-[#f58a4f] transition-colors whitespace-nowrap shrink-0"
           >
             <span>View all apps</span>

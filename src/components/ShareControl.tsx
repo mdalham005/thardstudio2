@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Check, Copy, Mail, Share2 } from 'lucide-react';
+import { isSafeHref } from '../lib/safeUrl.ts';
 
 interface ShareControlProps {
   title: string;
@@ -11,11 +12,15 @@ interface ShareControlProps {
 }
 
 function getShareUrl(explicitUrl?: string): string {
-  if (typeof window === 'undefined') return explicitUrl || '';
+  if (typeof window === 'undefined') return explicitUrl && isSafeHref(explicitUrl) ? explicitUrl : '';
   if (!explicitUrl) return window.location.href;
-  if (/^https?:\/\//i.test(explicitUrl)) return explicitUrl;
+  const trimmed = explicitUrl.trim();
+  if (!isSafeHref(trimmed) || trimmed.startsWith('#') || trimmed.toLowerCase().startsWith('mailto:')) {
+    return window.location.href;
+  }
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
   try {
-    return new URL(explicitUrl.startsWith('/') ? explicitUrl : `/${explicitUrl}`, window.location.origin).toString();
+    return new URL(trimmed.startsWith('/') ? trimmed : `/${trimmed}`, window.location.origin).toString();
   } catch {
     return window.location.href;
   }

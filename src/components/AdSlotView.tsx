@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { AdPostBlock } from '../lib/postBlocks.ts';
+import { isSafeHref } from '../lib/safeUrl.ts';
 import type { AdPlacementType, AdUnitItem } from '../types/ads.ts';
 
 type PublicAdUnit = Omit<AdUnitItem, 'notes' | 'createdAt' | 'updatedAt'>;
@@ -108,6 +109,29 @@ function sendAdEvent(adUnitKey: string, eventType: 'impression' | 'click'): void
   }).catch(() => {});
 }
 
+const AT_OPTIONS_OR_DOC_WRITE_RE = /\batOptions\s*=|\bdocument\.write\s*\(/i;
+const EXTERNAL_SCRIPT_RE = /<script[^>]+src=/i;
+
+function isIsolatedScriptTag(code: string): boolean {
+  return AT_OPTIONS_OR_DOC_WRITE_RE.test(code || '');
+}
+
+function hasExternalScriptTag(code: string): boolean {
+  return EXTERNAL_SCRIPT_RE.test(code || '');
+}
+
+function detectAtOptionsDimensions(code: string): { width?: number; height?: number } {
+  if (!code || !/\batOptions\s*=/i.test(code)) return {};
+  const wMatch = code.match(/['"]?width['"]?\s*:\s*(\d{2,4})/i);
+  const hMatch = code.match(/['"]?height['"]?\s*:\s*(\d{2,4})/i);
+  const width = wMatch ? Number(wMatch[1]) : undefined;
+  const height = hMatch ? Number(hMatch[1]) : undefined;
+  return {
+    width: width && width >= 40 && width <= 2000 ? width : undefined,
+    height: height && height >= 40 && height <= 1200 ? height : undefined,
+  };
+}
+
 function buildSandboxedSrcDoc(rawCode: string, minHeight: number): string {
   const safeMin = Math.max(40, Math.min(1200, minHeight || 90));
   return `<!doctype html>
@@ -115,20 +139,22 @@ function buildSandboxedSrcDoc(rawCode: string, minHeight: number): string {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'none';" />
 <style>
   html, body {
     margin: 0;
     padding: 0;
     background: transparent;
     font-family: system-ui, -apple-system, sans-serif;
-    overflow-x: hidden;
+    overflow: hidden;
     display: flex;
     justify-content: center;
     align-items: center;
     min-height: ${safeMin}px;
   }
-  img, iframe, video { max-width: 100%; height: auto; }
-  .ad-root { width: 100%; display: flex; justify-content: center; align-items: center; }
+  img, video { max-width: 100%; height: auto; }
+  iframe { max-width: 100%; border: 0; border-radius: 0; display: block; }
+  .ad-root { width: 100%; display: flex; justify-content: center; align-items: center; overflow: visible; }
 </style>
 </head>
 <body>
@@ -137,7 +163,9 @@ function buildSandboxedSrcDoc(rawCode: string, minHeight: number): string {
   (function () {
     function sendHeight() {
       var root = document.getElementById('ad-root') || document.body;
-      var h = Math.max(root.scrollHeight, document.documentElement.scrollHeight, ${safeMin});
+      var innerFrame = root.querySelector('iframe');
+      var frameH = innerFrame ? (Number(innerFrame.getAttribute('height')) || innerFrame.offsetHeight || 0) : 0;
+      var h = Math.max(frameH, root.offsetHeight, root.scrollHeight, ${safeMin});
       if (h > 0 && h <= 1600) {
         parent.postMessage({ type: 'thard-ad-height', height: Math.ceil(h) }, '*');
       }
@@ -151,6 +179,7 @@ function buildSandboxedSrcDoc(rawCode: string, minHeight: number): string {
     window.addEventListener('load', sendHeight);
     setTimeout(sendHeight, 300);
     setTimeout(sendHeight, 1200);
+    setTimeout(sendHeight, 2500);
     if (window.ResizeObserver) {
       new ResizeObserver(sendHeight).observe(document.body);
     }
@@ -166,17 +195,42 @@ function DirectAdMount({ code, onAdClick }: { code: string; onAdClick?: () => vo
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    el.innerHTML = '';
+    el.replaceChildren();
 
     // Mount admin-authored Ads Manager snippet and clone <script> nodes so networks like AdSense execute.
     const template = document.createElement('template');
     template.innerHTML = code;
     const fragment = template.content.cloneNode(true) as DocumentFragment;
+    const allElements = Array.from(fragment.querySelectorAll('*'));
+    for (const node of allElements) {
+      for (const attr of Array.from(node.attributes)) {
+        const attrName = attr.name.toLowerCase();
+        if (attrName.startsWith('on') || attrName === 'srcdoc') {
+          node.removeAttribute(attr.name);
+          continue;
+        }
+        if (
+          (attrName === 'href' ||
+            attrName === 'src' ||
+            attrName === 'action' ||
+            attrName === 'formaction' ||
+            attrName === 'xlink:href') &&
+          attr.value.trim() &&
+          !isSafeHref(attr.value)
+        ) {
+          node.removeAttribute(attr.name);
+        }
+      }
+    }
+
     const scripts = Array.from(fragment.querySelectorAll('script'));
 
     for (const oldScript of scripts) {
       const replacement = document.createElement('script');
       for (const attr of Array.from(oldScript.attributes)) {
+        if (attr.name.toLowerCase() === 'src' && !isSafeHref(attr.value)) {
+          continue;
+        }
         replacement.setAttribute(attr.name, attr.value);
       }
       if (oldScript.textContent) {
@@ -188,7 +242,7 @@ function DirectAdMount({ code, onAdClick }: { code: string; onAdClick?: () => vo
     el.appendChild(fragment);
 
     return () => {
-      el.innerHTML = '';
+      el.replaceChildren();
     };
   }, [code]);
 
@@ -201,7 +255,7 @@ function DirectAdMount({ code, onAdClick }: { code: string; onAdClick?: () => vo
           onAdClick?.();
         }
       }}
-      className="w-full flex justify-center overflow-hidden"
+      className="w-full flex justify-center overflow-visible"
     />
   );
 }
@@ -228,10 +282,43 @@ export function AdUnitRenderer({
   const impressionSentRef = useRef(false);
   const lastClickAtRef = useRef(0);
   const pointerInsideRef = useRef(false);
+  const isAtOptions = useMemo(() => isIsolatedScriptTag(unit.code), [unit.code]);
+  const hasExternalScript = useMemo(() => hasExternalScriptTag(unit.code), [unit.code]);
+  const atDims = useMemo(() => detectAtOptionsDimensions(unit.code), [unit.code]);
   const shouldTrack = trackEvents && !forceSandbox && !ignoreDeviceTarget;
-  const effectiveRenderMode = forceSandbox ? 'iframe' : unit.renderMode;
-  const baseHeight = Math.max(90, unit.minHeight || 90);
+  const effectiveRenderMode = forceSandbox || isAtOptions ? 'iframe' : unit.renderMode;
+  const useLiveFrameUrl =
+    !forceSandbox &&
+    effectiveRenderMode === 'iframe' &&
+    (isAtOptions || hasExternalScript) &&
+    Boolean(unit.key);
+  const baseHeight = Math.max(40, unit.minHeight > 0 ? unit.minHeight : atDims.height || 90);
   const [iframeHeight, setIframeHeight] = useState<number>(baseHeight);
+  const eagerRender = forceSandbox || ignoreDeviceTarget;
+  const [shouldRenderCreative, setShouldRenderCreative] = useState<boolean>(eagerRender);
+
+  useEffect(() => {
+    if (eagerRender) {
+      setShouldRenderCreative(true);
+      return;
+    }
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setShouldRenderCreative(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setShouldRenderCreative(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '350px 0px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [eagerRender, unit.key]);
 
   const recordClick = () => {
     if (!shouldTrack) return;
@@ -290,14 +377,18 @@ export function AdUnitRenderer({
   }, [shouldTrack, effectiveRenderMode, unit.key]);
 
   const srcDoc = useMemo(
-    () => (effectiveRenderMode === 'iframe' ? buildSandboxedSrcDoc(unit.code, unit.minHeight) : ''),
-    [unit.code, unit.minHeight, effectiveRenderMode],
+    () =>
+      effectiveRenderMode === 'iframe' && !useLiveFrameUrl
+        ? buildSandboxedSrcDoc(unit.code, baseHeight)
+        : '',
+    [unit.code, baseHeight, effectiveRenderMode, useLiveFrameUrl],
   );
 
   useEffect(() => {
     if (effectiveRenderMode !== 'iframe') return;
     const onMessage = (event: MessageEvent) => {
       if (event.source !== iframeRef.current?.contentWindow) return;
+      if (event.origin !== 'null' && event.origin !== window.location.origin) return;
       const data = event.data as { type?: string; height?: number } | null;
       if (data?.type === 'thard-ad-height' && typeof data.height === 'number') {
         const clamped = Math.max(40, Math.min(1600, Math.ceil(data.height)));
@@ -325,8 +416,10 @@ export function AdUnitRenderer({
     effectiveAlign === 'full'
       ? '100%'
       : unit.maxWidth > 0
-        ? `${unit.maxWidth}px`
-        : '100%';
+        ? `${Math.max(unit.maxWidth, atDims.width || 0)}px`
+        : atDims.width
+          ? `${atDims.width}px`
+          : '100%';
 
   const deviceClass = ignoreDeviceTarget
     ? ''
@@ -353,25 +446,38 @@ export function AdUnitRenderer({
     >
       <div className={`w-full ${alignClass}`} style={{ maxWidth: maxWidthStyle }}>
         {showLabel && (
-          <div className="text-[10px] font-semibold uppercase tracking-widest text-neutral-400 text-center mb-1.5 select-none">
+          <div className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500 text-center mb-1.5 select-none">
             {unit.label || 'Advertisement'}
           </div>
         )}
         <div
-          style={{ minHeight: unit.minHeight > 0 ? `${unit.minHeight}px` : undefined }}
-          className="w-full overflow-hidden rounded-xl"
+          style={{ minHeight: unit.minHeight > 0 ? `${unit.minHeight}px` : `${baseHeight}px` }}
+          className="w-full overflow-visible rounded-none"
         >
-          {effectiveRenderMode === 'iframe' ? (
-            <iframe
-              ref={iframeRef}
-              title={unit.label || unit.name || 'Advertisement'}
-              srcDoc={srcDoc}
-              sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
-              referrerPolicy="no-referrer-when-downgrade"
-              loading="lazy"
-              scrolling="no"
-              style={{ width: '100%', height: `${iframeHeight}px`, border: '0', display: 'block' }}
-            />
+          {!shouldRenderCreative ? null : effectiveRenderMode === 'iframe' ? (
+            useLiveFrameUrl ? (
+              <iframe
+                ref={iframeRef}
+                title={unit.label || unit.name || 'Advertisement'}
+                src={`/api/public/ads/frame/${encodeURIComponent(unit.key)}`}
+                sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms"
+                referrerPolicy="no-referrer-when-downgrade"
+                loading="lazy"
+                scrolling="no"
+                style={{ width: '100%', height: `${iframeHeight}px`, border: '0', display: 'block' }}
+              />
+            ) : (
+              <iframe
+                ref={iframeRef}
+                title={unit.label || unit.name || 'Advertisement'}
+                srcDoc={srcDoc}
+                sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+                referrerPolicy="no-referrer-when-downgrade"
+                loading="lazy"
+                scrolling="no"
+                style={{ width: '100%', height: `${iframeHeight}px`, border: '0', display: 'block' }}
+              />
+            )
           ) : (
             <DirectAdMount code={unit.code} onAdClick={recordClick} />
           )}

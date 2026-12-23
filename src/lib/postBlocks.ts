@@ -738,8 +738,8 @@ export function normalizePostMeta(
 
   return {
     coverAlt: typeof raw?.coverAlt === 'string' ? raw.coverAlt.trim().slice(0, 220) : '',
-    labels: normalizeStringList(raw?.labels, 10),
-    seoTags: normalizeStringList(raw?.seoTags, 20),
+    labels: normalizeStringList(raw?.labels, 14),
+    seoTags: normalizeStringList(raw?.seoTags, 25),
     canonicalUrl: typeof raw?.canonicalUrl === 'string' ? raw.canonicalUrl.trim().slice(0, 300) : '',
     noIndex: Boolean(raw?.noIndex),
     showLabelsPublic: Boolean(raw?.showLabelsPublic),

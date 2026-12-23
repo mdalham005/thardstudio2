@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownUp,
@@ -66,18 +66,64 @@ export function AdAnalyticsTab() {
   const [pageSort, setPageSort] = useState<PageSortField>('impressions');
   const [pageAsc, setPageAsc] = useState(false);
 
+  const mountedRef = useRef(true);
+  const fetchAbortRef = useRef<AbortController | null>(null);
+  const fetchSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      fetchAbortRef.current?.abort();
+    };
+  }, []);
+
   const loadAnalytics = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+    fetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+    const seq = ++fetchSeqRef.current;
+
+    if (mountedRef.current) {
+      setLoading(true);
+      setError(null);
+    }
     try {
-      const res = await authFetch(`/api/admin/ads/analytics?range=${range}`);
+      const res = await authFetch(`/api/admin/ads/analytics?range=${range}`, {
+        signal: controller.signal,
+      });
+      if (!mountedRef.current || seq !== fetchSeqRef.current) return;
       if (!res.ok) throw new Error('Failed to load ad analytics');
-      const json = (await res.json()) as AdAnalyticsResponse;
-      setData(json);
+      const raw = (await res.json().catch(() => null)) as Partial<AdAnalyticsResponse> | null;
+      if (!mountedRef.current || seq !== fetchSeqRef.current) return;
+      if (!raw || typeof raw !== 'object') {
+        throw new Error('Unexpected analytics response');
+      }
+      setData({
+        range: raw.range || range,
+        totals: {
+          impressions: Number(raw.totals?.impressions) || 0,
+          clicks: Number(raw.totals?.clicks) || 0,
+          ctr: Number.isFinite(Number(raw.totals?.ctr)) ? Number(raw.totals?.ctr) : 0,
+          desktopImpressions: Number(raw.totals?.desktopImpressions) || 0,
+          mobileImpressions: Number(raw.totals?.mobileImpressions) || 0,
+          desktopClicks: Number(raw.totals?.desktopClicks) || 0,
+          mobileClicks: Number(raw.totals?.mobileClicks) || 0,
+          trackedUnits: Number(raw.totals?.trackedUnits) || 0,
+        },
+        byUnit: Array.isArray(raw.byUnit) ? raw.byUnit : [],
+        byPage: Array.isArray(raw.byPage) ? raw.byPage : [],
+        byDay: Array.isArray(raw.byDay) ? raw.byDay : [],
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load ad analytics');
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (mountedRef.current && seq === fetchSeqRef.current) {
+        setError(err instanceof Error ? err.message : 'Failed to load ad analytics');
+      }
     } finally {
-      setLoading(false);
+      if (mountedRef.current && seq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [authFetch, range]);
 
@@ -92,6 +138,7 @@ export function AdAnalyticsTab() {
   }, [confirmClear]);
 
   const handleClear = async () => {
+    if (clearing) return;
     if (!confirmClear) {
       setConfirmClear(true);
       return;
@@ -102,13 +149,16 @@ export function AdAnalyticsTab() {
     try {
       const res = await authFetch('/api/admin/ads/analytics', { method: 'DELETE' });
       if (!res.ok) throw new Error('Failed to reset analytics');
+      if (!mountedRef.current) return;
       setConfirmClear(false);
       setBanner('Cleared recorded ad impressions and clicks.');
       await loadAnalytics();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to reset analytics');
+      if (mountedRef.current) {
+        setError(err instanceof Error ? err.message : 'Failed to reset analytics');
+      }
     } finally {
-      setClearing(false);
+      if (mountedRef.current) setClearing(false);
     }
   };
 
@@ -259,14 +309,14 @@ export function AdAnalyticsTab() {
     const list = (data?.byUnit || []).filter(
       (row) =>
         !q ||
-        row.name.toLowerCase().includes(q) ||
-        row.key.toLowerCase().includes(q) ||
-        row.adType.toLowerCase().includes(q),
+        (row.name || '').toLowerCase().includes(q) ||
+        (row.key || '').toLowerCase().includes(q) ||
+        (row.adType || '').toLowerCase().includes(q),
     );
     const dir = unitAsc ? 1 : -1;
     return [...list].sort((a, b) => {
-      if (unitSort === 'name') return a.name.localeCompare(b.name) * dir;
-      return (a[unitSort] - b[unitSort]) * dir;
+      if (unitSort === 'name') return (a.name || '').localeCompare(b.name || '') * dir;
+      return ((Number(a[unitSort]) || 0) - (Number(b[unitSort]) || 0)) * dir;
     });
   }, [data?.byUnit, unitSearch, unitSort, unitAsc]);
 
@@ -276,12 +326,14 @@ export function AdAnalyticsTab() {
       if (pageTypeFilter !== 'all' && row.pageType !== pageTypeFilter) return false;
       if (!q) return true;
       return (
-        row.title.toLowerCase().includes(q) ||
-        row.pagePath.toLowerCase().includes(q)
+        (row.title || '').toLowerCase().includes(q) ||
+        (row.pagePath || '').toLowerCase().includes(q)
       );
     });
     const dir = pageAsc ? 1 : -1;
-    return [...list].sort((a, b) => (a[pageSort] - b[pageSort]) * dir);
+    return [...list].sort(
+      (a, b) => ((Number(a[pageSort]) || 0) - (Number(b[pageSort]) || 0)) * dir,
+    );
   }, [data?.byPage, pageSearch, pageTypeFilter, pageSort, pageAsc]);
 
   const toggleUnitSort = (field: UnitSortField) => {
@@ -541,12 +593,12 @@ export function AdAnalyticsTab() {
                 );
               })}
             </div>
-            <div className="min-w-[420px] flex justify-between text-[10px] font-mono text-neutral-400 mt-1.5">
-              <span>{formatShortDate(data.byDay[0].date)}</span>
+            <div className="min-w-[420px] flex justify-between text-[10px] font-mono text-neutral-600 mt-1.5">
+              <span>{formatShortDate(data.byDay[0]?.date || '')}</span>
               {data.byDay.length > 2 && (
-                <span>{formatShortDate(data.byDay[Math.floor(data.byDay.length / 2)].date)}</span>
+                <span>{formatShortDate(data.byDay[Math.floor(data.byDay.length / 2)]?.date || '')}</span>
               )}
-              <span>{formatShortDate(data.byDay[data.byDay.length - 1].date)}</span>
+              <span>{formatShortDate(data.byDay[data.byDay.length - 1]?.date || '')}</span>
             </div>
           </div>
         )}

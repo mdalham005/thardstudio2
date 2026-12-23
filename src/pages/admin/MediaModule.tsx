@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, Image as ImageIcon, Loader2, Search, Trash2, Upload, X } from 'lucide-react';
+import { Check, Copy, Image as ImageIcon, Loader2, Search, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { ShimmerBar } from '../../components/LoadingSkeleton.tsx';
 import { ResilientImage } from '../../components/ResilientImage.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 import type { MediaItem } from '../../types/cms.ts';
@@ -23,6 +24,8 @@ export function MediaModule({
   const [uploading, setUploading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [altText, setAltText] = useState('');
+  const [autoAltOnUpload, setAutoAltOnUpload] = useState(true);
+  const [altBusyId, setAltBusyId] = useState<number | 'draft' | null>(null);
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -71,6 +74,67 @@ export function MediaModule({
     );
   }, [items, query]);
 
+  const generateAiAltForFile = async (filename: string, url?: string, contextHint?: string): Promise<string | null> => {
+    try {
+      const res = await authFetch('/api/admin/ai/image-alt/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          postTitle: contextHint || filename.replace(/\.[^.]+$/, '') || 'Media asset',
+          useAi: true,
+          images: [
+            {
+              key: 'media',
+              imageUrl: url || '',
+              filename,
+              contextHeading: contextHint || '',
+            },
+          ],
+        }),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      const generated = data?.results?.[0]?.altText;
+      return typeof generated === 'string' && generated.trim() ? generated.trim() : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const handleGenerateDraftAlt = async () => {
+    setAltBusyId('draft');
+    setError(null);
+    const hint = altText.trim() || 'editorial website visual';
+    const generated = await generateAiAltForFile(hint, '', hint);
+    if (generated) {
+      setAltText(generated);
+    } else {
+      setError('Could not generate AI alt text right now.');
+    }
+    setAltBusyId(null);
+  };
+
+  const handleGenerateItemAlt = async (item: MediaItem) => {
+    setAltBusyId(item.id);
+    setError(null);
+    try {
+      const generated = await generateAiAltForFile(item.filename, item.url, item.altText || undefined);
+      if (!generated) throw new Error('Could not generate AI alt text');
+      const res = await authFetch(`/api/admin/media/${item.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ altText: generated }),
+      });
+      if (!res.ok) throw new Error('Failed to save generated alt text');
+      const updated = await res.json();
+      setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, altText: updated.altText } : it)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to generate alt text');
+    } finally {
+      setAltBusyId(null);
+    }
+  };
+
   const uploadFile = async (file: File) => {
     const allowedTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
     if (!allowedTypes.includes(file.type)) {
@@ -91,13 +155,21 @@ export function MediaModule({
         reader.readAsDataURL(file);
       });
 
+      let resolvedAlt = altText.trim();
+      if (!resolvedAlt && autoAltOnUpload) {
+        resolvedAlt = (await generateAiAltForFile(file.name)) || '';
+      }
+      if (!resolvedAlt) {
+        resolvedAlt = file.name.replace(/\.[^.]+$/, '');
+      }
+
       const res = await authFetch('/api/admin/media', {
         method: 'POST',
         body: JSON.stringify({
           filename: file.name,
           mimeType: file.type,
           dataBase64: base64,
-          altText: altText.trim() || file.name.replace(/\.[^.]+$/, ''),
+          altText: resolvedAlt,
         }),
       });
       const json = await res.json();
@@ -173,15 +245,41 @@ export function MediaModule({
         }`}
       >
         <div className="flex-1 space-y-1.5">
-          <label htmlFor="media-alt" className="block text-xs font-semibold text-neutral-800">
-            Image alt description (optional — or drag &amp; drop a file here)
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="media-alt" className="text-xs font-semibold text-neutral-800">
+              Image alt description (optional — or drag &amp; drop a file here)
+            </label>
+            <div className="flex items-center gap-3">
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-neutral-600 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoAltOnUpload}
+                  onChange={(e) => setAutoAltOnUpload(e.target.checked)}
+                  className="accent-[#7c3aed]"
+                />
+                <span>Auto AI Alt when blank</span>
+              </label>
+              <button
+                type="button"
+                disabled={altBusyId === 'draft'}
+                onClick={() => void handleGenerateDraftAlt()}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7c3aed] hover:underline disabled:opacity-50 cursor-pointer"
+              >
+                {altBusyId === 'draft' ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3 h-3" />
+                )}
+                <span>AI Suggest</span>
+              </button>
+            </div>
+          </div>
           <input
             id="media-alt"
             type="text"
             value={altText}
             onChange={(e) => setAltText(e.target.value)}
-            placeholder="Describe image for accessibility & SEO"
+            placeholder="Leave blank for Auto AI Alt on upload, or describe manually"
             className="w-full px-3.5 py-2 rounded-xl border border-neutral-200 bg-white text-sm focus:border-[#7c3aed] outline-none"
           />
           <p className="text-[11px] text-neutral-500">PNG, JPG, WEBP, or GIF · max 5 MB</p>
@@ -235,9 +333,15 @@ export function MediaModule({
       )}
 
       {loading ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 animate-pulse">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="aspect-[4/3] rounded-2xl bg-neutral-100" />
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4" aria-busy="true">
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+            <div key={i} className="skeleton-card rounded-2xl overflow-hidden">
+              <ShimmerBar className="aspect-[4/3] w-full rounded-none border-0 border-b border-slate-200" />
+              <div className="p-3 space-y-2">
+                <ShimmerBar className="h-3.5 w-3/4 rounded-md" />
+                <ShimmerBar className="h-3 w-1/2 rounded-md" />
+              </div>
+            </div>
           ))}
         </div>
       ) : filteredItems.length === 0 ? (
@@ -265,6 +369,8 @@ export function MediaModule({
                   <ResilientImage
                     src={item.url}
                     alt={item.altText}
+                    width={400}
+                    height={300}
                     className="w-full h-full object-cover"
                     fallbackClassName="w-full h-full"
                   />
@@ -279,7 +385,7 @@ export function MediaModule({
                       {sizeLabel ? ` · ${sizeLabel}` : ''}
                     </div>
                   </div>
-                  <div className="flex items-center justify-between gap-2 pt-1">
+                  <div className="flex items-center justify-between gap-1.5 pt-1">
                     {onSelect ? (
                       <button
                         type="button"
@@ -289,23 +395,39 @@ export function MediaModule({
                         Use image
                       </button>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => copyUrl(item.id, item.url)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-neutral-200 text-xs font-medium text-neutral-700 hover:bg-neutral-50 cursor-pointer"
-                      >
-                        {copiedId === item.id ? (
-                          <>
-                            <Check className="w-3.5 h-3.5 text-emerald-600" />
-                            <span>Copied</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5" />
-                            <span>Copy URL</span>
-                          </>
-                        )}
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => copyUrl(item.id, item.url)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-neutral-200 text-xs font-medium text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                        >
+                          {copiedId === item.id ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>Copy URL</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={altBusyId === item.id}
+                          onClick={() => void handleGenerateItemAlt(item)}
+                          title="Generate & save AI alt text"
+                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-neutral-200 text-xs font-medium text-[#7c3aed] hover:bg-violet-50 disabled:opacity-50 cursor-pointer"
+                        >
+                          {altBusyId === item.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Sparkles className="w-3.5 h-3.5" />
+                          )}
+                          <span>AI Alt</span>
+                        </button>
+                      </div>
                     )}
 
                     {user?.role === 'admin' && !onSelect && (

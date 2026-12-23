@@ -1,29 +1,47 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { PublicPageSkeleton } from './components/LoadingSkeleton.tsx';
 import { AuthProvider } from './lib/authContext.tsx';
-import { AboutPage } from './pages/AboutPage.tsx';
-import { AppDetailPage } from './pages/AppDetailPage.tsx';
-import { AppLegalPage } from './pages/AppLegalPage.tsx';
-import { AppsPage } from './pages/AppsPage.tsx';
-import { BlogDetailPage } from './pages/BlogDetailPage.tsx';
-import { BlogListPage } from './pages/BlogListPage.tsx';
-import { ChangelogPage } from './pages/ChangelogPage.tsx';
-import { CustomPageView } from './pages/CustomPageView.tsx';
+import { scheduleIdleRoutePrefetch } from './lib/routePrefetch.ts';
 import { HomePage } from './pages/HomePage.tsx';
-import { NotFoundPage } from './pages/NotFoundPage.tsx';
-import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage.tsx';
 
+const AboutPage = lazy(() =>
+  import('./pages/AboutPage.tsx').then((m) => ({ default: m.AboutPage })),
+);
+const AppDetailPage = lazy(() =>
+  import('./pages/AppDetailPage.tsx').then((m) => ({ default: m.AppDetailPage })),
+);
+const AppLegalPage = lazy(() =>
+  import('./pages/AppLegalPage.tsx').then((m) => ({ default: m.AppLegalPage })),
+);
+const AppsPage = lazy(() =>
+  import('./pages/AppsPage.tsx').then((m) => ({ default: m.AppsPage })),
+);
+const BlogDetailPage = lazy(() =>
+  import('./pages/BlogDetailPage.tsx').then((m) => ({ default: m.BlogDetailPage })),
+);
+const BlogListPage = lazy(() =>
+  import('./pages/BlogListPage.tsx').then((m) => ({ default: m.BlogListPage })),
+);
+const ChangelogPage = lazy(() =>
+  import('./pages/ChangelogPage.tsx').then((m) => ({ default: m.ChangelogPage })),
+);
+const CustomPageView = lazy(() =>
+  import('./pages/CustomPageView.tsx').then((m) => ({ default: m.CustomPageView })),
+);
+const NotFoundPage = lazy(() =>
+  import('./pages/NotFoundPage.tsx').then((m) => ({ default: m.NotFoundPage })),
+);
+const PrivacyPolicyPage = lazy(() =>
+  import('./pages/PrivacyPolicyPage.tsx').then((m) => ({ default: m.PrivacyPolicyPage })),
+);
 const AdminLayout = lazy(() =>
   import('./pages/admin/AdminLayout.tsx').then((m) => ({ default: m.AdminLayout })),
 );
 
-function AdminLoadingFallback() {
-  return (
-    <div className="min-h-dvh bg-neutral-50 flex items-center justify-center">
-      <div className="w-8 h-8 rounded-full border-2 border-[#7c3aed] border-t-transparent animate-spin" />
-    </div>
-  );
+function RouteLoadingFallback() {
+  return <PublicPageSkeleton variant="listing" />;
 }
 
 function ScrollToTop() {
@@ -33,6 +51,12 @@ function ScrollToTop() {
       window.scrollTo(0, 0);
     }
   }, [pathname, hash]);
+
+  useEffect(() => {
+    if (pathname.startsWith('/admin')) return;
+    return scheduleIdleRoutePrefetch(['/apps', '/blog', '/about']);
+  }, [pathname]);
+
   return null;
 }
 
@@ -41,32 +65,27 @@ export default function App() {
     <ErrorBoundary>
       <AuthProvider>
         <BrowserRouter>
-        <ScrollToTop />
-        <Routes>
-          <Route path="/" element={<HomePage />} />
-          <Route path="/apps" element={<AppsPage />} />
-          <Route path="/apps/:slug" element={<AppDetailPage />} />
-          <Route path="/apps/:slug/:legalSlug" element={<AppLegalPage />} />
-          <Route path="/changelog" element={<ChangelogPage />} />
-          <Route path="/about" element={<AboutPage />} />
-          <Route path="/about-us" element={<Navigate to="/about" replace />} />
-          <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
-          <Route path="/privacy" element={<Navigate to="/privacy-policy" replace />} />
-          <Route path="/blog" element={<BlogListPage />} />
-          <Route path="/blog/:slug" element={<BlogDetailPage />} />
-          <Route
-            path="/admin"
-            element={
-              <Suspense fallback={<AdminLoadingFallback />}>
-                <AdminLayout />
-              </Suspense>
-            }
-          />
-          <Route path="/404" element={<NotFoundPage />} />
-          <Route path="/:slug" element={<CustomPageView />} />
-          <Route path="/:pageSlug/:slug" element={<BlogDetailPage />} />
-          <Route path="*" element={<NotFoundPage />} />
-        </Routes>
+          <ScrollToTop />
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <Routes>
+              <Route path="/" element={<HomePage />} />
+              <Route path="/apps" element={<AppsPage />} />
+              <Route path="/apps/:slug" element={<AppDetailPage />} />
+              <Route path="/apps/:slug/:legalSlug" element={<AppLegalPage />} />
+              <Route path="/changelog" element={<ChangelogPage />} />
+              <Route path="/about" element={<AboutPage />} />
+              <Route path="/about-us" element={<Navigate to="/about" replace />} />
+              <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
+              <Route path="/privacy" element={<Navigate to="/privacy-policy" replace />} />
+              <Route path="/blog" element={<BlogListPage />} />
+              <Route path="/blog/:slug" element={<BlogDetailPage />} />
+              <Route path="/admin" element={<AdminLayout />} />
+              <Route path="/404" element={<NotFoundPage />} />
+              <Route path="/:slug" element={<CustomPageView />} />
+              <Route path="/:pageSlug/:slug" element={<BlogDetailPage />} />
+              <Route path="*" element={<NotFoundPage />} />
+            </Routes>
+          </Suspense>
         </BrowserRouter>
       </AuthProvider>
     </ErrorBoundary>

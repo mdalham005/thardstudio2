@@ -8,6 +8,7 @@ import {
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
+import { AdminModuleSkeleton } from '../../../components/LoadingSkeleton.tsx';
 import { useAuth } from '../../../lib/authContext.tsx';
 import type { SecurityAlertItem, WebsiteHealthReportItem } from '../../../types/ai.ts';
 
@@ -74,7 +75,7 @@ export function SecurityMonitorModule() {
   };
 
   if (loading) {
-    return <div className="h-64 rounded-2xl bg-neutral-200/50 animate-pulse" />;
+    return <AdminModuleSkeleton variant="dashboard" />;
   }
 
   const secChecks = (latest?.checksJson || []).filter((c) => c.category === 'security');

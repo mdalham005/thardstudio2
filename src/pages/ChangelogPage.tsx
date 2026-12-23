@@ -5,7 +5,10 @@ import { resolveAppDetailHref } from '../components/AppsShowcaseSection.tsx';
 import { HorizontalScrollStrip } from '../components/HorizontalScrollStrip.tsx';
 import { DynamicIcon } from '../components/Icons.tsx';
 import { RichMarkdown } from '../components/RichContent.tsx';
+import { PublicPageSkeleton } from '../components/LoadingSkeleton.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
+import { optimizeAppIconUrl } from '../lib/imageUrl.ts';
+import { getPublicSiteData, peekPublicSiteData } from '../lib/publicSiteCache.ts';
 import { applySeoHead } from '../lib/seoHead.ts';
 import { buildWebPageBreadcrumbJsonLdGraph } from '../lib/structuredData.ts';
 import { trackPublicVisit } from '../lib/trackVisit.ts';
@@ -13,7 +16,6 @@ import type {
   AppChangelogItem,
   AppItem,
   CustomPage,
-  PublicSiteData,
   SiteSettings,
 } from '../types/cms.ts';
 
@@ -23,57 +25,64 @@ interface UnifiedReleaseEntry {
 }
 
 export function ChangelogPage() {
-  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(null);
-  const [customPages, setCustomPages] = useState<CustomPage[]>([]);
-  const [apps, setApps] = useState<AppItem[]>([]);
+  const [initialData] = useState(() => peekPublicSiteData());
+  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(() => initialData?.siteSettings ?? null);
+  const [customPages, setCustomPages] = useState<CustomPage[]>(() => initialData?.customPages || []);
+  const [apps, setApps] = useState<AppItem[]>(() => initialData?.apps || []);
   const [selectedSlug, setSelectedSlug] = useState<string>('all');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
 
-  const loadChangelog = useCallback(async () => {
+  const applyPayload = useCallback((d: NonNullable<typeof initialData>) => {
+    setSiteSettings(d.siteSettings);
+    setCustomPages(d.customPages || []);
+    setApps(d.apps || []);
+    const title = `App Changelogs — ${d.siteSettings.brandName}`;
+    const description = `Release history, version notes, and updates across ${d.siteSettings.brandName} apps.`;
+    const origin = window.location.origin;
+    applySeoHead({
+      title,
+      description,
+      image: d.siteSettings.logoUrl || undefined,
+      imageAlt: title,
+      url: '/changelog',
+      type: 'website',
+      siteName: d.siteSettings.brandName,
+      jsonLd: buildWebPageBreadcrumbJsonLdGraph({
+        origin,
+        siteName: d.siteSettings.brandName,
+        title,
+        description,
+        pageUrl: `${origin}/changelog`,
+        crumbs: [
+          { name: d.siteSettings.brandName, url: `${origin}/` },
+          { name: 'Changelog', url: `${origin}/changelog` },
+        ],
+      }),
+    });
+  }, []);
+
+  const loadChangelog = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/public/site');
-      if (!res.ok) throw new Error('Unable to load changelogs');
-      const d = (await res.json()) as PublicSiteData;
-      setSiteSettings(d.siteSettings);
-      setCustomPages(d.customPages || []);
-      setApps(d.apps || []);
-      const title = `App Changelogs — ${d.siteSettings.brandName}`;
-      const description = `Release history, version notes, and updates across ${d.siteSettings.brandName} apps.`;
-      const origin = window.location.origin;
-      applySeoHead({
-        title,
-        description,
-        image: d.siteSettings.logoUrl || undefined,
-        imageAlt: title,
-        url: '/changelog',
-        type: 'website',
-        siteName: d.siteSettings.brandName,
-        jsonLd: buildWebPageBreadcrumbJsonLdGraph({
-          origin,
-          siteName: d.siteSettings.brandName,
-          title,
-          description,
-          pageUrl: `${origin}/changelog`,
-          crumbs: [
-            { name: d.siteSettings.brandName, url: `${origin}/` },
-            { name: 'Changelog', url: `${origin}/changelog` },
-          ],
-        }),
-      });
+      const d = await getPublicSiteData(forceRefresh);
+      applyPayload(d);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applyPayload]);
 
   useEffect(() => {
-    loadChangelog();
+    if (initialData) {
+      applyPayload(initialData);
+    } else {
+      void loadChangelog();
+    }
     trackPublicVisit('/changelog');
-  }, [loadChangelog]);
+  }, [initialData, applyPayload, loadChangelog]);
 
   const appsWithChangelogs = useMemo(
     () =>
@@ -103,15 +112,7 @@ export function ChangelogPage() {
   }, [appsWithChangelogs, selectedSlug]);
 
   if (loading && !siteSettings) {
-    return (
-      <div className="min-h-screen bg-white w-full py-10 px-6 sm:px-10 lg:px-14">
-        <div className="max-w-4xl mx-auto animate-pulse space-y-6">
-          <div className="h-10 bg-neutral-100 rounded-xl w-48" />
-          <div className="h-44 bg-[#fff0ea] rounded-2xl" />
-          <div className="h-48 bg-neutral-100 rounded-2xl" />
-        </div>
-      </div>
-    );
+    return <PublicPageSkeleton variant="legal" />;
   }
 
   if (error || !siteSettings) {
@@ -223,8 +224,10 @@ export function ChangelogPage() {
                       <Link to={appHref} className="inline-flex items-center gap-3 group min-w-0">
                         {app.iconUrl ? (
                           <img
-                            src={app.iconUrl}
+                            src={optimizeAppIconUrl(app.iconUrl, 40)}
                             alt={`${appName} icon`}
+                            width={40}
+                            height={40}
                             referrerPolicy="no-referrer"
                             loading="lazy"
                             decoding="async"

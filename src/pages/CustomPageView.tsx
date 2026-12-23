@@ -10,22 +10,26 @@ import { DynamicIcon } from '../components/Icons.tsx';
 import { ResilientImage } from '../components/ResilientImage.tsx';
 import { RichContent } from '../components/RichContent.tsx';
 import { ShareControl } from '../components/ShareControl.tsx';
+import { BlogCardGridSkeleton, PublicPageSkeleton, ShimmerBar } from '../components/LoadingSkeleton.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import {
   extractPostMeta,
   getCoverMaxHeightClass,
   getCoverSizeClass,
 } from '../lib/postBlocks.ts';
+import { optimizeAppIconUrl } from '../lib/imageUrl.ts';
+import { getPublicSiteData, peekPublicSiteData } from '../lib/publicSiteCache.ts';
 import { applySeoHead } from '../lib/seoHead.ts';
 import { buildBlogCollectionJsonLdGraph } from '../lib/structuredData.ts';
 import { NotFoundContent } from './NotFoundPage.tsx';
-import type { AppItem, BlogPost, CustomPage, PublicSiteData, SiteSettings } from '../types/cms.ts';
+import type { AppItem, BlogPost, CustomPage, SiteSettings } from '../types/cms.ts';
 
 export function CustomPageView() {
   const { slug } = useParams<{ slug: string }>();
-  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(null);
-  const [customPages, setCustomPages] = useState<CustomPage[]>([]);
-  const [apps, setApps] = useState<AppItem[]>([]);
+  const [initialData] = useState(() => peekPublicSiteData());
+  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(() => initialData?.siteSettings ?? null);
+  const [customPages, setCustomPages] = useState<CustomPage[]>(() => initialData?.customPages || []);
+  const [apps, setApps] = useState<AppItem[]>(() => initialData?.apps || []);
   const [pageData, setPageData] = useState<CustomPage | null>(null);
   const [linkedApp, setLinkedApp] = useState<AppItem | null>(null);
   const [posts, setPosts] = useState<BlogPost[]>([]);
@@ -47,10 +51,10 @@ export function CustomPageView() {
   }, [slug]);
 
   useEffect(() => {
+    if (initialData) return;
     let active = true;
-    fetch('/api/public/site')
-      .then((r) => r.json())
-      .then((d: PublicSiteData) => {
+    getPublicSiteData()
+      .then((d) => {
         if (!active) return;
         setSiteSettings(d.siteSettings);
         setCustomPages(d.customPages || []);
@@ -60,7 +64,7 @@ export function CustomPageView() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialData]);
 
   useEffect(() => {
     if (!slug) return;
@@ -144,14 +148,7 @@ export function CustomPageView() {
   }, [pageData, siteSettings, posts]);
 
   if (!siteSettings) {
-    return (
-      <div className="min-h-screen bg-white w-full py-10 px-6 sm:px-10 lg:px-14">
-        <div className="max-w-[1400px] mx-auto min-h-[540px] animate-pulse space-y-6">
-          <div className="h-10 bg-neutral-100 rounded-xl w-48" />
-          <div className="h-44 bg-[#fff0ea] rounded-2xl" />
-        </div>
-      </div>
-    );
+    return <PublicPageSkeleton variant="detail" />;
   }
 
   const isMissing = !loading && (notFound || !pageData);
@@ -171,14 +168,13 @@ export function CustomPageView() {
       heroBgHeader={isMissing}
     >
       {loading && !pageData ? (
-        <div className="px-6 sm:px-10 py-16 space-y-6 animate-pulse">
-          <div className="h-10 bg-neutral-100 rounded-xl w-1/2" />
-          <div className="h-5 bg-neutral-100 rounded-xl w-2/3" />
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-6">
-            {[0, 1, 2].map((i) => (
-              <div key={i} className="h-72 bg-neutral-100 rounded-[20px]" />
-            ))}
+        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-6" aria-busy="true">
+          <div className="skeleton-card rounded-3xl p-6 sm:p-8 space-y-3">
+            <ShimmerBar warm className="h-4 w-24 rounded-md" />
+            <ShimmerBar className="h-9 w-1/2 rounded-xl" />
+            <ShimmerBar className="h-4 w-2/3 rounded-md" />
           </div>
+          <BlogCardGridSkeleton count={4} />
         </div>
       ) : isMissing || !pageData ? (
         <NotFoundContent
@@ -217,8 +213,11 @@ export function CustomPageView() {
                     <div className="flex items-center gap-3.5 min-w-0">
                       {linkedApp.iconUrl ? (
                         <img
-                          src={linkedApp.iconUrl}
+                          src={optimizeAppIconUrl(linkedApp.iconUrl, 48)}
                           alt={`${linkedApp.name || linkedApp.slug} icon`}
+                          width={48}
+                          height={48}
+                          decoding="async"
                           referrerPolicy="no-referrer"
                           className="w-12 h-12 rounded-2xl object-cover shrink-0 ring-1 ring-black/[0.05] shadow-[0_6px_16px_-4px_rgba(17,24,39,0.22)]"
                         />
@@ -299,6 +298,10 @@ export function CustomPageView() {
                     <ResilientImage
                       src={pageData.coverImage}
                       alt={pageData.title}
+                      width={1200}
+                      height={675}
+                      loading="eager"
+                      fetchPriority="high"
                       className={`block w-auto max-w-full h-auto ${getCoverMaxHeightClass(pageData.coverSize)}`}
                       fallbackClassName="w-80 sm:w-[440px] aspect-[16/9]"
                     />
@@ -314,14 +317,7 @@ export function CustomPageView() {
           <section className="relative z-0 w-full py-8 sm:py-10 bg-white">
             <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
             {loading ? (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                {[0, 1, 2].map((i) => (
-                  <div
-                    key={i}
-                    className="rounded-[20px] border border-neutral-100 h-80 bg-neutral-50 animate-pulse"
-                  />
-                ))}
-              </div>
+              <BlogCardGridSkeleton count={4} />
             ) : posts.length === 0 ? (
               <div className="text-center py-14 border border-dashed border-neutral-200 rounded-2xl">
                 <p className="font-display text-lg font-semibold text-neutral-900">

@@ -18,17 +18,47 @@ import { HeroSection } from '../components/HeroSection.tsx';
 import { HorizontalScrollStrip } from '../components/HorizontalScrollStrip.tsx';
 import { DynamicIcon } from '../components/Icons.tsx';
 import { OfferBar } from '../components/OfferBar.tsx';
+import { PublicPageSkeleton } from '../components/LoadingSkeleton.tsx';
 import { Reveal } from '../components/Reveal.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
 import { UpcomingAppsSection } from '../components/UpcomingAppsSection.tsx';
+import { optimizeAppIconUrl } from '../lib/imageUrl.ts';
+import { prefetchRoute } from '../lib/routePrefetch.ts';
+import { getPublicSiteData, peekPublicSiteData } from '../lib/publicSiteCache.ts';
 import { applySeoHead } from '../lib/seoHead.ts';
 import { buildHomeJsonLdGraph } from '../lib/structuredData.ts';
 import type { PublicSiteData } from '../types/cms.ts';
 
+function applyHomeSeo(payload: PublicSiteData): void {
+  if (!payload.siteSettings) return;
+  const desc = payload.siteSettings.seoDescription || payload.siteSettings.description;
+  const visibleApps = (payload.apps || []).filter((a) => a.visible !== false);
+  applySeoHead({
+    title: payload.siteSettings.seoTitle || payload.siteSettings.brandName,
+    description: desc,
+    image: payload.siteSettings.logoUrl || undefined,
+    imageAlt: payload.siteSettings.brandName,
+    url: '/',
+    type: 'website',
+    siteName: payload.siteSettings.brandName,
+    jsonLd: buildHomeJsonLdGraph({
+      origin: window.location.origin,
+      siteName: payload.siteSettings.brandName,
+      description: desc,
+      logoUrl: payload.siteSettings.logoUrl,
+      socialLinks: payload.siteSettings.socialLinksJson || [],
+      apps: visibleApps,
+      faqItems: payload.faq || [],
+      services: payload.services || [],
+    }),
+  });
+}
+
 export function HomePage() {
   const location = useLocation();
-  const [data, setData] = useState<PublicSiteData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [initialPayload] = useState<PublicSiteData | null>(() => peekPublicSiteData());
+  const [data, setData] = useState<PublicSiteData | null>(initialPayload);
+  const [loading, setLoading] = useState(!initialPayload);
   const [error, setError] = useState<string | null>(null);
   const [openFaqId, setOpenFaqId] = useState<number | null>(null);
 
@@ -46,52 +76,30 @@ export function HomePage() {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/public/site')
-      .then(async (res) => {
-        if (!res.ok) throw new Error('Unable to load studio content');
-        return (await res.json()) as PublicSiteData;
-      })
-      .then((payload) => {
-        if (!active) return;
-        setData(payload);
-        if (payload.siteSettings) {
-          const desc = payload.siteSettings.seoDescription || payload.siteSettings.description;
-          const visibleApps = (payload.apps || []).filter((a) => a.visible !== false);
-          applySeoHead({
-            title: payload.siteSettings.seoTitle || payload.siteSettings.brandName,
-            description: desc,
-            image: payload.siteSettings.logoUrl || undefined,
-            imageAlt: payload.siteSettings.brandName,
-            url: '/',
-            type: 'website',
-            siteName: payload.siteSettings.brandName,
-            jsonLd: buildHomeJsonLdGraph({
-              origin: window.location.origin,
-              siteName: payload.siteSettings.brandName,
-              description: desc,
-              logoUrl: payload.siteSettings.logoUrl,
-              socialLinks: payload.siteSettings.socialLinksJson || [],
-              apps: visibleApps,
-              faqItems: payload.faq || [],
-              services: payload.services || [],
-            }),
-          });
-        }
-      })
-      .catch((err) => {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : 'Something went wrong');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    if (initialPayload) {
+      applyHomeSeo(initialPayload);
+    } else {
+      getPublicSiteData()
+        .then((payload) => {
+          if (!active) return;
+          setData(payload);
+          applyHomeSeo(payload);
+        })
+        .catch((err) => {
+          if (!active) return;
+          setError(err instanceof Error ? err.message : 'Something went wrong');
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    }
 
     trackPublicVisit('/');
 
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialPayload]);
 
   useEffect(() => {
     if (loading || !data || !location.hash || location.hash.length <= 1) return;
@@ -139,21 +147,7 @@ export function HomePage() {
   };
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-white w-full py-8 px-6 sm:px-10 lg:px-14">
-        <div className="max-w-[1400px] mx-auto animate-pulse space-y-8">
-          <div className="h-10 bg-neutral-100 rounded-xl w-48" />
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-10">
-            <div className="space-y-4">
-              <div className="h-12 bg-neutral-100 rounded-xl w-3/4" />
-              <div className="h-12 bg-neutral-100 rounded-xl w-2/3" />
-              <div className="h-24 bg-neutral-100 rounded-xl w-full" />
-            </div>
-            <div className="h-80 bg-[#fff0ea] rounded-3xl" />
-          </div>
-        </div>
-      </div>
-    );
+    return <PublicPageSkeleton variant="home" />;
   }
 
   if (error || !data) {
@@ -237,8 +231,10 @@ export function HomePage() {
               >
                 {app.iconUrl ? (
                   <img
-                    src={app.iconUrl}
+                    src={optimizeAppIconUrl(app.iconUrl, 80)}
                     alt={app.name || app.slug}
+                    width={40}
+                    height={40}
                     referrerPolicy="no-referrer"
                     loading="lazy"
                     decoding="async"
@@ -287,11 +283,11 @@ export function HomePage() {
 
       {/* 6. How We Work */}
       {siteSettings.howWeWorkVisible !== false && howWeWork.length > 0 && (
-        <section id="how-we-work" className="w-full py-9 sm:py-11 bg-[#fff9f6] border-y border-neutral-100">
+        <section id="how-we-work" className="w-full py-9 sm:py-11 bg-[#fff6f0] border-y border-orange-200/60">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
         <Reveal>
         <div className="max-w-2xl mb-6">
-          <p className="text-xs font-semibold tracking-wide text-[#f58a4f] mb-1.5">
+          <p className="text-xs font-semibold tracking-wide text-[#c2410c] mb-1.5">
             Our Process
           </p>
           <h2 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950 text-balance">
@@ -304,14 +300,14 @@ export function HomePage() {
           {howWeWork.map((step, idx) => (
             <Reveal key={step.id} delay={idx * 75} className="flex">
             <div
-              className="w-full rounded-[20px] bg-white border border-neutral-200/80 p-4 sm:p-5 hover:-translate-y-1 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.12)] transition-all duration-200 flex flex-col justify-between"
+              className="w-full rounded-[20px] bg-white border border-neutral-200/80 p-4 sm:p-5 hover:-translate-y-1 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.12)] transition-[transform,border-color] duration-200 flex flex-col justify-between"
             >
               <div>
                 <div className="flex items-center justify-between mb-4">
                   <span className="w-11 h-11 rounded-2xl bg-[#fff0ea] text-[#7c3aed] inline-flex items-center justify-center">
                     <DynamicIcon name={step.iconKey} className="w-5 h-5" />
                   </span>
-                  <span className="font-mono text-xs font-semibold text-neutral-400 tabular-nums">
+                  <span className="font-mono text-xs font-semibold text-neutral-600 tabular-nums">
                     {step.stepLabel || `0${idx + 1}`}
                   </span>
                 </div>
@@ -360,14 +356,14 @@ export function HomePage() {
             {services.map((srv, idx) => (
               <Reveal key={srv.id} delay={idx * 65}>
               <div
-                className="rounded-[20px] border border-neutral-200/90 bg-white p-4 sm:p-5 flex items-start gap-4 hover:-translate-y-0.5 hover:border-neutral-300 hover:shadow-[0_12px_28px_-14px_rgba(17,24,39,0.12)] transition-all duration-200"
+                className="rounded-[20px] border border-neutral-200/90 bg-white p-4 sm:p-5 flex items-start gap-4 hover:-translate-y-0.5 hover:border-neutral-300 hover:shadow-[0_12px_28px_-14px_rgba(17,24,39,0.12)] transition-[transform,border-color] duration-200"
               >
                 <span className="w-11 h-11 rounded-2xl bg-neutral-950 text-white inline-flex items-center justify-center shrink-0">
                   <DynamicIcon name={srv.iconKey} className="w-5 h-5" />
                 </span>
                 <div>
                   <div className="flex items-center gap-2.5 mb-1">
-                    <span className="font-mono text-xs text-neutral-400 tabular-nums">
+                    <span className="font-mono text-xs text-neutral-600 tabular-nums">
                       {srv.stepLabel || `0${idx + 1}`}.
                     </span>
                     <h3 className="font-display text-lg font-bold tracking-tight text-neutral-950">
@@ -389,7 +385,7 @@ export function HomePage() {
 
       {/* 8. Pricing (toggleable from Admin) */}
       {siteSettings.pricingVisible && pricingPlans.length > 0 && (
-        <section id="pricing" className="w-full py-9 sm:py-11 bg-neutral-50/70 border-y border-neutral-100">
+        <section id="pricing" className="w-full py-9 sm:py-11 bg-[#f2f4f8] border-y border-slate-200">
           <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
           <Reveal>
           <div className="text-center max-w-2xl mx-auto mb-6">
@@ -406,7 +402,7 @@ export function HomePage() {
             {pricingPlans.map((plan, idx) => (
               <Reveal key={plan.id} delay={idx * 75} className="flex">
               <div
-                className={`w-full rounded-[22px] p-5 flex flex-col justify-between hover:-translate-y-1 transition-all duration-200 ${
+                className={`w-full rounded-[22px] p-5 flex flex-col justify-between hover:-translate-y-1 transition-[transform,border-color] duration-200 ${
                   plan.highlighted
                     ? 'bg-neutral-950 text-white shadow-[0_24px_60px_-15px_rgba(124,58,237,0.35)] border border-neutral-800'
                     : 'bg-white text-neutral-950 border border-neutral-200/90 hover:border-neutral-300 hover:shadow-[0_14px_34px_-16px_rgba(17,24,39,0.12)]'
@@ -463,7 +459,7 @@ export function HomePage() {
 
                 <a
                   href={plan.ctaHref}
-                  className={`group w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-display text-sm font-semibold transition-all ${
+                  className={`group w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-display text-sm font-semibold transition-opacity ${
                     plan.highlighted
                       ? 'bg-gradient-to-r from-[#7c3aed] via-[#c026d3] to-[#f58a4f] text-white hover:opacity-95'
                       : 'bg-neutral-950 text-white hover:bg-neutral-800'
@@ -487,7 +483,7 @@ export function HomePage() {
         <Reveal>
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-4">
           <div>
-            <p className="text-xs font-semibold tracking-wide text-[#f58a4f] mb-1">
+            <p className="text-xs font-semibold tracking-wide text-[#c2410c] mb-1">
               Studio Journal
             </p>
             <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-neutral-950">
@@ -496,6 +492,8 @@ export function HomePage() {
           </div>
           <Link
             to="/blog"
+            onMouseEnter={() => prefetchRoute('/blog')}
+            onFocus={() => prefetchRoute('/blog')}
             className="group inline-flex items-center gap-1.5 font-display text-sm font-semibold text-[#7c3aed] hover:text-[#f58a4f] transition-colors whitespace-nowrap shrink-0"
           >
             <span>View all posts</span>
@@ -529,21 +527,25 @@ export function HomePage() {
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
         <div className="max-w-3xl mx-auto">
           <Reveal>
-          <div className="rounded-2xl border border-neutral-200 bg-neutral-50/60 p-5 sm:p-7 space-y-4">
+          <div className="rounded-2xl border border-slate-200 bg-[#f2f4f8] p-5 sm:p-7 space-y-4">
             <h2 className="font-display text-xl sm:text-2xl font-bold text-neutral-950">
               Frequently Asked Questions
             </h2>
             <div className="space-y-3">
               {faq.map((item) => {
                 const isOpen = openFaqId === item.id;
+                const triggerId = `home-faq-trigger-${item.id}`;
+                const panelId = `home-faq-panel-${item.id}`;
                 return (
                   <div
                     key={item.id}
                     className="rounded-xl border border-neutral-200 bg-white overflow-hidden"
                   >
                     <button
+                      id={triggerId}
                       type="button"
                       aria-expanded={isOpen}
+                      aria-controls={panelId}
                       onClick={() => setOpenFaqId(isOpen ? null : item.id)}
                       className="w-full px-4 py-3 text-left flex items-center justify-between gap-2 cursor-pointer"
                     >
@@ -552,7 +554,7 @@ export function HomePage() {
                       </span>
                       <span
                         aria-hidden="true"
-                        className={`text-[#7c3aed] text-base leading-none shrink-0 transition-transform duration-200 ${
+                        className={`text-[#7c3aed] text-base leading-none shrink-0 transition-transform duration-200 motion-reduce:transition-none ${
                           isOpen ? 'rotate-45' : ''
                         }`}
                       >
@@ -560,6 +562,9 @@ export function HomePage() {
                       </span>
                     </button>
                     <div
+                      id={panelId}
+                      role="region"
+                      aria-labelledby={triggerId}
                       aria-hidden={!isOpen}
                       className={`grid transition-[grid-template-rows,opacity] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
                         isOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
@@ -604,7 +609,7 @@ export function HomePage() {
           <Reveal delay={80} className="lg:col-span-7">
           <form
             onSubmit={handleContactSubmit}
-            className="rounded-[24px] border border-neutral-200 bg-neutral-50/50 p-5 sm:p-6 space-y-3.5"
+            className="rounded-[24px] border border-slate-200 bg-[#f2f4f8] p-5 sm:p-6 space-y-3.5"
           >
             <input
               type="text"
@@ -699,7 +704,7 @@ export function HomePage() {
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl font-display text-sm font-semibold text-white bg-gradient-to-r from-[#7c3aed] via-[#c026d3] to-[#f58a4f] hover:opacity-95 hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-60 transition-all duration-200 cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl font-display text-sm font-semibold text-white bg-gradient-to-r from-[#7c3aed] via-[#c026d3] to-[#f58a4f] hover:opacity-95 hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-60 transition-[transform,opacity] duration-200 cursor-pointer"
             >
               {submitting ? (
                 <Loader2 className="w-4 h-4 animate-spin" />

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { AdUnitRenderer, invalidatePublicAdsCache } from '../../components/AdSlotView.tsx';
+import { ErrorBoundary } from '../../components/ErrorBoundary.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 import { AdAnalyticsTab } from './AdAnalyticsTab.tsx';
 import {
@@ -92,6 +93,7 @@ function slugifyAdKey(raw: string): string {
 export function AdsManagerModule() {
   const { authFetch } = useAuth();
   const [activeTab, setActiveTab] = useState<'units' | 'analytics'>('units');
+  const [, startTabTransition] = useTransition();
   const [ads, setAds] = useState<AdUnitItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -109,7 +111,7 @@ export function AdsManagerModule() {
   const [propagateKeyRename, setPropagateKeyRename] = useState(true);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
-  const [busyId, setBusyId] = useState<number | null>(null);
+  const [busyIds, setBusyIds] = useState<Record<number, boolean>>({});
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
   const [formatFilter, setFormatFilter] = useState<'all' | AdFormatType>('all');
   const [sortMode, setSortMode] = useState<SortMode>('default');
@@ -118,40 +120,108 @@ export function AdsManagerModule() {
   const [auditLoading, setAuditLoading] = useState(false);
   const [copiedSampleLine, setCopiedSampleLine] = useState<string | null>(null);
 
+  const mountedRef = useRef(true);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const loadSeqRef = useRef(0);
+  const auditAbortRef = useRef<AbortController | null>(null);
+  const auditSeqRef = useRef(0);
+  const copyTimerRef = useRef<number | null>(null);
+  const sampleCopyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadAbortRef.current?.abort();
+      auditAbortRef.current?.abort();
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      if (sampleCopyTimerRef.current !== null) window.clearTimeout(sampleCopyTimerRef.current);
+    };
+  }, []);
+
+  const setUnitBusy = useCallback((id: number, busy: boolean) => {
+    if (!mountedRef.current) return;
+    setBusyIds((prev) => {
+      if (busy) return { ...prev, [id]: true };
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }, []);
+
   const loadAudit = useCallback(async () => {
-    setAuditLoading(true);
+    auditAbortRef.current?.abort();
+    const controller = new AbortController();
+    auditAbortRef.current = controller;
+    const seq = ++auditSeqRef.current;
+
+    if (mountedRef.current) setAuditLoading(true);
     try {
-      const res = await authFetch('/api/admin/ads/audit');
+      const res = await authFetch('/api/admin/ads/audit', { signal: controller.signal });
+      if (!mountedRef.current || seq !== auditSeqRef.current) return;
       if (res.ok) {
-        const data = (await res.json()) as { audit?: AdsTxtAuditResult };
-        if (data.audit) setAudit(data.audit);
+        const data = (await res.json().catch(() => ({}))) as { audit?: AdsTxtAuditResult };
+        if (mountedRef.current && seq === auditSeqRef.current && data.audit) {
+          setAudit(data.audit);
+        }
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       // Ignore audit background errors
     } finally {
-      setAuditLoading(false);
+      if (mountedRef.current && seq === auditSeqRef.current) {
+        setAuditLoading(false);
+      }
     }
   }, [authFetch]);
 
   const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await authFetch('/api/admin/ads');
-      if (!res.ok) throw new Error('Failed to load ad units');
-      const data = (await res.json()) as { ads?: AdUnitItem[] };
-      setAds(Array.isArray(data.ads) ? data.ads : []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load ad units');
-    } finally {
-      setLoading(false);
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const seq = ++loadSeqRef.current;
+
+    if (mountedRef.current) {
+      setLoading(true);
+      setError(null);
     }
-    void loadAudit();
+    try {
+      const res = await authFetch('/api/admin/ads', { signal: controller.signal });
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+      if (!res.ok) throw new Error('Failed to load ad units');
+      const data = (await res.json().catch(() => ({}))) as { ads?: AdUnitItem[] };
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+      setAds(Array.isArray(data.ads) ? data.ads.filter((a): a is AdUnitItem => Boolean(a && typeof a.id === 'number')) : []);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (mountedRef.current && seq === loadSeqRef.current) {
+        setError(err instanceof Error ? err.message : 'Failed to load ad units');
+      }
+    } finally {
+      if (mountedRef.current && seq === loadSeqRef.current) {
+        setLoading(false);
+      }
+    }
+    if (mountedRef.current && seq === loadSeqRef.current) {
+      void loadAudit();
+    }
   }, [authFetch, loadAudit]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const switchSubTab = useCallback((nextTab: 'units' | 'analytics') => {
+    if (nextTab === 'analytics') {
+      // Cancel pending confirm-delete and unmount heavy row preview frames cleanly
+      setConfirmDeleteId(null);
+      setPreviewId(null);
+    }
+    startTabTransition(() => {
+      setActiveTab(nextTab);
+    });
+  }, []);
 
   useEffect(() => {
     if (confirmDeleteId === null) return;
@@ -180,6 +250,11 @@ export function AdsManagerModule() {
       if (/https?:\/\/example\.com\b/i.test(raw)) {
         hints.push('Contains a placeholder example.com link — replace it with your live ad/sponsor URL.');
       }
+      if (/\batOptions\s*=|\bdocument\.write\s*\(/i.test(raw)) {
+        hints.push(
+          'Detected an atOptions / document.write banner tag — it automatically renders inside an isolated sandboxed iframe to preserve exact dimensions (e.g. 320×50) and prevent page overwrites.',
+        );
+      }
     }
     return hints;
   }, [form.adType, form.code, form.enabled]);
@@ -196,22 +271,23 @@ export function AdsManagerModule() {
       if (formatFilter !== 'all' && u.adType !== formatFilter) return false;
       if (!q) return true;
       return (
-        u.name.toLowerCase().includes(q) ||
-        u.key.toLowerCase().includes(q) ||
-        u.adType.toLowerCase().includes(q) ||
+        (u.name || '').toLowerCase().includes(q) ||
+        (u.key || '').toLowerCase().includes(q) ||
+        (u.adType || '').toLowerCase().includes(q) ||
         (u.notes || '').toLowerCase().includes(q)
       );
     });
 
     if (sortMode === 'name') {
-      return [...list].sort((a, b) => a.name.localeCompare(b.name));
+      return [...list].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
     }
     if (sortMode === 'most_used') {
       return [...list].sort((a, b) => (b.usedInPosts || 0) - (a.usedInPosts || 0));
     }
     if (sortMode === 'updated') {
       return [...list].sort(
-        (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+        (a, b) =>
+          (new Date(b.updatedAt || 0).getTime() || 0) - (new Date(a.updatedAt || 0).getTime() || 0),
       );
     }
     return list;
@@ -308,27 +384,31 @@ export function AdsManagerModule() {
       if (!res.ok) throw new Error(data.error || 'Failed to save ad unit');
 
       invalidatePublicAdsCache();
+      if (!mountedRef.current) return;
       const syncedPosts = Number(data.updatedPostsCount || 0);
+      const savedName = data.ad?.name || form.name.trim() || cleanedKey;
+      const savedKey = data.ad?.key || cleanedKey;
       setBanner(
         editingId
-          ? `Updated ad unit "${data.ad.name}" (${data.ad.key})${
+          ? `Updated ad unit "${savedName}" (${savedKey})${
               syncedPosts > 0
                 ? ` and updated ${syncedPosts} referencing post${syncedPosts === 1 ? '' : 's'}.`
                 : '.'
             }`
-          : `Created ad unit "${data.ad.name}" (${data.ad.key}). Select it from any post Ad Slot block.`,
+          : `Created ad unit "${savedName}" (${savedKey}). Select it from any post Ad Slot block.`,
       );
       cancelForm();
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Save failed');
+      if (mountedRef.current) setError(err instanceof Error ? err.message : 'Save failed');
     } finally {
-      setSaving(false);
+      if (mountedRef.current) setSaving(false);
     }
   };
 
   const handleDuplicate = async (unit: AdUnitItem) => {
-    setBusyId(unit.id);
+    if (busyIds[unit.id]) return;
+    setUnitBusy(unit.id, true);
     setError(null);
     setBanner(null);
     try {
@@ -338,17 +418,21 @@ export function AdsManagerModule() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Failed to duplicate ad unit');
       invalidatePublicAdsCache();
-      setBanner(`Duplicated "${unit.name}" as paused unit "${data.ad.name}" (${data.ad.key}).`);
+      if (!mountedRef.current) return;
+      const dupName = data.ad?.name || `${unit.name} (Copy)`;
+      const dupKey = data.ad?.key || '';
+      setBanner(`Duplicated "${unit.name}" as paused unit "${dupName}"${dupKey ? ` (${dupKey})` : ''}.`);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Duplicate failed');
+      if (mountedRef.current) setError(err instanceof Error ? err.message : 'Duplicate failed');
     } finally {
-      setBusyId(null);
+      setUnitBusy(unit.id, false);
     }
   };
 
   const toggleEnabled = async (unit: AdUnitItem) => {
-    setBusyId(unit.id);
+    if (busyIds[unit.id]) return;
+    setUnitBusy(unit.id, true);
     setError(null);
     try {
       const res = await authFetch(`/api/admin/ads/${unit.id}`, {
@@ -359,15 +443,21 @@ export function AdsManagerModule() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Failed to toggle ad unit');
       invalidatePublicAdsCache();
-      setAds((prev) => prev.map((a) => (a.id === unit.id ? data.ad : a)));
+      if (!mountedRef.current) return;
+      if (data.ad && typeof data.ad.id === 'number') {
+        setAds((prev) => prev.map((a) => (a.id === unit.id ? data.ad : a)));
+      } else {
+        await load();
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Toggle failed');
+      if (mountedRef.current) setError(err instanceof Error ? err.message : 'Toggle failed');
     } finally {
-      setBusyId(null);
+      setUnitBusy(unit.id, false);
     }
   };
 
   const handleBulkToggle = async (enabled: boolean) => {
+    if (bulkBusy) return;
     setBulkBusy(true);
     setError(null);
     setBanner(null);
@@ -380,48 +470,55 @@ export function AdsManagerModule() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Bulk update failed');
       invalidatePublicAdsCache();
+      if (!mountedRef.current) return;
       setBanner(
         enabled
-          ? `Enabled all ${data.updated} ad unit${data.updated === 1 ? '' : 's'}.`
-          : `Paused all ${data.updated} ad unit${data.updated === 1 ? '' : 's'} site-wide.`,
+          ? `Enabled all ${data.updated ?? 0} ad unit${data.updated === 1 ? '' : 's'}.`
+          : `Paused all ${data.updated ?? 0} ad unit${data.updated === 1 ? '' : 's'} site-wide.`,
       );
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Bulk update failed');
+      if (mountedRef.current) setError(err instanceof Error ? err.message : 'Bulk update failed');
     } finally {
-      setBulkBusy(false);
+      if (mountedRef.current) setBulkBusy(false);
     }
   };
 
   const handleDelete = async (id: number) => {
+    if (busyIds[id]) return;
     if (confirmDeleteId !== id) {
       setConfirmDeleteId(id);
       return;
     }
-    setBusyId(id);
+    setUnitBusy(id, true);
     setError(null);
     try {
       const res = await authFetch(`/api/admin/ads/${id}`, { method: 'DELETE' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Failed to delete ad unit');
       invalidatePublicAdsCache();
+      if (!mountedRef.current) return;
       setConfirmDeleteId(null);
       if (previewId === id) setPreviewId(null);
       if (editingId === id) cancelForm();
       setBanner('Deleted ad unit. Posts referencing it now hide that slot automatically.');
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Delete failed');
+      if (mountedRef.current) setError(err instanceof Error ? err.message : 'Delete failed');
     } finally {
-      setBusyId(null);
+      setUnitBusy(id, false);
     }
   };
 
   const copyKey = async (key: string) => {
     try {
       await navigator.clipboard.writeText(key);
+      if (!mountedRef.current) return;
       setCopiedKey(key);
-      window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        if (mountedRef.current) setCopiedKey((prev) => (prev === key ? null : prev));
+      }, 1800);
     } catch {
       // Ignore clipboard errors in restricted frames
     }
@@ -430,8 +527,12 @@ export function AdsManagerModule() {
   const copySampleLine = async (line: string) => {
     try {
       await navigator.clipboard.writeText(line);
+      if (!mountedRef.current) return;
       setCopiedSampleLine(line);
-      window.setTimeout(() => setCopiedSampleLine((prev) => (prev === line ? null : prev)), 2000);
+      if (sampleCopyTimerRef.current !== null) window.clearTimeout(sampleCopyTimerRef.current);
+      sampleCopyTimerRef.current = window.setTimeout(() => {
+        if (mountedRef.current) setCopiedSampleLine((prev) => (prev === line ? null : prev));
+      }, 2000);
     } catch {
       // Ignore clipboard errors
     }
@@ -488,10 +589,18 @@ export function AdsManagerModule() {
       </div>
 
       {/* Sub-Tab Switcher */}
-      <div className="flex items-center gap-2 border-b border-neutral-200 pb-3">
+      <div
+        role="tablist"
+        aria-label="Ads Manager sections"
+        className="flex items-center gap-2 border-b border-neutral-200 pb-3"
+      >
         <button
+          id="ads-tab-units"
+          role="tab"
+          aria-selected={activeTab === 'units'}
+          aria-controls="ads-panel-units"
           type="button"
-          onClick={() => setActiveTab('units')}
+          onClick={() => switchSubTab('units')}
           className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
             activeTab === 'units'
               ? 'bg-neutral-950 text-white'
@@ -502,8 +611,12 @@ export function AdsManagerModule() {
           <span>Ad Units ({ads.length})</span>
         </button>
         <button
+          id="ads-tab-analytics"
+          role="tab"
+          aria-selected={activeTab === 'analytics'}
+          aria-controls="ads-panel-analytics"
           type="button"
-          onClick={() => setActiveTab('analytics')}
+          onClick={() => switchSubTab('analytics')}
           className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
             activeTab === 'analytics'
               ? 'bg-neutral-950 text-white'
@@ -515,10 +628,13 @@ export function AdsManagerModule() {
         </button>
       </div>
 
+      <ErrorBoundary scope="panel" resetKey={activeTab}>
       {activeTab === 'analytics' ? (
-        <AdAnalyticsTab />
+        <div id="ads-panel-analytics" role="tabpanel" aria-labelledby="ads-tab-analytics">
+          <AdAnalyticsTab />
+        </div>
       ) : (
-        <>
+        <div id="ads-panel-units" role="tabpanel" aria-labelledby="ads-tab-units" className="space-y-6">
           {/* Summary Stats */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="rounded-2xl border border-neutral-200 bg-white p-4">
@@ -602,7 +718,7 @@ export function AdsManagerModule() {
                   /ads.txt: <span className="font-semibold">{audit.adsTxtValidEntries}</span> valid rules
                   {' · '}
                   /app-ads.txt: <span className="font-semibold">{audit.appAdsTxtValidEntries}</span> valid rules
-                  {audit.detectedPublisherIds.length > 0 && (
+                  {Array.isArray(audit.detectedPublisherIds) && audit.detectedPublisherIds.length > 0 && (
                     <>
                       {' · '}
                       Active publisher IDs:{' '}
@@ -637,7 +753,7 @@ export function AdsManagerModule() {
             </div>
           </div>
 
-          {audit.recommendations.length > 0 && (
+          {Array.isArray(audit.recommendations) && audit.recommendations.length > 0 && (
             <ul className="space-y-1 text-[11px] text-neutral-700 pl-6 list-disc">
               {audit.recommendations.map((rec, i) => (
                 <li key={i}>{rec}</li>
@@ -645,7 +761,7 @@ export function AdsManagerModule() {
             </ul>
           )}
 
-          {audit.invalidLines.length > 0 && (
+          {Array.isArray(audit.invalidLines) && audit.invalidLines.length > 0 && (
             <div className="rounded-xl border border-red-200 bg-white/90 p-2.5 space-y-1 text-[11px]">
               <div className="font-semibold text-red-800">Syntax warnings</div>
               {audit.invalidLines.slice(0, 4).map((inv, idx) => (
@@ -656,7 +772,7 @@ export function AdsManagerModule() {
             </div>
           )}
 
-          {audit.sampleLines.length > 0 && (
+          {Array.isArray(audit.sampleLines) && audit.sampleLines.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-white px-3 py-2 text-[11px]">
               <div className="min-w-0">
                 <span className="text-neutral-500 mr-2">Copy into Growth &amp; SEO → ads.txt:</span>
@@ -1276,7 +1392,7 @@ export function AdsManagerModule() {
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        disabled={busyId === unit.id}
+                        disabled={Boolean(busyIds[unit.id])}
                         onClick={() => void toggleEnabled(unit)}
                         className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border cursor-pointer ${
                           unit.enabled
@@ -1308,7 +1424,7 @@ export function AdsManagerModule() {
 
                       <button
                         type="button"
-                        disabled={busyId === unit.id}
+                        disabled={Boolean(busyIds[unit.id])}
                         onClick={() => void handleDuplicate(unit)}
                         aria-label="Duplicate ad unit"
                         title="Duplicate as paused copy"
@@ -1329,7 +1445,7 @@ export function AdsManagerModule() {
 
                       <button
                         type="button"
-                        disabled={busyId === unit.id}
+                        disabled={Boolean(busyIds[unit.id])}
                         onClick={() => void handleDelete(unit.id)}
                         className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
                           confirmDeleteId === unit.id
@@ -1465,6 +1581,24 @@ export function AdsManagerModule() {
                             forceSandbox
                             ignoreDeviceTarget
                           />
+                          {/<script[^>]+src=|\batOptions\s*=/i.test(unit.code || '') && (
+                            <div className="mt-2 flex flex-wrap items-center justify-center gap-2 text-[11px] text-neutral-500">
+                              <span>
+                                External ad scripts run with a strict sandbox inside the admin editor.
+                              </span>
+                              {unit.enabled && (
+                                <a
+                                  href={`/api/public/ads/frame/${encodeURIComponent(unit.key)}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="font-semibold text-[#7c3aed] hover:underline inline-flex items-center gap-1"
+                                >
+                                  <span>Test live frame</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              )}
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <div className="text-center text-xs text-neutral-500">
@@ -1479,8 +1613,9 @@ export function AdsManagerModule() {
           </div>
         )}
           </div>
-        </>
+        </div>
       )}
+      </ErrorBoundary>
     </div>
   );
 }

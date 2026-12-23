@@ -28,6 +28,10 @@ import {
   weaveMissingBacklinksIntoSections,
 } from './blogBacklinks.ts';
 import { sha256Hex } from './crypto.ts';
+import {
+  ensureSeoTagsRange,
+  generateAiImageAltBatch,
+} from './imageAltAndTagsService.ts';
 import { logAiActivity, runAiTask } from './providers.ts';
 import {
   createOrGetTask,
@@ -388,8 +392,8 @@ function buildPostDocumentFromSections(params: {
     pageStyle: { ...DEFAULT_PAGE_STYLE },
     meta: {
       coverAlt: params.seo.coverAlt || '',
-      labels: params.seo.tags.slice(0, 6),
-      seoTags: params.seo.tags.slice(0, 12),
+      labels: params.seo.tags.slice(0, 12),
+      seoTags: params.seo.tags.slice(0, 25),
       canonicalUrl: '',
       noIndex: false,
       showLabelsPublic: false,
@@ -1081,18 +1085,37 @@ export async function generateSeoAssist(input: {
       ...(input.secondaryKeywords || []),
       `${focusKeyword} tips`,
       `${focusKeyword} guide`,
+      `${focusKeyword} workflow`,
       `how to ${focusKeyword}`,
+      `${focusKeyword} best practices`,
     ]),
   )
     .filter(Boolean)
-    .slice(0, 6);
-  const tags = Array.from(
-    new Set([
-      focusKeyword,
-      ...secondaryKeywords.slice(0, 3).map((k) => k.split(' ').slice(0, 2).join(' ')),
-      'Thard Studio',
-    ]),
-  ).slice(0, 6);
+    .slice(0, 8);
+  const tags = ensureSeoTagsRange({
+    title,
+    focusKeyword,
+    secondaryKeywords,
+    bodySample: `${cleanExcerpt}\n${input.contentText || ''}`,
+    minTags: 10,
+    maxTarget: 14,
+    hardCap: 25,
+  });
+  const fallbackAltRes = await generateAiImageAltBatch({
+    postTitle: title,
+    focusKeyword,
+    images: [
+      {
+        key: 'cover',
+        contextHeading: title,
+        contextBody: cleanExcerpt.slice(0, 220),
+      },
+    ],
+    useAi: false,
+  });
+  const defaultCoverAlt =
+    fallbackAltRes.results[0]?.altText ||
+    `Minimalist editorial illustration depicting ${focusKeyword} for ${title}`.slice(0, 155);
 
   const lcContent = `${title} ${input.contentText || ''}`.toLowerCase();
   const internalLinks: Array<{ title: string; url: string; reason: string }> = [];
@@ -1134,7 +1157,7 @@ export async function generateSeoAssist(input: {
     focusKeyword,
     secondaryKeywords,
     tags,
-    coverAlt: `${title} — editorial cover image`,
+    coverAlt: defaultCoverAlt,
     internalLinks: internalLinks.slice(0, 4),
     faqs:
       input.existingFaqs && input.existingFaqs.length > 0
@@ -1154,16 +1177,16 @@ export async function generateSeoAssist(input: {
     complexity: 'light',
     providerSlug: input.providerSlug,
     systemInstruction:
-      'You are a technical SEO editor. Return strict JSON {"seoTitle","metaTitle","metaDescription","slug","focusKeyword","secondaryKeywords":string[],"tags":string[],"coverAlt","faqs":[{"question","answer"}]}. Keep seoTitle <=60 chars and metaDescription 120-158 chars.',
+      'You are a technical SEO editor. Return strict JSON {"seoTitle","metaTitle","metaDescription","slug","focusKeyword","secondaryKeywords":string[],"tags":string[],"coverAlt","faqs":[{"question","answer"}]}. Keep seoTitle <=60 chars and metaDescription 120-158 chars. Generate between 10 and 14 unique, relevant SEO keyword tags in "tags" (minimum 10). Write a concise, descriptive 8-16 word accessible ALT text in "coverAlt" without starting with "image of" or "picture of".',
     prompt: JSON.stringify({
       title,
       focusKeyword,
       excerpt: cleanExcerpt.slice(0, 300),
-      bodySample: (input.contentText || '').slice(0, 900),
+      bodySample: (input.contentText || '').slice(0, 1100),
     }),
     expectJson: true,
-    maxOutputTokens: 550,
-    contentHash: sha256Hex(`seoassist|${title}|${focusKeyword}|${cleanExcerpt.slice(0, 120)}`),
+    maxOutputTokens: 700,
+    contentHash: sha256Hex(`seoassistv2|${title}|${focusKeyword}|${cleanExcerpt.slice(0, 120)}`),
   });
 
   if (!aiRes.ok) return base;
@@ -1181,21 +1204,34 @@ export async function generateSeoAssist(input: {
     });
   }
 
+  const finalSecondary =
+    Array.isArray(parsed.secondaryKeywords) && parsed.secondaryKeywords.length > 0
+      ? parsed.secondaryKeywords.slice(0, 10)
+      : base.secondaryKeywords;
+  const finalFocus = (parsed.focusKeyword || base.focusKeyword).slice(0, 80);
+  const finalTags = ensureSeoTagsRange({
+    title,
+    focusKeyword: finalFocus,
+    secondaryKeywords: finalSecondary,
+    existingTags: Array.isArray(parsed.tags) ? parsed.tags : base.tags,
+    bodySample: `${cleanExcerpt}\n${input.contentText || ''}`,
+    minTags: 10,
+    maxTarget: 14,
+    hardCap: 25,
+  });
+  const parsedCoverAlt = (parsed.coverAlt || '')
+    .replace(/^(image|picture|photo|graphic)\s+of\s+/i, '')
+    .trim();
+
   return {
     seoTitle: (parsed.seoTitle || base.seoTitle).slice(0, 70),
     metaTitle: (parsed.metaTitle || base.metaTitle).slice(0, 70),
     metaDescription: (parsed.metaDescription || base.metaDescription).slice(0, 160),
     slug: slugify(parsed.slug || base.slug),
-    focusKeyword: (parsed.focusKeyword || base.focusKeyword).slice(0, 80),
-    secondaryKeywords:
-      Array.isArray(parsed.secondaryKeywords) && parsed.secondaryKeywords.length > 0
-        ? parsed.secondaryKeywords.slice(0, 8)
-        : base.secondaryKeywords,
-    tags:
-      Array.isArray(parsed.tags) && parsed.tags.length > 0
-        ? parsed.tags.slice(0, 8)
-        : base.tags,
-    coverAlt: (parsed.coverAlt || base.coverAlt).slice(0, 180),
+    focusKeyword: finalFocus,
+    secondaryKeywords: finalSecondary,
+    tags: finalTags,
+    coverAlt: (parsedCoverAlt.length >= 8 ? parsedCoverAlt : base.coverAlt).slice(0, 180),
     internalLinks: base.internalLinks,
     faqs:
       Array.isArray(parsed.faqs) && parsed.faqs.length > 0
@@ -1338,7 +1374,7 @@ export async function applyPostOptimization(input: {
     nextMeta.coverAlt = input.suggested.coverAlt.slice(0, 200);
   }
   if (input.applyFields.tags && Array.isArray(input.suggested.tags)) {
-    nextMeta.seoTags = input.suggested.tags.slice(0, 15);
+    nextMeta.seoTags = input.suggested.tags.slice(0, 25);
   }
   if (input.applyFields.faqs && Array.isArray(input.suggested.faqs)) {
     nextMeta.faqs = input.suggested.faqs.slice(0, 10);

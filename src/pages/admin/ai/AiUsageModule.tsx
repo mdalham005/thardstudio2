@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Coins, Cpu, RefreshCw, Zap } from 'lucide-react';
+import { AdminModuleSkeleton } from '../../../components/LoadingSkeleton.tsx';
 import { useAuth } from '../../../lib/authContext.tsx';
 import type { AiUsageLogItem } from '../../../types/ai.ts';
 
@@ -39,7 +40,7 @@ export function AiUsageModule() {
   }, [load]);
 
   if (loading || !data) {
-    return <div className="h-64 rounded-2xl bg-neutral-200/50 animate-pulse" />;
+    return <AdminModuleSkeleton variant="dashboard" />;
   }
 
   const s = data.summary;

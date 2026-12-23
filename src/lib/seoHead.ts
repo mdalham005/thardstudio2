@@ -41,7 +41,7 @@ function upsertCanonical(href: string) {
 
 function toAbsoluteUrl(rawUrl: string): string {
   const val = rawUrl.trim();
-  if (!val || val.startsWith('//')) return '';
+  if (!val || /[\u0000-\u001f\u007f]/.test(val) || val.startsWith('//') || val.startsWith('/\\')) return '';
   if (/^https?:\/\//i.test(val)) return val;
   if (!val.startsWith('/') && /^[a-z][a-z0-9+.-]*:/i.test(val)) return '';
   if (typeof window === 'undefined') return val;
@@ -54,9 +54,9 @@ function toAbsoluteUrl(rawUrl: string): string {
 
 function isSafeFaviconUrl(rawUrl: string): boolean {
   const val = rawUrl.trim();
-  if (!val) return false;
-  if (val.startsWith('/') && !val.startsWith('//')) return true;
-  if (/^data:image\/(png|jpeg|jpg|gif|webp|x-icon|svg\+xml);/i.test(val)) return true;
+  if (!val || /[\u0000-\u001f\u007f]/.test(val)) return false;
+  if (val.startsWith('/') && !val.startsWith('//') && !val.startsWith('/\\')) return true;
+  if (/^data:image\/(png|jpeg|jpg|gif|webp|x-icon);base64,/i.test(val)) return true;
   try {
     const parsed = new URL(val);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';

@@ -29,6 +29,15 @@
     outline-offset: 2px;
   }
 
+  a,
+  button,
+  input,
+  select,
+  textarea,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+
   @media (max-width: 767px) {
     input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
     select,
@@ -58,8 +67,8 @@
 
 @keyframes heroFadeUp {
   from {
-    opacity: 0;
-    transform: translate3d(0, 16px, 0);
+    opacity: 1;
+    transform: translate3d(0, 8px, 0);
   }
   to {
     opacity: 1;
@@ -69,8 +78,8 @@
 
 @keyframes heroCardIn {
   from {
-    opacity: 0;
-    transform: translate3d(0, 20px, 0) scale(0.97);
+    opacity: 1;
+    transform: translate3d(0, 10px, 0) scale(0.985);
   }
   to {
     opacity: 1;
@@ -149,6 +158,66 @@
   animation: modalPop 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes skeletonShimmer {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+.skeleton,
+.skeleton-warm {
+  position: relative;
+  overflow: hidden;
+  contain: paint;
+}
+
+.skeleton {
+  background-color: #e4e8f0;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.skeleton-warm {
+  background-color: #fae1d1;
+  border: 1px solid rgba(194, 65, 12, 0.12);
+}
+
+.skeleton::after,
+.skeleton-warm::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translate3d(-100%, 0, 0);
+  animation: skeletonShimmer 1.45s ease-in-out infinite;
+  will-change: transform;
+}
+
+.skeleton::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.58) 50%,
+    transparent 100%
+  );
+}
+
+.skeleton-warm::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 250, 245, 0.72) 50%,
+    transparent 100%
+  );
+}
+
+.skeleton-card {
+  background-color: #ffffff;
+  border: 1px solid #d7dde6;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
 .animate-drawer-slide {
   animation: drawerSlide 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
@@ -164,7 +233,9 @@
   .animate-dropdown-pop,
   .animate-modal-backdrop,
   .animate-modal-pop,
-  .animate-drawer-slide {
+  .animate-drawer-slide,
+  .skeleton::after,
+  .skeleton-warm::after {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;

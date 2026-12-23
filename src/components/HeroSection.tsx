@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Check, Plus, Sparkles, Star } from 'lucide-react';
+import { optimizeAppIconUrl } from '../lib/imageUrl.ts';
 import type { AppItem, CustomPage, HeroSettings } from '../types/cms.ts';
 import { resolveAppDetailHref } from './AppsShowcaseSection.tsx';
 import { DynamicIcon, PlayStoreIcon } from './Icons.tsx';
@@ -144,7 +145,7 @@ export function HeroSection({
             <button
               type="button"
               onClick={() => scrollToHref(hero.primaryBtnHref)}
-              className="group inline-flex items-center justify-center gap-1.5 sm:gap-2.5 px-3 sm:px-6 py-3 sm:py-3.5 rounded-2xl font-display text-xs sm:text-sm font-semibold text-white bg-gradient-to-r from-[#7c3aed] via-[#c026d3] to-[#f58a4f] shadow-[0_12px_28px_-8px_rgba(124,58,237,0.45)] hover:opacity-95 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.99] transition-all duration-200 whitespace-nowrap cursor-pointer min-w-0"
+              className="group inline-flex items-center justify-center gap-1.5 sm:gap-2.5 px-3 sm:px-6 py-3 sm:py-3.5 rounded-2xl font-display text-xs sm:text-sm font-semibold text-white bg-gradient-to-r from-[#7c3aed] via-[#c026d3] to-[#f58a4f] shadow-[0_12px_28px_-8px_rgba(124,58,237,0.45)] hover:opacity-95 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.99] transition-[transform,opacity] duration-200 whitespace-nowrap cursor-pointer min-w-0"
             >
               <span className="truncate">{hero.primaryBtnLabel}</span>
               <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 group-hover:translate-x-0.5 transition-transform duration-200" />
@@ -155,7 +156,7 @@ export function HeroSection({
                 href={secondaryHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-6 py-3 sm:py-3.5 rounded-2xl font-display text-xs sm:text-sm font-semibold text-neutral-900 bg-white/85 border border-neutral-300 hover:bg-white hover:border-neutral-400 hover:-translate-y-0.5 active:translate-y-0 transition-all duration-200 whitespace-nowrap cursor-pointer min-w-0"
+                className="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-6 py-3 sm:py-3.5 rounded-2xl font-display text-xs sm:text-sm font-semibold text-neutral-900 bg-white/85 border border-neutral-300 hover:bg-white hover:border-neutral-400 hover:-translate-y-0.5 active:translate-y-0 transition-[transform,background-color,border-color] duration-200 whitespace-nowrap cursor-pointer min-w-0"
               >
                 {isPlayStoreSecondary && <PlayStoreIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#01875f] shrink-0" />}
                 <span className="truncate">{hero.secondaryBtnLabel}</span>
@@ -164,7 +165,7 @@ export function HeroSection({
               <button
                 type="button"
                 onClick={() => scrollToHref(secondaryHref)}
-                className="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-6 py-3 sm:py-3.5 rounded-2xl font-display text-xs sm:text-sm font-semibold text-neutral-900 bg-white/85 border border-neutral-300 hover:bg-white hover:border-neutral-400 hover:-translate-y-0.5 active:translate-y-0 transition-all duration-200 whitespace-nowrap cursor-pointer min-w-0"
+                className="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-6 py-3 sm:py-3.5 rounded-2xl font-display text-xs sm:text-sm font-semibold text-neutral-900 bg-white/85 border border-neutral-300 hover:bg-white hover:border-neutral-400 hover:-translate-y-0.5 active:translate-y-0 transition-[transform,background-color,border-color] duration-200 whitespace-nowrap cursor-pointer min-w-0"
               >
                 {isPlayStoreSecondary && <PlayStoreIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#01875f] shrink-0" />}
                 <span className="truncate">{hero.secondaryBtnLabel}</span>
@@ -273,8 +274,12 @@ export function HeroSection({
                 >
                   {tile.iconUrl ? (
                     <img
-                      src={tile.iconUrl}
-                      alt={tileLabel || tile.name || tile.slug}
+                      src={optimizeAppIconUrl(tile.iconUrl, 72)}
+                      alt={tileLabel ? '' : tile.name || tile.slug}
+                      aria-hidden={tileLabel ? true : undefined}
+                      width={36}
+                      height={36}
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-9 h-9 rounded-xl object-cover ring-1 ring-black/[0.05] shadow-[0_6px_14px_-3px_rgba(17,24,39,0.22)] shrink-0"
                     />
@@ -393,8 +398,12 @@ export function HeroSection({
                         }}
                       >
                         <img
-                          src={selectedFloatingApp.iconUrl}
-                          alt={floatingCardTitle}
+                          src={optimizeAppIconUrl(selectedFloatingApp.iconUrl, 64)}
+                          alt=""
+                          aria-hidden="true"
+                          width={28}
+                          height={28}
+                          decoding="async"
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-contain rounded-[6px]"
                         />
@@ -415,12 +424,17 @@ export function HeroSection({
                       {floatingCardTitle}
                     </span>
                   </div>
-                  <p className="text-xs text-neutral-600 leading-relaxed min-h-[34px] break-words">
-                    {typedText}
-                    <span
-                      aria-hidden="true"
-                      className="inline-block w-[1.5px] h-3.5 bg-[#7c3aed] ml-0.5 align-middle animate-pulse"
-                    />
+                  <p className="relative text-xs text-neutral-600 leading-relaxed min-h-[34px] break-words">
+                    <span className="invisible block" aria-hidden="true">
+                      {floatingCardMessage}
+                    </span>
+                    <span className="absolute inset-0">
+                      {typedText}
+                      <span
+                        aria-hidden="true"
+                        className="inline-block w-[1.5px] h-3.5 bg-[#7c3aed] ml-0.5 align-middle animate-pulse"
+                      />
+                    </span>
                   </p>
                 </>
               );

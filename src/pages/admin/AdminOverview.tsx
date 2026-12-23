@@ -16,6 +16,7 @@ import {
   Smartphone,
   Users,
 } from 'lucide-react';
+import { ShimmerBar } from '../../components/LoadingSkeleton.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 import type { BlogPost, ContactMessage } from '../../types/cms.ts';
 
@@ -95,10 +96,27 @@ export function AdminOverview({
 
   if (loading) {
     return (
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 animate-pulse">
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="h-28 rounded-2xl bg-neutral-100" />
-        ))}
+      <div className="space-y-6" aria-busy="true" aria-label="Loading dashboard overview">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="skeleton-card rounded-2xl p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <ShimmerBar className="h-3.5 w-24 rounded-md" />
+                <ShimmerBar className="w-8 h-8 rounded-lg" />
+              </div>
+              <ShimmerBar className="h-7 w-16 rounded-lg" />
+              <ShimmerBar className="h-3 w-24 rounded-md" />
+            </div>
+          ))}
+        </div>
+        <div className="skeleton-card rounded-2xl p-5 space-y-4">
+          <ShimmerBar className="h-5 w-40 rounded-md" />
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <ShimmerBar className="h-24 rounded-xl" />
+            <ShimmerBar className="h-24 rounded-xl" />
+            <ShimmerBar className="h-24 rounded-xl" />
+          </div>
+        </div>
       </div>
     );
   }
@@ -443,6 +461,24 @@ export function AdminOverview({
                 className="inline-flex items-center gap-1 text-neutral-600 hover:text-[#7c3aed]"
               >
                 <span>/changelog</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+              <a
+                href="/about"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-neutral-600 hover:text-[#7c3aed]"
+              >
+                <span>/about</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+              <a
+                href="/llms.txt"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-neutral-600 hover:text-[#7c3aed]"
+              >
+                <span>/llms.txt</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
             </div>

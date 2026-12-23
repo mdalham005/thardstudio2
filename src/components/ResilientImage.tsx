@@ -8,6 +8,9 @@ export function ResilientImage({
   fallbackClassName = '',
   loading = 'lazy',
   decoding = 'async',
+  width,
+  height,
+  fetchPriority,
 }: {
   src?: string | null;
   alt: string;
@@ -15,6 +18,9 @@ export function ResilientImage({
   fallbackClassName?: string;
   loading?: 'lazy' | 'eager';
   decoding?: 'async' | 'sync' | 'auto';
+  width?: number;
+  height?: number;
+  fetchPriority?: 'high' | 'low' | 'auto';
 }) {
   const [failed, setFailed] = useState(false);
 
@@ -41,9 +47,12 @@ export function ResilientImage({
     <img
       src={src}
       alt={alt}
+      width={width}
+      height={height}
       referrerPolicy="no-referrer"
       loading={loading}
       decoding={decoding}
+      fetchPriority={fetchPriority}
       onError={() => setFailed(true)}
       className={className}
     />

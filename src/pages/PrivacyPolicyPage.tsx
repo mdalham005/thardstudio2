@@ -2,91 +2,90 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, ArrowRight, ShieldCheck } from 'lucide-react';
 import { RichContent } from '../components/RichContent.tsx';
+import { PublicPageSkeleton } from '../components/LoadingSkeleton.tsx';
 import { SiteShell } from '../components/SiteShell.tsx';
+import { getPublicSiteData, peekPublicSiteData } from '../lib/publicSiteCache.ts';
 import { applySeoHead } from '../lib/seoHead.ts';
 import { buildWebPageBreadcrumbJsonLdGraph } from '../lib/structuredData.ts';
 import { normalizePrivacyPolicy } from '../lib/siteDefaults.ts';
 import { trackPublicVisit } from '../lib/trackVisit.ts';
-import type { AppItem, CustomPage, PublicSiteData, SiteSettings } from '../types/cms.ts';
+import type { AppItem, CustomPage, SiteSettings } from '../types/cms.ts';
 
 export function PrivacyPolicyPage() {
-  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(null);
-  const [customPages, setCustomPages] = useState<CustomPage[]>([]);
-  const [apps, setApps] = useState<AppItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [initialData] = useState(() => peekPublicSiteData());
+  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(() => initialData?.siteSettings ?? null);
+  const [customPages, setCustomPages] = useState<CustomPage[]>(() => initialData?.customPages || []);
+  const [apps, setApps] = useState<AppItem[]>(() => initialData?.apps || []);
+  const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    fetch('/api/public/site')
-      .then(async (res) => {
-        if (!res.ok) throw new Error('Unable to load privacy policy');
-        return (await res.json()) as PublicSiteData;
-      })
-      .then((d) => {
-        if (!active) return;
-        setSiteSettings(d.siteSettings);
-        setCustomPages(d.customPages || []);
-        setApps(d.apps || []);
+    const applyPayload = (d: NonNullable<typeof initialData>) => {
+      setSiteSettings(d.siteSettings);
+      setCustomPages(d.customPages || []);
+      setApps(d.apps || []);
 
-        const policy = normalizePrivacyPolicy(d.siteSettings.privacyPolicyJson);
-        const title = policy.seoTitle || `${policy.title} — ${d.siteSettings.brandName}`;
-        const description =
-          policy.seoDescription ||
-          policy.subtitle ||
-          d.siteSettings.seoDescription ||
-          d.siteSettings.description;
-        const origin = window.location.origin;
-        applySeoHead({
-          title,
-          description,
-          image: d.siteSettings.logoUrl || undefined,
-          imageAlt: title,
-          url: '/privacy-policy',
-          type: 'website',
-          siteName: d.siteSettings.brandName,
-          noIndex: policy.enabled === false,
-          jsonLd:
-            policy.enabled === false
-              ? null
-              : buildWebPageBreadcrumbJsonLdGraph({
-                  origin,
-                  siteName: d.siteSettings.brandName,
-                  title,
-                  description,
-                  pageUrl: `${origin}/privacy-policy`,
-                  crumbs: [
-                    { name: d.siteSettings.brandName, url: `${origin}/` },
-                    { name: policy.title || 'Privacy Policy', url: `${origin}/privacy-policy` },
-                  ],
-                }),
-        });
-      })
-      .catch((err) => {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : 'Something went wrong');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+      const policy = normalizePrivacyPolicy(d.siteSettings.privacyPolicyJson);
+      const title = policy.seoTitle || `${policy.title} — ${d.siteSettings.brandName}`;
+      const description =
+        policy.seoDescription ||
+        policy.subtitle ||
+        d.siteSettings.seoDescription ||
+        d.siteSettings.description;
+      const origin = window.location.origin;
+      applySeoHead({
+        title,
+        description,
+        image: d.siteSettings.logoUrl || undefined,
+        imageAlt: title,
+        url: '/privacy-policy',
+        type: 'website',
+        siteName: d.siteSettings.brandName,
+        noIndex: policy.enabled === false,
+        jsonLd:
+          policy.enabled === false
+            ? null
+            : buildWebPageBreadcrumbJsonLdGraph({
+                origin,
+                siteName: d.siteSettings.brandName,
+                title,
+                description,
+                pageUrl: `${origin}/privacy-policy`,
+                crumbs: [
+                  { name: d.siteSettings.brandName, url: `${origin}/` },
+                  { name: policy.title || 'Privacy Policy', url: `${origin}/privacy-policy` },
+                ],
+              }),
       });
+    };
+
+    if (initialData) {
+      applyPayload(initialData);
+    } else {
+      getPublicSiteData()
+        .then((d) => {
+          if (!active) return;
+          applyPayload(d);
+        })
+        .catch((err) => {
+          if (!active) return;
+          setError(err instanceof Error ? err.message : 'Something went wrong');
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    }
 
     trackPublicVisit('/privacy-policy');
 
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialData]);
 
   if (loading && !siteSettings) {
-    return (
-      <div className="min-h-screen bg-white w-full py-10 px-6 sm:px-10 lg:px-14">
-        <div className="max-w-[1400px] mx-auto space-y-6 animate-pulse">
-          <div className="h-10 bg-neutral-100 rounded-xl w-48" />
-          <div className="h-44 bg-[#fff0ea] rounded-2xl" />
-          <div className="h-72 bg-neutral-100 rounded-2xl max-w-3xl" />
-        </div>
-      </div>
-    );
+    return <PublicPageSkeleton variant="legal" />;
   }
 
   if (error || !siteSettings) {

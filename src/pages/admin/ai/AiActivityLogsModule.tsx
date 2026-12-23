@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { History, RefreshCw } from 'lucide-react';
+import { AdminModuleSkeleton } from '../../../components/LoadingSkeleton.tsx';
 import { useAuth } from '../../../lib/authContext.tsx';
 import type { AiActivityLogItem } from '../../../types/ai.ts';
 
@@ -62,7 +63,7 @@ export function AiActivityLogsModule() {
       />
 
       {loading ? (
-        <div className="h-64 rounded-2xl bg-neutral-200/50 animate-pulse" />
+        <AdminModuleSkeleton variant="list" />
       ) : filtered.length === 0 ? (
         <div className="rounded-2xl border border-neutral-200 bg-white p-10 text-center space-y-2">
           <History className="w-7 h-7 text-neutral-400 mx-auto" />

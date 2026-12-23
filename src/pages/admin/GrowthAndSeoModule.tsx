@@ -13,6 +13,7 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import { AdminModuleSkeleton } from '../../components/LoadingSkeleton.tsx';
 import { useAuth } from '../../lib/authContext.tsx';
 import { buildRecommendedRobotsTxt } from '../../lib/robotsTxt.ts';
 import type { BetaSubscriber, SiteSettings, UrlRedirect } from '../../types/cms.ts';
@@ -210,12 +211,7 @@ export function GrowthAndSeoModule() {
   };
 
   if (loading) {
-    return (
-      <div className="space-y-6 animate-pulse">
-        <div className="h-56 rounded-2xl bg-neutral-100" />
-        <div className="h-56 rounded-2xl bg-neutral-100" />
-      </div>
-    );
+    return <AdminModuleSkeleton variant="list" />;
   }
 
   return (
